@@ -3,13 +3,22 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>La mia pagina web</title>
+  <title>Home</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main>
+  <nav class="navbar">
+    <a href="index.html" class="logo">Il Mio Sito</a>
+    <div class="nav-links">
+      <a href="index.html" class="active">Home</a>
+      <a href="presentazione.html">Presentazione</a>
+    </div>
+  </nav>
+
+  <main class="container hero">
     <h1>Benvenuto</h1>
-    <p>Questa pagina è online grazie a GitHub Pages. Pietro è un bravo ragazzo</p>
+    <p class="subtitle">Questo è il punto di partenza del progetto pubblicato su GitHub Pages.</p>
+    <a href="presentazione.html" class="btn">Vai alla presentazione</a>
   </main>
 </body>
 </html>
