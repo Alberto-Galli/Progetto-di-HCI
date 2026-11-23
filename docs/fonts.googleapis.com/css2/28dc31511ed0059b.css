@@ -1,0 +1,288 @@
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: ultra-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/d68508047fb1a60a.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: ultra-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/727fb5b6679016f4.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: extra-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/11e79fca9002a84f.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/0a0af1cbdc9f266d.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: semi-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/655c320bdba791af.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: normal;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/39b305a8e8a19d68.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: semi-expanded;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/fb40a9bd6069e5ac.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: expanded;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/c4146d4a2f83119d.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: extra-expanded;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/cdf39be645e0b2c7.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: ultra-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/004c8ce6abeefee8.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: ultra-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/877aff82a93bf81c.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: extra-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/9cec7f174800c379.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/575cfcd8c58d65e5.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: semi-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/14393bffe27a5950.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: normal;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/f1e0759f66bfcb57.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: semi-expanded;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/dcc4adf6da416b1c.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: expanded;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/67010ecf8e4da827.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 500;
+  font-stretch: extra-expanded;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/90513e515b512ccc.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: ultra-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/1e98ac3c03891afe.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: ultra-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/353470fdd607d54b.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: extra-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/3220b5203482d50a.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/31d0870e210caf6e.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: semi-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/aed9ab0fdaf12ccf.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: normal;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/2afb95bd0547e5b6.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: semi-expanded;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/63ef9cdc82efab6c.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: expanded;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/82b2f2791d56ec84.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: extra-expanded;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/e91a93607e7e4522.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: ultra-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/7b78a4e20c0c5c76.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: ultra-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/4cacaf9cad45b6c9.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: extra-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/92fe19077e908781.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/c526dbd16fcf881a.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: semi-condensed;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/9ef436f573db5c7b.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: normal;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/9d07ce843425511b.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: semi-expanded;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/4603a1b65beb9fa9.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: expanded;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/b107430dc7af5dff.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-style: normal;
+  font-weight: 700;
+  font-stretch: extra-expanded;
+  font-display: swap;
+  src: url(../../fonts.gstatic.com/s/googlesansflex/v26/83dbd0228145ce80.ttf) format('truetype');
+}

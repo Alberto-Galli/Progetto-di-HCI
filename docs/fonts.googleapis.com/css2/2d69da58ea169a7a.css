@@ -1,0 +1,66 @@
+/*
+ * See: https://fonts.google.com/license/googlerestricted
+ */
+@font-face {
+  font-family: 'Google Symbols';
+  font-style: normal;
+  font-weight: 100;
+  font-display: block;
+  src: url(../../fonts.gstatic.com/s/googlesymbols/v472/6ac8da233e448120.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Symbols';
+  font-style: normal;
+  font-weight: 200;
+  font-display: block;
+  src: url(../../fonts.gstatic.com/s/googlesymbols/v472/2174f696b85f8791.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Symbols';
+  font-style: normal;
+  font-weight: 300;
+  font-display: block;
+  src: url(../../fonts.gstatic.com/s/googlesymbols/v472/224cfe57699a6734.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Symbols';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url(../../fonts.gstatic.com/s/googlesymbols/v472/2e60c32e48ecc322.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Symbols';
+  font-style: normal;
+  font-weight: 500;
+  font-display: block;
+  src: url(../../fonts.gstatic.com/s/googlesymbols/v472/1a88bee829a36982.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Symbols';
+  font-style: normal;
+  font-weight: 600;
+  font-display: block;
+  src: url(../../fonts.gstatic.com/s/googlesymbols/v472/0a9e27f113789b88.ttf) format('truetype');
+}
+@font-face {
+  font-family: 'Google Symbols';
+  font-style: normal;
+  font-weight: 700;
+  font-display: block;
+  src: url(../../fonts.gstatic.com/s/googlesymbols/v472/b5631e74cc65173f.ttf) format('truetype');
+}
+
+.google-symbols {
+  font-family: 'Google Symbols';
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+}
