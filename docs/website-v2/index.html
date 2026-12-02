@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>House DOC — Progetto HCI | Gruppo Tabularium</title>
+  <meta name="description" content="House DOC (Gruppo Tabularium) — Esposizione del progetto di Human-Computer Interaction A.A. 2026/2027 dalla fase C1 alla fase C6." />
+  <link rel="icon" type="image/png" href="assets/brand/logo-housedoc-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=Merriweather:wght@700;900&family=Pacifico&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <!-- Thin reading progress bar -->
+  <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
+
+  <!-- Clean Sticky Header -->
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <a href="#top" class="brand" aria-label="House DOC">
+        <img src="assets/brand/logo-housedoc-icon.png" alt="Logo House DOC" width="34" height="34" />
+        <span class="brand-wordmark">
+          <span class="brand-house">House</span><span class="brand-doc">DOC</span>
+        </span>
+      </a>
+
+      <nav class="main-nav" id="mainNav" aria-label="Navigazione principale">
+        <a href="#progetto" class="nav-link">Il Progetto</a>
+        <a href="#percorso" class="nav-link">Percorso C1–C6</a>
+        <a href="#team" class="nav-link">Team</a>
+      </nav>
+
+      <div class="header-actions">
+        <a href="https://github.com/Alberto-Galli/Progetto-di-HCI" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg>
+          <span>GitHub</span>
+        </a>
+        <button class="menu-toggle" id="menuToggle" aria-label="Apri menu" aria-expanded="false">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- ==================== 1. HERO ==================== -->
+    <section class="hero">
+      <!-- Subtle C3 presentation geometric accents -->
+      <div class="c3-decor-top" aria-hidden="true"></div>
+      <svg class="c3-decor-wave" viewBox="0 0 260 140" fill="none" aria-hidden="true">
+        <path d="M-10 45C45 35 85 80 145 95C195 108 230 120 260 145H-10V45Z" fill="#6D72BC" fill-opacity="0.22"/>
+        <path d="M-10 72C40 62 92 98 155 112C195 121 220 132 245 145H-10V72Z" fill="#533B7E" fill-opacity="0.24"/>
+      </svg>
+      <svg class="c3-decor-dash" viewBox="0 0 220 190" fill="none" aria-hidden="true">
+        <path d="M10 180C55 170 95 142 108 112C118 88 94 74 82 90C70 106 88 128 118 118C148 108 166 135 184 112C200 92 178 65 206 24" stroke="#A6999A" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="7 9" opacity="0.55"/>
+        <path d="M196 26L208 20L210 34" stroke="#A6999A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/>
+      </svg>
+
+      <div class="container hero-inner">
+        <p class="hero-kicker reveal-up">
+          Human-Computer Interaction · A.A. 2026/2027 · Gruppo Tabularium
+        </p>
+
+        <h1 class="hero-title reveal-up" data-delay="70">
+          <span class="hero-house">House</span> <span class="hero-doc">DOC</span>
+        </h1>
+
+        <p class="hero-claim reveal-up" data-delay="140">
+          La cura giusta per la tua casa
+        </p>
+
+        <p class="hero-desc reveal-up" data-delay="210">
+          Un progetto di ricerca e design centrato sull'utente dedicato alla semplificazione della burocrazia domestica: dalla comprensione dei contratti all'organizzazione ordinata della documentazione di casa.
+        </p>
+
+        <div class="hero-actions reveal-up" data-delay="280">
+          <a href="#percorso" class="btn btn-primary">
+            <span>Esplora il percorso C1–C6</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+          </a>
+          <a href="https://github.com/Alberto-Galli/Progetto-di-HCI" target="_blank" rel="noopener noreferrer" class="btn btn-outline">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg>
+            <span>GitHub</span>
+          </a>
+        </div>
+
+        <a href="#progetto" class="scroll-cue reveal-up" data-delay="360" aria-label="Scorri alla presentazione del progetto">
+          <span class="scroll-line"></span>
+        </a>
+      </div>
+      <!-- Organic curved transition into Il Progetto -->
+      <svg class="section-wave wave-bottom" viewBox="0 0 1440 72" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0,36 C320,84 680,-8 1060,38 C1240,60 1360,52 1440,34 L1440,72 L0,72 Z" fill="#ffffff"/>
+      </svg>
+    </section>
+
+    <!-- ==================== 2. IL PROGETTO & IL LOGO ==================== -->
+    <section class="section section-project" id="progetto">
+      <div class="container">
+        <div class="project-card reveal-scale">
+          <div class="project-visual">
+            <div class="logo-box">
+              <img src="assets/brand/logo-housedoc.png" alt="Logo ufficiale House DOC" class="logo-full-img" />
+            </div>
+            <div class="logo-caption">
+              <span class="claim-font">La cura giusta per la tua casa</span>
+            </div>
+            <div class="origin-tag">
+              <img src="assets/brand/logo-tabularium.png" alt="Logo del gruppo Tabularium" width="52" />
+              <span>Gruppo Tabularium</span>
+            </div>
+          </div>
+
+          <div class="project-body">
+            <span class="section-label">Tema &amp; Identità</span>
+            <h2>Il progetto e il nostro logo</h2>
+            <p>
+              Andare a vivere da soli o gestire una casa porta sempre con sé una parte poco piacevole: contratti difficili da decifrare, documenti sparsi tra email e faldoni, scadenze che si scoprono troppo tardi. <strong>House DOC</strong> nasce dall'idea di avere un punto di riferimento semplice — una sorta di <em>&laquo;medico della casa&raquo;</em> — a cui affidarsi quando la burocrazia mette in difficoltà.
+            </p>
+            <ul class="clean-list">
+              <li><strong>Il logo:</strong> la sagoma di una casa racchiude un foglio con l'angolo piegato — l'abitazione e i suoi documenti, finalmente insieme.</li>
+              <li><strong>L'idea:</strong> tenere tutto in ordine in un solo posto, spiegare le clausole in parole chiare e controllare che i moduli siano corretti prima di inviarli.</li>
+              <li><strong>La trasparenza:</strong> ogni risposta indica il punto esatto del documento originale, lasciando sempre all'utente il controllo sui propri file più delicati.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 3. PERCORSO C1 → C6 ==================== -->
+    <section class="section section-journey" id="percorso">
+      <div class="container">
+        <div class="section-head reveal-up">
+          <span class="section-label">Sviluppo del progetto</span>
+          <h2>Il percorso dalla fase C1 alla C6</h2>
+          <p>Tutte le consegne del corso in un unico flusso cronologico, dalla ricerca esplorativa con gli utenti fino alla validazione finale.</p>
+
+          <!-- Clean compact jump nav instead of a second redundant card grid -->
+          <nav class="phase-pills" aria-label="Salta a una fase">
+            <a href="#c1" class="phase-pill is-done">C1 · Needfinding</a>
+            <a href="#c2" class="phase-pill is-done">C2 · Raffinamento</a>
+            <a href="#c3" class="phase-pill is-done">C3 · Task &amp; Prototipo</a>
+            <a href="#c4" class="phase-pill is-pending">C4 · Medium-Fidelity</a>
+            <a href="#c5" class="phase-pill is-pending">C5 · Valutazione Euristica</a>
+            <a href="#c6" class="phase-pill is-pending">C6 · Usabilità</a>
+          </nav>
+        </div>
+
+        <div class="timeline" id="timeline">
+          <!-- Scroll-drawn vertical spine -->
+          <div class="timeline-track" aria-hidden="true">
+            <div class="timeline-fill" id="timelineFill"></div>
+          </div>
+
+          <!-- ==================== C1 ==================== -->
+          <article class="phase" id="c1">
+            <div class="phase-node"><span>C1</span></div>
+
+            <div class="phase-content reveal-up">
+              <div class="phase-top">
+                <div>
+                  <div class="phase-eyebrow">
+                    <span>Consegna 01</span>
+                    <span class="state-dot done">Completata</span>
+                  </div>
+                  <h3>Needfinding</h3>
+                  <p class="phase-summary">
+                    Indagine preliminare sul dominio della burocrazia domestica per individuare bisogni reali, pratiche più ostiche e atteggiamento verso strumenti basati su AI.
+                  </p>
+                </div>
+                <a href="../C1/Presentazione_FHCI.pdf" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline">
+                  <span>Scarica PDF</span>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                </a>
+              </div>
+
+              <div class="c1-layout">
+                <div class="c1-facts reveal-left">
+                  <div class="fact-item">
+                    <strong>Questionario online · 101 risposte</strong>
+                    <p>Il campione (50,5% tra 19–25 anni, 38,1% oltre 31 anni) ha evidenziato complessità diffusa su tutte le pratiche, con picchi su <em>lavori di ristrutturazione</em> e <em>contratti d'affitto</em>, e una cautela diffusa nell'affidare dati sensibili all'AI.</p>
+                  </div>
+                  <div class="fact-item">
+                    <strong>5 interviste semi-strutturate</strong>
+                    <p>Condotte in presenza e da remoto con studenti fuorisede (Ludovica, Riccardo), una giovane proprietaria (Kateryna) e due esperti immobiliari (Gabriel, Giovanni), da cui sono emersi 4 temi ricorrenti: <em>linguaggio ostico</em>, <em>dispersione documentale</em>, <em>scadenze invisibili</em> e <em>bisogno di fonti verificabili</em>.</p>
+                  </div>
+                </div>
+
+                <div class="c1-quotes reveal-right">
+                  <blockquote class="quote-card">
+                    <p>&ldquo;La vera trappola non è compilare i documenti, ma le scadenze invisibili: un certificato energetico scaduto può bloccarti l'atto di compravendita per oltre un mese.&rdquo;</p>
+                    <cite>Kateryna · Extreme User</cite>
+                  </blockquote>
+                  <blockquote class="quote-card">
+                    <p>&ldquo;Quello che mi spaventerebbe di più è sicuramente il contratto d'affitto: se dovessi leggerlo da sola non riuscirei proprio a capire quello che c'è scritto.&rdquo;</p>
+                    <cite>Ludovica · Target User</cite>
+                  </blockquote>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- ==================== C2 ==================== -->
+          <article class="phase" id="c2">
+            <div class="phase-node"><span>C2</span></div>
+
+            <div class="phase-content reveal-up">
+              <div class="phase-top">
+                <div>
+                  <div class="phase-eyebrow">
+                    <span>Consegna 02</span>
+                    <span class="state-dot done">Completata</span>
+                  </div>
+                  <h3>Raffinamento e Focus</h3>
+                  <p class="phase-summary">
+                    Nuovo ciclo di ricerca — un Focus Group (3 partecipanti), 2 ulteriori interviste (Adele e Swami) e una Contextual Inquiry in un'azienda edile — per selezionare i bisogni prioritari, costruire le 3 Personas e definire il nome e il claim di <strong>House DOC</strong>.
+                  </p>
+                </div>
+                <a href="../C2/Presentazione_FHCI%20C2.pdf" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline">
+                  <span>Scarica PDF</span>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                </a>
+              </div>
+
+              <div class="needs-inline">
+                <span><strong>Bisogni selezionati:</strong></span>
+                <span>1. Dispersione documentale</span>
+                <span>2. Linguaggio contrattuale complesso</span>
+                <span>3. Verifica formale rapida</span>
+                <span>4. Struttura semplice per utenti inesperti</span>
+              </div>
+
+              <!-- Clean minimal Personas switcher -->
+              <div class="personas-box reveal-up">
+                <div class="personas-bar">
+                  <h4>Le 3 Personas di riferimento</h4>
+                  <div class="tabs" role="tablist" aria-label="Seleziona persona">
+                    <button class="tab active" role="tab" aria-selected="true" data-persona="matteo">Matteo</button>
+                    <button class="tab" role="tab" aria-selected="false" data-persona="paola">Paola</button>
+                    <button class="tab" role="tab" aria-selected="false" data-persona="roberto">Roberto</button>
+                  </div>
+                </div>
+
+                <div class="persona-view active" id="persona-matteo" role="tabpanel">
+                  <img src="assets/personas/matteo.jpg" alt="Persona Matteo" class="persona-img" />
+                  <div class="persona-text">
+                    <h5>Matteo <span>· 19 anni, studente fuorisede a Milano</span></h5>
+                    <p>Alla sua prima casa in affitto condivisa, riceve il contratto con soli due giorni per firmarlo. Spaesato dai termini tecnici, ha bisogno di capire chiaramente clausole, spese accessorie e vincoli di recesso prima di firmare.</p>
+                  </div>
+                </div>
+
+                <div class="persona-view" id="persona-paola" role="tabpanel">
+                  <img src="assets/personas/paola.jpg" alt="Persona Paola" class="persona-img" />
+                  <div class="persona-text">
+                    <h5>Paola <span>· 75 anni, pittrice in pensione con più immobili</span></h5>
+                    <p>Poco avvezza ai computer, si trova fuori casa quando il tecnico della caldaia chiede il libretto dell'impianto conservato altrove. Necessita di un archivio centralizzato ed estremamente semplice da consultare ovunque.</p>
+                  </div>
+                </div>
+
+                <div class="persona-view" id="persona-roberto" role="tabpanel">
+                  <img src="assets/personas/roberto.jpg" alt="Persona Roberto" class="persona-img" />
+                  <div class="persona-text">
+                    <h5>Roberto <span>· 54 anni, architetto e piccolo locatore</span></h5>
+                    <p>Gestisce autonomamente un appartamento affittato a studenti. A ogni cambio inquilini deve verificare velocemente decine di moduli, firme e allegati prima della registrazione sul portale dell'Agenzia delle Entrate per evitare blocchi e more.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- ==================== C3 ==================== -->
+          <article class="phase" id="c3">
+            <div class="phase-node"><span>C3</span></div>
+
+            <div class="phase-content reveal-up">
+              <div class="phase-top">
+                <div>
+                  <div class="phase-eyebrow">
+                    <span>Consegna 03</span>
+                    <span class="state-dot done">Completata</span>
+                  </div>
+                  <h3>Task Analysis, Storyboard &amp; Prototipo Low-Fidelity</h3>
+                  <p class="phase-summary">
+                    Definizione dei 3 task rappresentativi con analisi gerarchica (HTA), progettazione dei flussi conversazionali dell'assistente AI, realizzazione degli storyboard e sviluppo del prototipo Low-Fidelity.
+                  </p>
+                </div>
+                <a href="../C3/Presentazione_FHCI%20C3%20.pdf" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline">
+                  <span>Scarica PDF</span>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                </a>
+              </div>
+
+              <!-- 3 Tasks (clean minimal rows) -->
+              <div class="sub-block">
+                <div class="sub-head">
+                  <h4>I 3 Task selezionati &amp; Conversation Flow</h4>
+                  <a href="https://www.figma.com/board/jSKjcz6MTXTY46lMC09VkZ/IA-conversazionale?t=y2qT3fdlMuEhOQfq-1" target="_blank" rel="noopener noreferrer" class="text-link">
+                    Apri Conversation Flow su FigJam &rarr;
+                  </a>
+                </div>
+                <div class="task-list">
+                  <div class="task-row reveal-up" data-delay="0">
+                    <span class="task-tag simple">Semplice · Matteo</span>
+                    <p><strong>Informarsi sui termini legali del contratto d'affitto</strong> — lettura guidata e spiegazione delle clausole principali.</p>
+                  </div>
+                  <div class="task-row reveal-up" data-delay="70">
+                    <span class="task-tag medium">Intermedia · Paola</span>
+                    <p><strong>Ricercare uno specifico dato nella raccolta documentale</strong> — individuazione immediata del file e della sezione esatta.</p>
+                  </div>
+                  <div class="task-row reveal-up" data-delay="140">
+                    <span class="task-tag complex">Complessa · Roberto</span>
+                    <p><strong>Completare e verificare una pratica di subentro</strong> — controllo incrociato di firme, scadenze e codici fiscali tra più allegati.</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Chosen Solution ONLY: Web App Desktop -->
+              <div class="sub-block prototype-block" id="prototipo">
+                <div class="sub-head">
+                  <div>
+                    <span class="mini-label">Soluzione progettuale</span>
+                    <h4>Prototipo Web App Desktop</h4>
+                  </div>
+                  <a href="https://www.figma.com/design/KZYkNgCATewUAByeMeQt34/Prototipo-2-Low-Fidelity-OFFICIAL?node-id=0-1&p=f&m=dev" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary">
+                    <span>Apri su Figma</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
+                  </a>
+                </div>
+
+                <p class="proto-lead">
+                  Abbiamo progettato House DOC come <strong>Web App Desktop</strong> per garantire una lettura confortevole di contratti lunghi, il caricamento diretto dei file ricevuti via email o portali e il confronto simultaneo tra più documenti tramite schede. Per favorire l'accessibilità (utenti ipovedenti o minore affaticamento visivo), l'interfaccia integra l'<strong>interazione vocale</strong> (<em>Speech-to-Text</em> e lettura <em>Text-to-Speech</em>).
+                </p>
+
+                <div class="proto-gallery">
+                  <figure class="proto-frame reveal-scale">
+                    <img src="assets/prototype/desktop-home.png" alt="Prototipo Web App Desktop — Home e scadenze" class="zoomable" data-caption="House DOC Desktop — Schermata Home con prossime scadenze e libreria documenti" loading="lazy" />
+                    <figcaption>Dashboard iniziale con scadenze e libreria personale</figcaption>
+                  </figure>
+                  <figure class="proto-frame reveal-scale" data-delay="90">
+                    <img src="assets/prototype/desktop-source.png" alt="Prototipo Web App Desktop — Risposta AI con evidenziazione della clausola" class="zoomable" data-caption="House DOC Desktop — Chat AI con citazione evidenziata della clausola contrattuale" loading="lazy" />
+                    <figcaption>Risposta dell'assistente con passaggio evidenziato nel documento originale</figcaption>
+                  </figure>
+                  <figure class="proto-frame reveal-scale" data-delay="160">
+                    <img src="assets/prototype/desktop-verify.png" alt="Prototipo Web App Desktop — Controllo incrociato multi-documento" class="zoomable" data-caption="House DOC Desktop — Verifica formale incrociata su una pratica di subentro" loading="lazy" />
+                    <figcaption>Controllo incrociato di più allegati con segnalazione puntuale delle incongruenze</figcaption>
+                  </figure>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- ==================== C4 ==================== -->
+          <article class="phase is-upcoming" id="c4">
+            <div class="phase-node upcoming"><span>C4</span></div>
+            <div class="phase-content compact reveal-up">
+              <div class="phase-eyebrow">
+                <span>Consegna 04</span>
+                <span class="state-dot next">Prossima fase</span>
+              </div>
+              <h3>Prototipo Medium-Fidelity</h3>
+              <p class="phase-summary">Coming soon...</p>
+            </div>
+          </article>
+
+          <!-- ==================== C5 ==================== -->
+          <article class="phase is-upcoming" id="c5">
+            <div class="phase-node upcoming"><span>C5</span></div>
+            <div class="phase-content compact reveal-up">
+              <div class="phase-eyebrow">
+                <span>Consegna 05</span>
+                <span class="state-dot pending">In programma</span>
+              </div>
+              <h3>Valutazione Euristica</h3>
+              <p class="phase-summary">Coming soon...</p>
+            </div>
+          </article>
+
+          <!-- ==================== C6 ==================== -->
+          <article class="phase is-upcoming" id="c6">
+            <div class="phase-node upcoming"><span>C6</span></div>
+            <div class="phase-content compact reveal-up">
+              <div class="phase-eyebrow">
+                <span>Consegna 06</span>
+                <span class="state-dot pending">In programma</span>
+              </div>
+              <h3>Valutazione dell'Usabilità</h3>
+              <p class="phase-summary">Coming soon...</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 4. TEAM ==================== -->
+    <section class="section section-team" id="team">
+      <svg class="section-wave wave-top" viewBox="0 0 1440 72" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0,24 C360,76 760,-10 1120,42 C1280,64 1380,48 1440,32 L1440,0 L0,0 Z" fill="#f4fbf9"/>
+      </svg>
+      <div class="container">
+        <div class="section-head centered reveal-up">
+          <span class="section-label">Gruppo Tabularium</span>
+          <h2>Il Team</h2>
+        </div>
+
+        <div class="team-grid">
+          <div class="member reveal-up" data-delay="0">
+            <img src="assets/team/lucrezia.jpg" alt="Lucrezia Di Prato" loading="lazy" />
+            <span>Lucrezia Di Prato</span>
+          </div>
+          <div class="member reveal-up" data-delay="60">
+            <img src="assets/team/pietro.jpg" alt="Pietro Gallo" loading="lazy" />
+            <span>Pietro Gallo</span>
+          </div>
+          <div class="member reveal-up" data-delay="120">
+            <img src="assets/team/riccardo-saro.jpg" alt="Riccardo Saro" loading="lazy" />
+            <span>Riccardo Saro</span>
+          </div>
+          <div class="member reveal-up" data-delay="180">
+            <img src="assets/team/riccardo-gaibazzi.jpg" alt="Riccardo Gaibazzi" loading="lazy" />
+            <span>Riccardo Gaibazzi</span>
+          </div>
+          <div class="member reveal-up" data-delay="240">
+            <img src="assets/team/alberto.jpg" alt="Alberto Galli" loading="lazy" />
+            <span>Alberto Galli</span>
+          </div>
+          <div class="member reveal-up" data-delay="300">
+            <img src="assets/team/salvatore.jpg" alt="Salvatore Maria Farruggia" loading="lazy" />
+            <span>Salvatore Maria Farruggia</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== 5. FOOTER ==================== -->
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-left">
+        <div class="footer-brand">
+          <img src="assets/brand/logo-housedoc-icon.png" alt="House DOC" class="footer-logo-icon" width="30" height="30" />
+          <span class="brand-wordmark footer-wordmark"><span class="brand-house">House</span><span class="brand-doc">DOC</span></span>
+          <span class="sep">·</span>
+          <span>Gruppo Tabularium</span>
+        </div>
+        <p>Corso di Human-Computer Interaction · A.A. 2026/2027</p>
+      </div>
+
+      <div class="footer-right">
+        <a href="https://github.com/Alberto-Galli/Progetto-di-HCI" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="#top">Torna su &uarr;</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Minimal Lightbox for zooming storyboards & prototype screens -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-hidden="true">
+    <button class="lightbox-close" id="lightboxClose" aria-label="Chiudi anteprima">&times;</button>
+    <figure class="lightbox-figure">
+      <img src="" alt="" id="lightboxImg" />
+      <figcaption id="lightboxCaption"></figcaption>
+    </figure>
+  </div>
+
+  <script src="js/script.js"></script>
+</body>
+</html>
