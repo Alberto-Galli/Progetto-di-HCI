@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  --font-logo: "Pacifico", cursive;
+
+  --color-shell: #f5f5f5;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f7f7f7;
+  --color-surface-muted: #eaeaea;
+  --color-surface-pill: #e3e3e3;
+
+  --color-ink: #141414;
+  --color-ink-strong: #0f0f0f;
+  --color-ink-secondary: #616161;
+  --color-ink-muted: #949494;
+
+  --color-brand-green: #13a10e;
+  --color-brand-emerald: #0f6b52;
+  --color-brand-teal: #28b28d;
+  --color-brand-teal-soft: rgba(40, 178, 141, 0.2);
+  --color-brand-mint: #def0e5;
+  --color-brand-amber: #fff2c9;
+  --color-brand-avatar-bg: #89f58b;
+  --color-brand-avatar-ink: #005601;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+    background-color: var(--color-shell);
+    color: var(--color-ink);
+  }
+}
+
+@keyframes voicePulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.65;
+  }
+}
+
+@keyframes waveBounce {
+  0%, 100% {
+    transform: scaleY(0.55);
+  }
+  50% {
+    transform: scaleY(1.15);
+  }
+}
+
+.animate-voice-pulse {
+  animation: voicePulse 2.2s ease-in-out infinite;
+}
+
+.animate-wave-bar {
+  animation: waveBounce 0.9s ease-in-out infinite;
+}

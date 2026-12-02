@@ -1,0 +1,992 @@
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useCallback,
+  useMemo,
+  useRef,
+} from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  INITIAL_CALENDAR_EVENTS,
+  INITIAL_CHAT_THREADS,
+  INITIAL_DOCUMENTS,
+  INITIAL_FOLDERS,
+  INITIAL_OCR_ISSUES,
+  INITIAL_SOURCE_DOC_IDS,
+  INITIAL_VOICE_EXCHANGE,
+} from '../data/mockData';
+import { getAgentContext } from '../agent/contextSnapshot';
+import { createAgentTools } from '../agent/tools';
+import type {
+  AgentContextSnapshot,
+  AgentStatus,
+  AgentToolDefinition,
+  AppStateData,
+  AppTab,
+  CalendarEvent,
+  CalendarEventType,
+  ChatFlowId,
+  ChatMessage,
+  DocumentItem,
+  FolderItem,
+  LiveConnectionState,
+  LiveEventKind,
+  LiveEventLogEntry,
+  NewEventInput,
+  OcrIssueItem,
+  PendingUploadFile,
+  ToolExecutionResult,
+  ToolLogEntry,
+  UploadStep,
+  VoiceExchange,
+  VoiceMode,
+  WakeWordState,
+} from '../types/app';
+
+export interface AppStateContextValue extends AppStateData {
+  // Navigation & Tabs
+  navigateTo: (path: string, tabTitle?: string, icon?: AppTab['icon']) => void;
+  closeTab: (tabId: string) => void;
+  openNewTab: () => void;
+
+  // Library & Documents
+  setLibrarySearchQuery: (query: string) => void;
+  setActiveFolderId: (folderId: string | null) => void;
+  openDocumentModal: (docId: string) => void;
+  closeDocumentModal: () => void;
+  toggleFavoriteDocument: (docId: string) => void;
+
+  // Chat & Document Analysis Flows
+  sendChatMessage: (flowId: ChatFlowId, text: string, attachmentName?: string) => void;
+  toggleSourceDocument: (flowId: ChatFlowId, docId: string) => void;
+  uploadCorrectedSubentroDocument: () => void;
+
+  // Calendar & Event Modal
+  goToPreviousMonth: () => void;
+  goToNextMonth: () => void;
+  goToTodayMonth: () => void;
+  selectCalendarDay: (isoDate: string | null) => void;
+  openEventModal: (type?: CalendarEventType, prefillDate?: string) => void;
+  closeEventModal: () => void;
+  setEventModalType: (type: CalendarEventType) => void;
+  addCalendarEvent: (input: NewEventInput) => CalendarEvent;
+  deleteCalendarEvent: (eventId: string) => void;
+
+  // Upload & OCR Flow
+  openFilePickerModal: () => void;
+  closeFilePickerModal: () => void;
+  selectFileForUpload: (file: PendingUploadFile) => void;
+  startUploadWithOcr: () => void;
+  uploadWithoutOcr: () => void;
+  confirmOcrIssue: (issueId: string) => void;
+  openOcrManualCorrection: (issueId: string) => void;
+  saveOcrManualCorrection: (issueId: string, correctedText: string) => void;
+  returnToOcrIssueList: () => void;
+  setOcrConfirmedCheckbox: (checked: boolean) => void;
+  completeOcrUpload: () => void;
+  resetUploadFlow: () => void;
+
+  // Voice Assistant
+  setVoiceMode: (mode: VoiceMode) => void;
+  askVoiceQuestion: (question: string) => void;
+  toggleSpeakVoiceAnswer: () => void;
+
+  // Agentic Layer & Debug Panel
+  setAgentStatus: (status: AgentStatus) => void;
+  toggleDebugDrawer: () => void;
+  setDebugDrawerOpen: (open: boolean) => void;
+  clearToolHistory: () => void;
+  setLiveConnectionState: (state: LiveConnectionState) => void;
+  setLiveError: (error: string | null) => void;
+  setWakeWordState: (state: WakeWordState) => void;
+  setMicGated: (gated: boolean) => void;
+  addLiveEvent: (kind: LiveEventKind, summary: string, detail?: string) => void;
+  clearLiveEvents: () => void;
+  agentTools: AgentToolDefinition[];
+  executeAgentTool: (toolName: string, args?: Record<string, unknown>) => ToolExecutionResult;
+  getAgentContextSnapshot: () => AgentContextSnapshot;
+}
+
+const AppStateContext = createContext<AppStateContextValue | null>(null);
+
+const ROUTE_META: Record<string, { title: string; icon: AppTab['icon'] }> = {
+  '/': { title: 'Home', icon: 'home' },
+  '/library': { title: 'Library', icon: 'library' },
+  '/calendario': { title: 'Calendario', icon: 'calendar' },
+  '/carica': { title: 'Caricare documenti', icon: 'upload' },
+  '/chat/capire-contratto': { title: 'Capire il contratto', icon: 'chat' },
+  '/chat/trovare-informazione': { title: 'Trovare un’informazione', icon: 'chat' },
+  '/chat/verificare-documenti': { title: 'Verificare i documenti', icon: 'chat' },
+  '/voce': { title: 'Chat vocale', icon: 'voice' },
+};
+
+function generateAssistantReply(
+  flowId: ChatFlowId,
+  query: string
+): Omit<ChatMessage, 'id' | 'timestamp'> {
+  const lower = query.toLowerCase();
+
+  if (
+    lower.includes('polizza') ||
+    lower.includes('assicuraz') ||
+    lower.includes('danni') ||
+    lower.includes('sinistr')
+  ) {
+    return {
+      role: 'assistant',
+      content:
+        'Nella **Polizza assicurativa di Via Verdi** sono coperti **incendi, danni da acqua e furto**. In caso di sinistro, la denuncia va presentata entro **3 giorni dall’evento** (Art. 7 – Denuncia del sinistro).',
+      highlightDocId: 'doc-polizza-verdi',
+      highlightTitle: 'Art. 7 – Denuncia del sinistro e garanzie',
+      highlightExcerpt:
+        'La copertura assicurativa comprende incendi, danni da acqua condotta e furto con scasso. Denuncia scritta entro 3 giorni dall’evento.',
+    };
+  }
+
+  if (lower.includes('spese') || lower.includes('condomin') || lower.includes('manutenz')) {
+    return {
+      role: 'assistant',
+      content:
+        'Secondo gli **articoli 8 e 11** del contratto di affitto, le **spese condominiali ordinarie** ammontano a **120 € mensili** (salvo conguaglio) e sono a carico del conduttore insieme alle utenze e alla manutenzione ordinaria. Le spese straordinarie restano a carico del locatore.',
+      highlightDocId: 'doc-contratto-matteo',
+      highlightTitle: 'Art. 8 e 11 – Ripartizione delle spese',
+      highlightExcerpt:
+        'Spese condominiali ordinarie a carico della conduttrice: 120 € mensili salvo conguaglio annuale. Manutenzione straordinaria a carico del locatore.',
+    };
+  }
+
+  if (
+    lower.includes('scad') ||
+    lower.includes('preavvis') ||
+    lower.includes('rinnov') ||
+    lower.includes('durat')
+  ) {
+    return {
+      role: 'assistant',
+      content:
+        'Il contratto di Via Verdi ha una durata di **4 anni** con prossima scadenza il **31 dicembre 2027** e rinnovo automatico di altri 4 anni. Per disdetta o recesso anticipato è richiesto un **preavviso scritto di almeno 6 mesi** (Art. 3).',
+      highlightDocId: 'doc-contratto-matteo',
+      highlightTitle: 'Art. 3 – Durata, scadenza e rinnovo',
+      highlightExcerpt:
+        'Durata 4+4 anni, prossima scadenza 31 dicembre 2027, preavviso scritto di almeno 6 mesi.',
+    };
+  }
+
+  if (
+    lower.includes('subentr') ||
+    lower.includes('luca') ||
+    lower.includes('matteo') ||
+    lower.includes('verific')
+  ) {
+    return {
+      role: 'assistant',
+      content:
+        'Ho riesaminato i fascicoli del subentro: **Matteo Rossi** ha tutta la documentazione conforme, mentre per **Luca Bianchi** è necessario sostituire il documento d’identità scaduto (10/10/2026) e far firmare la delega.',
+      highlightDocId: 'doc-allegati-luca',
+      highlightTitle: 'Anomalie rilevate – Allegati Luca Bianchi',
+      highlightExcerpt:
+        'Documento identificativo scaduto il 10/10/2026 e campo firma delegante mancante.',
+    };
+  }
+
+  if (flowId === 'verificare-documenti') {
+    return {
+      role: 'assistant',
+      content:
+        'Ho controllato i documenti selezionati nella barra laterale **Source**. Tutti i dati anagrafici principali coincidono; se vuoi, puoi caricare i documenti aggiornati per ripetere il controllo automatico.',
+    };
+  }
+
+  return {
+    role: 'assistant',
+    content:
+      'Ho consultato i documenti presenti nella tua libreria. Posso approfondire clausole specifiche del contratto di **Via Verdi**, verificare la **polizza assicurativa** o ricontrollare gli allegati della **pratica di subentro**.',
+  };
+}
+
+export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  // Tabs
+  const [tabs, setTabs] = useState<AppTab[]>([
+    { id: 'tab-home', title: 'Home', path: '/', icon: 'home' },
+  ]);
+  const [activeTabId, setActiveTabId] = useState<string>('tab-home');
+
+  // Documents & Library
+  const [documents, setDocuments] = useState<DocumentItem[]>(INITIAL_DOCUMENTS);
+  const [folders] = useState<FolderItem[]>(INITIAL_FOLDERS);
+  const [librarySearchQuery, setLibrarySearchQuery] = useState<string>('');
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
+  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
+
+  // Chat
+  const [chatThreads, setChatThreads] = useState<Record<ChatFlowId, ChatMessage[]>>(
+    INITIAL_CHAT_THREADS
+  );
+  const [sourceDocIds, setSourceDocIds] = useState<Record<ChatFlowId, string[]>>(
+    INITIAL_SOURCE_DOC_IDS
+  );
+  const [isChatProcessing, setIsChatProcessing] = useState<boolean>(false);
+
+  // Calendar (Novembre 2026 default)
+  const [calendarYear, setCalendarYear] = useState<number>(2026);
+  const [calendarMonth, setCalendarMonth] = useState<number>(10);
+  const [events, setEvents] = useState<CalendarEvent[]>(INITIAL_CALENDAR_EVENTS);
+  const [isEventModalOpen, setIsEventModalOpen] = useState<boolean>(false);
+  const [eventModalType, setEventModalType] = useState<CalendarEventType>('appuntamento');
+  const [selectedCalendarDay, setSelectedCalendarDay] = useState<string | null>('2026-11-14');
+
+  // Upload & OCR
+  const [uploadStep, setUploadStep] = useState<UploadStep>('select');
+  const [pendingUploadFile, setPendingUploadFile] = useState<PendingUploadFile | null>(null);
+  const [uploadUsedOcr, setUploadUsedOcr] = useState<boolean>(false);
+  const [ocrIssues, setOcrIssues] = useState<OcrIssueItem[]>(INITIAL_OCR_ISSUES);
+  const [activeOcrIssueId, setActiveOcrIssueId] = useState<string | null>(null);
+  const [ocrConfirmedCheckbox, setOcrConfirmedCheckbox] = useState<boolean>(false);
+  const [isFilePickerOpen, setIsFilePickerOpen] = useState<boolean>(false);
+
+  // Voice
+  const [voiceMode, setVoiceMode] = useState<VoiceMode>('listening');
+  const [voiceExchange, setVoiceExchange] = useState<VoiceExchange>(INITIAL_VOICE_EXCHANGE);
+
+  // Agentic Status & Debug Drawer
+  const [agentStatus, setAgentStatus] = useState<AgentStatus>('idle');
+  const [toolHistory, setToolHistory] = useState<ToolLogEntry[]>([]);
+  const [isDebugDrawerOpen, setIsDebugDrawerOpen] = useState<boolean>(false);
+  const [liveConnectionState, setLiveConnectionState] =
+    useState<LiveConnectionState>('disconnected');
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [liveEvents, setLiveEvents] = useState<LiveEventLogEntry[]>([]);
+  const [wakeWordState, setWakeWordState] = useState<WakeWordState>('off');
+  const [isMicGated, setMicGated] = useState<boolean>(false);
+
+  // --- Navigation & Tab Actions ---
+  const navigateTo = useCallback(
+    (path: string, customTitle?: string, customIcon?: AppTab['icon']) => {
+      const meta = ROUTE_META[path] ?? { title: 'Scheda', icon: 'home' as const };
+      const title = customTitle ?? meta.title;
+      const icon = customIcon ?? meta.icon;
+
+      setTabs((prev) => {
+        const existing = prev.find((t) => t.path === path);
+        if (existing) {
+          setActiveTabId(existing.id);
+          return prev;
+        }
+        const newTab: AppTab = {
+          id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title,
+          path,
+          icon,
+        };
+        setActiveTabId(newTab.id);
+        return [...prev, newTab];
+      });
+      navigate(path);
+    },
+    [navigate]
+  );
+
+  const closeTab = useCallback(
+    (tabId: string) => {
+      setTabs((prev) => {
+        if (prev.length <= 1) {
+          const homeTab: AppTab = { id: 'tab-home', title: 'Home', path: '/', icon: 'home' };
+          setActiveTabId('tab-home');
+          navigate('/');
+          return [homeTab];
+        }
+        const idx = prev.findIndex((t) => t.id === tabId);
+        const nextTabs = prev.filter((t) => t.id !== tabId);
+        if (activeTabId === tabId) {
+          const fallback = nextTabs[Math.max(0, idx - 1)] ?? nextTabs[0];
+          setActiveTabId(fallback.id);
+          navigate(fallback.path);
+        }
+        return nextTabs;
+      });
+    },
+    [activeTabId, navigate]
+  );
+
+  const openNewTab = useCallback(() => {
+    navigateTo('/', 'Home', 'home');
+  }, [navigateTo]);
+
+  // --- Library Actions ---
+  const openDocumentModal = useCallback((docId: string) => setSelectedDocumentId(docId), []);
+  const closeDocumentModal = useCallback(() => setSelectedDocumentId(null), []);
+  const toggleFavoriteDocument = useCallback((docId: string) => {
+    setDocuments((prev) =>
+      prev.map((d) => (d.id === docId ? { ...d, isFavorite: !d.isFavorite } : d))
+    );
+  }, []);
+
+  // --- Chat Actions ---
+  const sendChatMessage = useCallback(
+    (flowId: ChatFlowId, text: string, attachmentName?: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      const now = new Date().toLocaleTimeString('it-IT', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+
+      const userMsg: ChatMessage = {
+        id: `msg-u-${Date.now()}`,
+        role: 'user',
+        content: trimmed,
+        attachment: attachmentName ? { name: attachmentName, size: '2MB' } : undefined,
+        timestamp: now,
+      };
+
+      setChatThreads((prev) => ({
+        ...prev,
+        [flowId]: [...prev[flowId], userMsg],
+      }));
+      setIsChatProcessing(true);
+
+      setTimeout(() => {
+        const reply = generateAssistantReply(flowId, trimmed);
+        const aiMsg: ChatMessage = {
+          id: `msg-a-${Date.now()}`,
+          ...reply,
+          timestamp: new Date().toLocaleTimeString('it-IT', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+        };
+        setChatThreads((prev) => ({
+          ...prev,
+          [flowId]: [...prev[flowId], aiMsg],
+        }));
+        setIsChatProcessing(false);
+      }, 650);
+    },
+    []
+  );
+
+  const toggleSourceDocument = useCallback((flowId: ChatFlowId, docId: string) => {
+    setSourceDocIds((prev) => {
+      const current = prev[flowId];
+      const exists = current.includes(docId);
+      return {
+        ...prev,
+        [flowId]: exists ? current.filter((id) => id !== docId) : [...current, docId],
+      };
+    });
+  }, []);
+
+  const uploadCorrectedSubentroDocument = useCallback(() => {
+    const correctedDocId = 'doc-allegati-luca-corretti';
+    setDocuments((prev) => {
+      if (prev.some((d) => d.id === correctedDocId)) return prev;
+      return [
+        {
+          id: correctedDocId,
+          name: 'Allegati_Luca_Bianchi_CORRETTI.pdf',
+          format: 'PDF',
+          size: '2 MB',
+          folderId: 'folder-subentri',
+          property: 'Casa in via Verdi',
+          updatedAt: '14 Nov 2026',
+          isRecent: true,
+          isFavorite: false,
+          ocrApplied: true,
+          excerptTitle: 'Allegati aggiornati – Luca Bianchi',
+          excerptBody:
+            'Documento identificativo aggiornato con scadenza 12/11/2036. Delega firmata dal delegante verificata e conforme.',
+          status: 'resolved',
+          tags: ['allegati', 'luca bianchi', 'corretti', 'subentro'],
+        },
+        ...prev,
+      ];
+    });
+
+    setSourceDocIds((prev) => ({
+      ...prev,
+      'verificare-documenti': prev['verificare-documenti'].includes(correctedDocId)
+        ? prev['verificare-documenti']
+        : [...prev['verificare-documenti'], correctedDocId],
+    }));
+
+    const now = new Date().toLocaleTimeString('it-IT', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const userMsg: ChatMessage = {
+      id: `msg-u-corr-${Date.now()}`,
+      role: 'user',
+      attachment: { name: 'Allegati_Luca_Bianchi_CORRETTI.pdf', size: '2MB' },
+      content:
+        'Ho ricevuto i documenti corretti da Luca e li ho caricati. Puoi verificare nuovamente la pratica e controllare se ci sono ancora incongruenze?',
+      timestamp: now,
+    };
+
+    const aiMsg: ChatMessage = {
+      id: `msg-a-corr-${Date.now() + 1}`,
+      role: 'assistant',
+      content:
+        'Ho completato la nuova verifica dei documenti.\n\n**Le 2 incongruenze precedenti risultano risolte:**\n- Il documento identificativo di Luca è stato aggiornato e riporta una scadenza al 12/11/2036.\n- La delega contiene ora la firma richiesta.\n\nHo inoltre verificato la corrispondenza dei dati anagrafici e degli identificativi tra i documenti e **non risultano ulteriori incongruenze.**',
+      timestamp: now,
+    };
+
+    setChatThreads((prev) => ({
+      ...prev,
+      'verificare-documenti': [...prev['verificare-documenti'], userMsg, aiMsg],
+    }));
+  }, []);
+
+  // --- Calendar Actions ---
+  const goToPreviousMonth = useCallback(() => {
+    setCalendarMonth((m) => {
+      if (m === 0) {
+        setCalendarYear((y) => y - 1);
+        return 11;
+      }
+      return m - 1;
+    });
+  }, []);
+
+  const goToNextMonth = useCallback(() => {
+    setCalendarMonth((m) => {
+      if (m === 11) {
+        setCalendarYear((y) => y + 1);
+        return 0;
+      }
+      return m + 1;
+    });
+  }, []);
+
+  const goToTodayMonth = useCallback(() => {
+    setCalendarYear(2026);
+    setCalendarMonth(10);
+    setSelectedCalendarDay('2026-11-14');
+  }, []);
+
+  const selectCalendarDay = useCallback((isoDate: string | null) => {
+    setSelectedCalendarDay(isoDate);
+  }, []);
+
+  const openEventModal = useCallback(
+    (type: CalendarEventType = 'appuntamento', prefillDate?: string) => {
+      setEventModalType(type);
+      if (prefillDate) setSelectedCalendarDay(prefillDate);
+      setIsEventModalOpen(true);
+    },
+    []
+  );
+
+  const closeEventModal = useCallback(() => setIsEventModalOpen(false), []);
+
+  const addCalendarEvent = useCallback((input: NewEventInput): CalendarEvent => {
+    const subtitle =
+      input.subtitle ||
+      (input.type === 'appuntamento'
+        ? [input.location, input.time].filter(Boolean).join(' · ') || 'Appuntamento'
+        : input.linkedPractice || 'Scadenza');
+
+    const created: CalendarEvent = {
+      id: `ev-${Date.now()}`,
+      title: input.title,
+      shortTitle: input.title.length > 22 ? `${input.title.slice(0, 20)}…` : input.title,
+      subtitle,
+      date: input.date,
+      time: input.time,
+      location: input.location,
+      linkedPractice: input.linkedPractice,
+      reminder: input.reminder || '1 giorno prima',
+      type: input.type,
+    };
+
+    setEvents((prev) => [...prev, created].sort((a, b) => a.date.localeCompare(b.date)));
+    setIsEventModalOpen(false);
+    return created;
+  }, []);
+
+  const deleteCalendarEvent = useCallback((eventId: string) => {
+    setEvents((prev) => prev.filter((e) => e.id !== eventId));
+  }, []);
+
+  // --- Upload & OCR Actions ---
+  const openFilePickerModal = useCallback(() => setIsFilePickerOpen(true), []);
+  const closeFilePickerModal = useCallback(() => setIsFilePickerOpen(false), []);
+
+  const selectFileForUpload = useCallback((file: PendingUploadFile) => {
+    setPendingUploadFile(file);
+    setIsFilePickerOpen(false);
+    setUploadStep('ocr-choice');
+  }, []);
+
+  const addUploadedDocToLibrary = useCallback(
+    (file: PendingUploadFile, ocrApplied: boolean) => {
+      const newDoc: DocumentItem = {
+        id: `doc-upload-${Date.now()}`,
+        name: file.name,
+        format: file.format,
+        size: file.size,
+        folderId: 'folder-verdi',
+        property: 'Casa in via Verdi',
+        updatedAt: '14 Nov 2026',
+        isRecent: true,
+        isFavorite: false,
+        ocrApplied,
+        excerptTitle: ocrApplied
+          ? 'Testo estratto e verificato con OCR'
+          : 'Documento originale caricato',
+        excerptBody: ocrApplied
+          ? 'Documento scansionato con OCR e verificato manualmente. Tutte le clausole sono ora ricercabili tramite assistente.'
+          : 'File originale conservato nella libreria senza scansione OCR.',
+        status: 'ok',
+        tags: ['caricato', file.format.toLowerCase()],
+      };
+      setDocuments((prev) => [newDoc, ...prev]);
+    },
+    []
+  );
+
+  const startUploadWithOcr = useCallback(() => {
+    setUploadUsedOcr(true);
+    setOcrIssues(INITIAL_OCR_ISSUES);
+    setOcrConfirmedCheckbox(false);
+    setUploadStep('processing');
+    setTimeout(() => setUploadStep('ocr-review'), 900);
+  }, []);
+
+  const uploadWithoutOcr = useCallback(() => {
+    setUploadUsedOcr(false);
+    setUploadStep('processing');
+    setTimeout(() => {
+      if (pendingUploadFile) addUploadedDocToLibrary(pendingUploadFile, false);
+      setUploadStep('completed');
+    }, 700);
+  }, [pendingUploadFile, addUploadedDocToLibrary]);
+
+  const confirmOcrIssue = useCallback((issueId: string) => {
+    setOcrIssues((prev) =>
+      prev.map((item) =>
+        item.id === issueId
+          ? { ...item, correctedValue: item.proposal ?? item.correctedValue, status: 'confirmed' }
+          : item
+      )
+    );
+  }, []);
+
+  const openOcrManualCorrection = useCallback((issueId: string) => {
+    setActiveOcrIssueId(issueId);
+    setUploadStep('ocr-manual');
+  }, []);
+
+  const saveOcrManualCorrection = useCallback((issueId: string, correctedText: string) => {
+    setOcrIssues((prev) =>
+      prev.map((item) =>
+        item.id === issueId
+          ? {
+              ...item,
+              correctedValue: correctedText.trim() || item.detectedText,
+              status: 'corrected',
+            }
+          : item
+      )
+    );
+    setActiveOcrIssueId(null);
+    setUploadStep('ocr-review');
+  }, []);
+
+  const returnToOcrIssueList = useCallback(() => {
+    setActiveOcrIssueId(null);
+    setUploadStep('ocr-review');
+  }, []);
+
+  const completeOcrUpload = useCallback(() => {
+    if (pendingUploadFile) addUploadedDocToLibrary(pendingUploadFile, true);
+    setUploadStep('completed');
+  }, [pendingUploadFile, addUploadedDocToLibrary]);
+
+  const resetUploadFlow = useCallback(() => {
+    setPendingUploadFile(null);
+    setUploadUsedOcr(false);
+    setOcrIssues(INITIAL_OCR_ISSUES);
+    setActiveOcrIssueId(null);
+    setOcrConfirmedCheckbox(false);
+    setUploadStep('select');
+  }, []);
+
+  // --- Voice Actions ---
+  const askVoiceQuestion = useCallback((question: string) => {
+    const trimmed = question.trim();
+    if (!trimmed) {
+      setVoiceExchange(INITIAL_VOICE_EXCHANGE);
+      setVoiceMode('responding');
+      return;
+    }
+    const lower = trimmed.toLowerCase();
+    if (lower.includes('contratto') || lower.includes('affitto') || lower.includes('scad')) {
+      setVoiceExchange({
+        question: trimmed,
+        answer:
+          'Il contratto della casa in via Verdi scade il 31 dicembre 2027 e prevede un preavviso di almeno 6 mesi per disdetta o rinnovo.',
+        summary: [
+          { id: 'vs-c1', label: 'Prossima scadenza: 31 dicembre 2027', docId: 'doc-contratto-matteo' },
+          { id: 'vs-c2', label: 'Preavviso richiesto: almeno 6 mesi', docId: 'doc-contratto-matteo' },
+          {
+            id: 'vs-c3',
+            label: 'Fonte: contratto, art. 3 – Durata e rinnovo',
+            docId: 'doc-contratto-matteo',
+          },
+        ],
+      });
+    } else if (lower.includes('subentr') || lower.includes('luca')) {
+      setVoiceExchange({
+        question: trimmed,
+        answer:
+          'Per il subentro di Luca Bianchi risultano 2 problemi: il documento d’identità è scaduto il 10/10/2026 e manca la firma sulla delega.',
+        summary: [
+          { id: 'vs-s1', label: 'Matteo Rossi: nessuna incongruenza', docId: 'doc-subentro-matteo' },
+          {
+            id: 'vs-s2',
+            label: 'Luca Bianchi: documento scaduto (10/10/2026)',
+            docId: 'doc-allegati-luca',
+          },
+          { id: 'vs-s3', label: 'Luca Bianchi: delega senza firma', docId: 'doc-allegati-luca' },
+        ],
+      });
+    } else {
+      setVoiceExchange({ ...INITIAL_VOICE_EXCHANGE, question: trimmed });
+    }
+    setVoiceMode('responding');
+  }, []);
+
+  const toggleSpeakVoiceAnswer = useCallback(() => {
+    setVoiceMode((prev) => (prev === 'speaking' ? 'responding' : 'speaking'));
+  }, []);
+
+  // --- Debug Drawer & Agentic Layer ---
+  const toggleDebugDrawer = useCallback(() => setIsDebugDrawerOpen((v) => !v), []);
+  const clearToolHistory = useCallback(() => setToolHistory([]), []);
+  const clearLiveEvents = useCallback(() => setLiveEvents([]), []);
+
+  const addLiveEvent = useCallback((kind: LiveEventKind, summary: string, detail?: string) => {
+    const timestamp = new Date().toLocaleTimeString('it-IT', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    setLiveEvents((prev) => [
+      {
+        id: `live-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        timestamp,
+        kind,
+        summary,
+        detail,
+      },
+      ...prev.slice(0, 79),
+    ]);
+  }, []);
+
+  const stateData: AppStateData = useMemo(
+    () => ({
+      currentRoute: location.pathname,
+      tabs,
+      activeTabId,
+      documents,
+      folders,
+      librarySearchQuery,
+      activeFolderId,
+      selectedDocumentId,
+      chatThreads,
+      sourceDocIds,
+      isChatProcessing,
+      calendarYear,
+      calendarMonth,
+      events,
+      isEventModalOpen,
+      eventModalType,
+      selectedCalendarDay,
+      uploadStep,
+      pendingUploadFile,
+      uploadUsedOcr,
+      ocrIssues,
+      activeOcrIssueId,
+      ocrConfirmedCheckbox,
+      isFilePickerOpen,
+      voiceMode,
+      voiceExchange,
+      agentStatus,
+      toolHistory,
+      isDebugDrawerOpen,
+      liveConnectionState,
+      liveError,
+      liveEvents,
+      wakeWordState,
+      isMicGated,
+    }),
+    [
+      location.pathname,
+      tabs,
+      activeTabId,
+      documents,
+      folders,
+      librarySearchQuery,
+      activeFolderId,
+      selectedDocumentId,
+      chatThreads,
+      sourceDocIds,
+      isChatProcessing,
+      calendarYear,
+      calendarMonth,
+      events,
+      isEventModalOpen,
+      eventModalType,
+      selectedCalendarDay,
+      uploadStep,
+      pendingUploadFile,
+      uploadUsedOcr,
+      ocrIssues,
+      activeOcrIssueId,
+      ocrConfirmedCheckbox,
+      isFilePickerOpen,
+      voiceMode,
+      voiceExchange,
+      agentStatus,
+      toolHistory,
+      isDebugDrawerOpen,
+      liveConnectionState,
+      liveError,
+      liveEvents,
+      wakeWordState,
+      isMicGated,
+    ]
+  );
+
+  // Ref keeps latest state readable synchronously inside tool execute() calls
+  const stateRef = useRef<AppStateData>(stateData);
+  stateRef.current = stateData;
+
+  const agentTools = useMemo(
+    () =>
+      createAgentTools(() => stateRef.current, {
+        navigateTo,
+        closeTab,
+        setLibrarySearchQuery,
+        setActiveFolderId,
+        openDocumentModal,
+        closeDocumentModal,
+        toggleFavoriteDocument,
+        sendChatMessage,
+        toggleSourceDocument,
+        uploadCorrectedSubentroDocument,
+        goToPreviousMonth,
+        goToNextMonth,
+        goToTodayMonth,
+        openEventModal,
+        closeEventModal,
+        addCalendarEvent,
+        deleteCalendarEvent,
+        selectFileForUpload,
+        startUploadWithOcr,
+        uploadWithoutOcr,
+        confirmOcrIssue,
+        saveOcrManualCorrection,
+        setOcrConfirmedCheckbox,
+        completeOcrUpload,
+        askVoiceQuestion,
+        toggleSpeakVoiceAnswer,
+        setAgentStatus,
+      }),
+    [
+      navigateTo,
+      closeTab,
+      openDocumentModal,
+      closeDocumentModal,
+      toggleFavoriteDocument,
+      sendChatMessage,
+      toggleSourceDocument,
+      uploadCorrectedSubentroDocument,
+      goToPreviousMonth,
+      goToNextMonth,
+      goToTodayMonth,
+      openEventModal,
+      closeEventModal,
+      addCalendarEvent,
+      deleteCalendarEvent,
+      selectFileForUpload,
+      startUploadWithOcr,
+      uploadWithoutOcr,
+      confirmOcrIssue,
+      saveOcrManualCorrection,
+      completeOcrUpload,
+      askVoiceQuestion,
+      toggleSpeakVoiceAnswer,
+    ]
+  );
+
+  const executeAgentTool = useCallback(
+    (toolName: string, args: Record<string, unknown> = {}): ToolExecutionResult => {
+      const tool = agentTools.find((t) => t.name === toolName);
+      const timestamp = new Date().toLocaleTimeString('it-IT', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      if (!tool) {
+        const errorResult: ToolExecutionResult = {
+          ok: false,
+          message: `Tool "${toolName}" non registrato in src/agent/tools.ts.`,
+        };
+        setToolHistory((prev) => [
+          {
+            id: `log-${Date.now()}`,
+            timestamp,
+            toolName,
+            args,
+            result: errorResult,
+          },
+          ...prev.slice(0, 49),
+        ]);
+        return errorResult;
+      }
+
+      if (toolName !== 'set_agent_status') {
+        setAgentStatus('acting');
+      }
+
+      const result = tool.execute(args);
+
+      setToolHistory((prev) => [
+        {
+          id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          timestamp,
+          toolName,
+          args,
+          result,
+        },
+        ...prev.slice(0, 49),
+      ]);
+
+      if (toolName !== 'set_agent_status') {
+        setTimeout(() => {
+          setAgentStatus((curr) => (curr === 'acting' ? 'idle' : curr));
+        }, 800);
+      }
+
+      return result;
+    },
+    [agentTools]
+  );
+
+  const getAgentContextSnapshot = useCallback(
+    () => getAgentContext(stateRef.current),
+    []
+  );
+
+  const value = useMemo<AppStateContextValue>(
+    () => ({
+      ...stateData,
+      navigateTo,
+      closeTab,
+      openNewTab,
+      setLibrarySearchQuery,
+      setActiveFolderId,
+      openDocumentModal,
+      closeDocumentModal,
+      toggleFavoriteDocument,
+      sendChatMessage,
+      toggleSourceDocument,
+      uploadCorrectedSubentroDocument,
+      goToPreviousMonth,
+      goToNextMonth,
+      goToTodayMonth,
+      selectCalendarDay,
+      openEventModal,
+      closeEventModal,
+      setEventModalType,
+      addCalendarEvent,
+      deleteCalendarEvent,
+      openFilePickerModal,
+      closeFilePickerModal,
+      selectFileForUpload,
+      startUploadWithOcr,
+      uploadWithoutOcr,
+      confirmOcrIssue,
+      openOcrManualCorrection,
+      saveOcrManualCorrection,
+      returnToOcrIssueList,
+      setOcrConfirmedCheckbox,
+      completeOcrUpload,
+      resetUploadFlow,
+      setVoiceMode,
+      askVoiceQuestion,
+      toggleSpeakVoiceAnswer,
+      setAgentStatus,
+      toggleDebugDrawer,
+      setDebugDrawerOpen: setIsDebugDrawerOpen,
+      clearToolHistory,
+      setLiveConnectionState,
+      setLiveError,
+      setWakeWordState,
+      setMicGated,
+      addLiveEvent,
+      clearLiveEvents,
+      agentTools,
+      executeAgentTool,
+      getAgentContextSnapshot,
+    }),
+    [
+      stateData,
+      navigateTo,
+      closeTab,
+      openNewTab,
+      openDocumentModal,
+      closeDocumentModal,
+      toggleFavoriteDocument,
+      sendChatMessage,
+      toggleSourceDocument,
+      uploadCorrectedSubentroDocument,
+      goToPreviousMonth,
+      goToNextMonth,
+      goToTodayMonth,
+      selectCalendarDay,
+      openEventModal,
+      closeEventModal,
+      addCalendarEvent,
+      deleteCalendarEvent,
+      openFilePickerModal,
+      closeFilePickerModal,
+      selectFileForUpload,
+      startUploadWithOcr,
+      uploadWithoutOcr,
+      confirmOcrIssue,
+      openOcrManualCorrection,
+      saveOcrManualCorrection,
+      returnToOcrIssueList,
+      completeOcrUpload,
+      resetUploadFlow,
+      askVoiceQuestion,
+      toggleSpeakVoiceAnswer,
+      toggleDebugDrawer,
+      clearToolHistory,
+      addLiveEvent,
+      clearLiveEvents,
+      agentTools,
+      executeAgentTool,
+      getAgentContextSnapshot,
+    ]
+  );
+
+  return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
+};
+
+export function useAppState(): AppStateContextValue {
+  const ctx = useContext(AppStateContext);
+  if (!ctx) {
+    throw new Error('useAppState must be used within an AppStateProvider');
+  }
+  return ctx;
+}

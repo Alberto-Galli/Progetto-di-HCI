@@ -1,0 +1,255 @@
+export type DocumentFormat = 'PDF' | 'JPEG';
+
+export interface DocumentItem {
+  id: string;
+  name: string;
+  format: DocumentFormat;
+  size: string;
+  folderId: string;
+  property: string;
+  updatedAt: string;
+  isRecent: boolean;
+  isFavorite: boolean;
+  ocrApplied: boolean;
+  excerptTitle: string;
+  excerptBody: string;
+  highlightedClause?: string;
+  status?: 'ok' | 'warning' | 'issue' | 'resolved';
+  tags: string[];
+}
+
+export interface FolderItem {
+  id: string;
+  name: string;
+  color: 'yellow' | 'green' | 'blue';
+  section: 'recents' | 'favorite';
+  itemCount: number;
+}
+
+export type CalendarEventType = 'appuntamento' | 'scadenza';
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  shortTitle: string;
+  subtitle: string;
+  date: string; // YYYY-MM-DD
+  time?: string;
+  location?: string;
+  linkedPractice?: string;
+  reminder: string;
+  type: CalendarEventType;
+}
+
+export interface NewEventInput {
+  title: string;
+  date: string; // YYYY-MM-DD
+  type: CalendarEventType;
+  time?: string;
+  location?: string;
+  linkedPractice?: string;
+  reminder?: string;
+  subtitle?: string;
+}
+
+export type ChatFlowId =
+  | 'capire-contratto'
+  | 'trovare-informazione'
+  | 'verificare-documenti';
+
+export interface ChatAttachment {
+  name: string;
+  size: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  attachment?: ChatAttachment;
+  highlightDocId?: string;
+  highlightTitle?: string;
+  highlightExcerpt?: string;
+  timestamp: string;
+}
+
+export interface VoiceSummaryItem {
+  id: string;
+  label: string;
+  docId: string;
+}
+
+export interface VoiceExchange {
+  question: string;
+  answer: string;
+  summary: VoiceSummaryItem[];
+}
+
+export interface OcrIssueItem {
+  id: string;
+  pageLabel: string;
+  detectedText: string;
+  reason: string;
+  proposal: string | null;
+  correctedValue: string;
+  status: 'pending' | 'confirmed' | 'corrected';
+  contextBefore: string;
+  contextAfter: string;
+}
+
+export interface AppTab {
+  id: string;
+  title: string;
+  path: string;
+  icon: 'home' | 'library' | 'chat' | 'calendar' | 'upload' | 'voice';
+}
+
+export type UploadStep =
+  | 'select'
+  | 'ocr-choice'
+  | 'processing'
+  | 'ocr-review'
+  | 'ocr-manual'
+  | 'completed';
+
+export interface PendingUploadFile {
+  name: string;
+  format: DocumentFormat;
+  size: string;
+}
+
+export type VoiceMode = 'listening' | 'responding' | 'speaking';
+
+// --- Agentic Layer Types ---
+
+export type AgentStatus = 'idle' | 'listening' | 'thinking' | 'acting' | 'speaking';
+
+export type LiveConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
+
+export type WakeWordState = 'off' | 'standby' | 'active';
+
+export type LiveEventKind = 'connection' | 'audio' | 'context' | 'tool' | 'interrupted' | 'error';
+
+export interface LiveEventLogEntry {
+  id: string;
+  timestamp: string;
+  kind: LiveEventKind;
+  summary: string;
+  detail?: string;
+}
+
+export interface ToolExecutionResult {
+  ok: boolean;
+  message: string;
+  data?: unknown;
+}
+
+export interface JsonSchemaProperty {
+  type: 'string' | 'number' | 'boolean' | 'object' | 'array';
+  description: string;
+  enum?: string[];
+  nullable?: boolean;
+}
+
+export interface ToolParametersSchema {
+  type: 'object';
+  properties: Record<string, JsonSchemaProperty>;
+  required?: string[];
+}
+
+export interface AgentToolDefinition {
+  name: string;
+  description: string;
+  parameters: ToolParametersSchema;
+  sampleArgs: Record<string, unknown>;
+  execute: (args: Record<string, unknown>) => ToolExecutionResult;
+}
+
+export interface ToolLogEntry {
+  id: string;
+  timestamp: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  result: ToolExecutionResult;
+}
+
+export interface AgentContextSnapshot {
+  currentDateTime: string;
+  todayIso: string;
+  currentRoute: string;
+  screenTitle: string;
+  activeTabTitle: string;
+  agentStatus: AgentStatus;
+  openTabs: Array<{ id: string; title: string; path: string; active: boolean }>;
+  activeFilters: {
+    librarySearchQuery: string;
+    activeFolderId: string | null;
+    activeFolderName: string | null;
+    calendarYear: number;
+    calendarMonth: number;
+    calendarMonthLabel: string;
+    selectedCalendarDay: string | null;
+  };
+  openModals: {
+    selectedDocumentId: string | null;
+    selectedDocumentName: string | null;
+    isEventModalOpen: boolean;
+    eventModalType: CalendarEventType;
+    isFilePickerOpen: boolean;
+  };
+  visibleContent: Record<string, unknown>;
+  uploadState: {
+    step: UploadStep;
+    pendingFileName: string | null;
+    usedOcr: boolean;
+    pendingOcrIssues: number;
+    ocrConfirmedCheckbox: boolean;
+  };
+  voiceState: {
+    mode: VoiceMode;
+    lastQuestion: string;
+  };
+  visibleItems: {
+    documents: Array<{ id: string; name: string; folderId: string; isFavorite: boolean; status?: string }>;
+    folders: Array<{ id: string; name: string; itemCount: number }>;
+    events: Array<{ id: string; title: string; date: string; time?: string; subtitle: string; type: CalendarEventType }>;
+    ocrIssues: Array<{ id: string; pageLabel: string; detectedText: string; status: string }>;
+  };
+}
+
+export interface AppStateData {
+  currentRoute: string;
+  tabs: AppTab[];
+  activeTabId: string;
+  documents: DocumentItem[];
+  folders: FolderItem[];
+  librarySearchQuery: string;
+  activeFolderId: string | null;
+  selectedDocumentId: string | null;
+  chatThreads: Record<ChatFlowId, ChatMessage[]>;
+  sourceDocIds: Record<ChatFlowId, string[]>;
+  isChatProcessing: boolean;
+  calendarYear: number;
+  calendarMonth: number;
+  events: CalendarEvent[];
+  isEventModalOpen: boolean;
+  eventModalType: CalendarEventType;
+  selectedCalendarDay: string | null;
+  uploadStep: UploadStep;
+  pendingUploadFile: PendingUploadFile | null;
+  uploadUsedOcr: boolean;
+  ocrIssues: OcrIssueItem[];
+  activeOcrIssueId: string | null;
+  ocrConfirmedCheckbox: boolean;
+  isFilePickerOpen: boolean;
+  voiceMode: VoiceMode;
+  voiceExchange: VoiceExchange;
+  agentStatus: AgentStatus;
+  toolHistory: ToolLogEntry[];
+  isDebugDrawerOpen: boolean;
+  liveConnectionState: LiveConnectionState;
+  liveError: string | null;
+  liveEvents: LiveEventLogEntry[];
+  wakeWordState: WakeWordState;
+  isMicGated: boolean;
+}
