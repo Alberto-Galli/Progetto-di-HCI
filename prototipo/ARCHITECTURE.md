@@ -9,6 +9,8 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
 ```text
 ├── index.html                        # Entry HTML + Google Fonts (Inter, Pacifico)
 ├── vite.config.ts                    # Vite + React + @tailwindcss/vite
+├── api/
+│   └── chat.ts                       # Vercel Serverless Function per agente testuale (usa GEMINI_API_KEY server-side)
 ├── ARCHITECTURE.md                   # Questa documentazione
 └── src/
     ├── main.tsx                      # Mount React
@@ -24,12 +26,11 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
     ├── agent/
     │   ├── audioManager.ts           # Cattura 16kHz (AudioWorklet), AnalyserNode micVolume + playback 24kHz
     │   ├── ttsManager.ts             # Gestore Text-to-Speech italiano (Web Speech API) con mutua esclusione
+    │   ├── textAgent.ts              # Agente testuale unificato (scope classifier, Gemini, grounding ufficiale, tools)
     │   ├── contextSnapshot.ts        # getAgentContext(state): snapshot JSON compatto per LLM
     │   ├── documentAnalyzer.ts       # Estrazione metadati + analisi opzionale Gemini su file caricati
     │   ├── printDocument.ts          # Stampa reale PDF/immagini/TXT o layout HTML formattato via iframe
     │   └── tools.ts                  # createAgentTools(): registro centralizzato dei Client Tools
-    ├── hooks/
-    │   └── useVoiceAgent.ts          # Hook compatibilità verso VoiceAgentContext
     ├── components/
     │   ├── AppShell.tsx              # Layout principale + modali globali + VoiceCaptionsOverlay + DebugDrawer
     │   ├── ChromeTabBar.tsx          # Tab bar stile Google Chrome (curve concave, shrink, D&D, Alt+T/W)
@@ -45,7 +46,6 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
     │   ├── FileDropZone.tsx          # Dropzone riutilizzabile drag & drop + selettore file (.pdf, img, .txt)
     │   ├── GlobalDropOverlay.tsx     # Listener dragover/drop globale (isolato dal D&D interno archivio/tab)
     │   ├── ToastContainer.tsx        # Notifiche toast globali per azioni in-page (UI e tool vocali)
-    │   ├── AgentStatusBadge.tsx      # Badge flottante legacy (opzionale, sostituito dai pulsanti nativi UI)
     │   └── AgentDebugDrawer.tsx      # Pannello debug (Ctrl+Shift+D): Context JSON, Tools, Log
     └── pages/
         ├── HomePage.tsx              # Dashboard con 4 percorsi, anteprima calendario e chat bar
@@ -126,6 +126,7 @@ Ogni tool rispetta il contratto `AgentToolDefinition` (`name`, `description`, `p
 | `sort_archive` | `sortBy` (`archivedAt` \| `expirationDate` \| `name`), `order?` (`asc` \| `desc`) | Ordina l’Archivio mantenendo le cartelle prima dei documenti e scadenze nulle in fondo |
 | `share_document` | `documentId` | Apre la modale di condivisione per un documento |
 | `print_document` | `documentId` | Avvia la stampa di un documento tramite finestra di stampa del browser |
+| `create_document_note` | `name`, `content` | Salva un riepilogo o nota testuale generata dall’AI come documento `.txt` nell’Archivio |
 
 ---
 
@@ -136,7 +137,12 @@ Ogni tool rispetta il contratto `AgentToolDefinition` (`name`, `description`, `p
 2. **Text-to-Speech italiano (`src/agent/ttsManager.ts`)**: usa `window.speechSynthesis` selezionando automaticamente la migliore voce `it-IT` (preferendo voci Google/Natural su Chrome). Garantisce **esclusione reciproca** con la coda audio Live API: avviare il TTS ferma subito la Live API e viceversa; dire `"House"` o cliccare Stop cancella entrambi. Funge anche da **fallback automatico** (insieme alla Web Speech Recognition locale) se la Live API non è raggiungibile o manca la API key.
 3. **Feedback HCI (`VoiceCaptionsOverlay.tsx`)**: sostituisce il vecchio badge flottante ridondante con una barra sottotitoli live non invasiva (attivabile/nascondibile), micro-barre animate dal `micVolume` reale, etichette trasparenti di stato/azione (`Sto ordinando l'archivio...`, `Dì «House» o clicca per fermare`) e chip contestuali cliccabili per la schermata corrente.
 4. **Gating microfono, Stop-word `"House"` e politica solo Italiano**: invariati — `ActivityHandling.NO_INTERRUPTION`, gating PCM lato client mentre parla, interruzione solo con `"House"` o clic manuale, risposta sempre ed esclusivamente in italiano.
-5. **Debug Drawer (`AgentDebugDrawer`)**: sempre accessibile tramite **`Ctrl+Shift+D`** per ispezionare eventi Live API, Client Tools, snapshot `getAgentContext()` e log.
+5. **Agente Testuale Unificato (`src/agent/textAgent.ts` + `api/chat.ts`)**: integrato nella stessa architettura Single Source of Truth:
+   - Usa `getAgentContext(state)` + tutti i Client Tools condivisi di `src/agent/tools.ts` (registrando chiamate in `toolHistory`, Toast ed eventi `'text'`/`'tool'` in `AgentDebugDrawer`).
+   - Include il classificatore preventivo di ambito (`classifyPromptScope`), coda sequenziale per chat parallele, ricerca Google grounding filtrata su fonti ufficiali italiane (`.gov.it`, `normattiva.it`, `agenziaentrate.gov.it`, `.europa.eu`), fallback automatico su 429 e modalità locale offline se manca la chiave.
+   - In produzione (Vercel) chiama `/api/chat` con `process.env.GEMINI_API_KEY` lato server; su `localhost` (`vite dev`) effettua fallback automatico su `import.meta.env.VITE_GEMINI_API_KEY`.
+   - **Sinergia Testo + Voce:** l’invio di un messaggio testuale in `ChatInputBar` interrompe pulitamente l’eventuale audio vocale/TTS in corso (`interruptAgent()`), e ogni risposta testuale integra il pulsante **Ascolta** (`ttsManager`), le pillole delle azioni eseguite con CTA dirette e la card delle fonti ufficiali.
+6. **Debug Drawer (`AgentDebugDrawer`)**: sempre accessibile tramite **`Ctrl+Shift+D`** per ispezionare eventi Live API e Agente Testuale, Client Tools, snapshot `getAgentContext()` e log.
 
 ---
 

@@ -84,6 +84,17 @@ export interface ChatAttachment {
   size: string;
 }
 
+export interface ExecutedActionPill {
+  summary: string;
+  ctaType?: 'calendar' | 'doc' | 'library';
+  docId?: string;
+}
+
+export interface WebCitation {
+  url: string;
+  title: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -93,6 +104,12 @@ export interface ChatMessage {
   highlightTitle?: string;
   highlightExcerpt?: string;
   timestamp: string;
+  sourceBadge?: string;
+  executedActions?: ExecutedActionPill[];
+  webCitations?: WebCitation[];
+  searchQueries?: string[];
+  modality?: 'text' | 'voice';
+  isStreaming?: boolean;
 }
 
 export interface VoiceSummaryItem {
@@ -161,7 +178,7 @@ export interface ToastItem {
   tone: ToastTone;
 }
 
-export type LiveEventKind = 'connection' | 'audio' | 'context' | 'tool' | 'interrupted' | 'error';
+export type LiveEventKind = 'connection' | 'audio' | 'context' | 'tool' | 'interrupted' | 'error' | 'text';
 
 export interface LiveEventLogEntry {
   id: string;

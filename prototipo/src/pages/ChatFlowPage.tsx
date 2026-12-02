@@ -13,6 +13,10 @@ import {
   Download,
   Volume2,
   VolumeX,
+  Check,
+  ExternalLink,
+  Sparkles,
+  Mic,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
@@ -209,43 +213,140 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    <div className="space-y-1">{renderFormattedText(msg.content)}</div>
-
-                    {/* Discrete "Ascolta" TTS button on every AI response */}
-                    <div className="flex items-center">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isTtsSpeaking && ttsSourceId === msg.id) {
-                            stopSpeaking();
-                          } else {
-                            speakText(msg.content, msg.id);
-                          }
-                        }}
-                        className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[12px] font-semibold transition-colors cursor-pointer ${
-                          isTtsSpeaking && ttsSourceId === msg.id
-                            ? 'bg-[#0f6b52] text-white'
-                            : 'bg-[#f5f5f5] hover:bg-[#def0e5] text-[#616161] hover:text-[#0f6b52]'
-                        }`}
-                        title={
-                          isTtsSpeaking && ttsSourceId === msg.id
-                            ? 'Ferma lettura vocale'
-                            : 'Ascolta questa risposta'
-                        }
-                      >
-                        {isTtsSpeaking && ttsSourceId === msg.id ? (
-                          <>
-                            <VolumeX className="w-3.5 h-3.5" />
-                            Ferma lettura
-                          </>
-                        ) : (
-                          <>
-                            <Volume2 className="w-3.5 h-3.5" />
-                            Ascolta
-                          </>
-                        )}
-                      </button>
+                    <div className="space-y-1">
+                      {renderFormattedText(msg.content)}
+                      {msg.isStreaming && (
+                        <span
+                          className="inline-block w-2 h-4 ml-1 align-middle rounded-full bg-[#28b28d] animate-pulse"
+                          aria-hidden="true"
+                        />
+                      )}
                     </div>
+
+                    {/* Executed Client Tool Actions Pills (from unified text+voice tool calling) */}
+                    {msg.executedActions && msg.executedActions.length > 0 && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {msg.executedActions.map((act, idx) => (
+                          <div
+                            key={`${msg.id}-act-${idx}`}
+                            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#def0e5]/75 border border-[#28b28d]/30 text-[12.5px] text-[#0f6b52] font-medium"
+                          >
+                            <Check className="w-3.5 h-3.5 shrink-0" />
+                            <span>{act.summary}</span>
+                            {act.ctaType === 'calendar' && (
+                              <button
+                                type="button"
+                                onClick={() => navigateTo('/calendario', 'Calendario', 'calendar')}
+                                className="font-semibold underline hover:text-[#094a38] cursor-pointer ml-1"
+                              >
+                                Apri calendario →
+                              </button>
+                            )}
+                            {act.ctaType === 'doc' && act.docId && (
+                              <button
+                                type="button"
+                                onClick={() => openDocumentModal(act.docId!)}
+                                className="font-semibold underline hover:text-[#094a38] cursor-pointer ml-1"
+                              >
+                                Apri documento →
+                              </button>
+                            )}
+                            {act.ctaType === 'library' && (
+                              <button
+                                type="button"
+                                onClick={() => navigateTo('/library', 'Library', 'library')}
+                                className="font-semibold underline hover:text-[#094a38] cursor-pointer ml-1"
+                              >
+                                Apri archivio →
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Official Online Sources Card (Google Search Grounding on .gov.it / Normattiva) */}
+                    {((msg.webCitations && msg.webCitations.length > 0) ||
+                      (msg.searchQueries && msg.searchQueries.length > 0)) && (
+                      <div className="rounded-[20px] border border-[#e3e3e3] bg-[#f8faf9] p-4 space-y-2">
+                        <p className="text-[11.5px] font-semibold uppercase tracking-wider text-[#0f6b52]">
+                          Fonti ufficiali consultate online
+                        </p>
+                        {msg.searchQueries && msg.searchQueries.length > 0 && (
+                          <p className="text-[12px] text-[#616161]">
+                            Ricerca: {msg.searchQueries.map((q) => `“${q}”`).join(', ')}
+                          </p>
+                        )}
+                        {msg.webCitations && msg.webCitations.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {msg.webCitations.map((c) => (
+                              <a
+                                key={c.url}
+                                href={c.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-[#dcdcdc] hover:border-[#0f6b52] text-[12px] font-medium text-[#0f6b52] transition-colors"
+                              >
+                                <span className="truncate max-w-[260px]">{c.title}</span>
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Discrete "Ascolta" TTS button + AI source badge */}
+                    {!msg.isStreaming && (
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isTtsSpeaking && ttsSourceId === msg.id) {
+                              stopSpeaking();
+                            } else {
+                              speakText(msg.content, msg.id);
+                            }
+                          }}
+                          className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[12px] font-semibold transition-colors cursor-pointer ${
+                            isTtsSpeaking && ttsSourceId === msg.id
+                              ? 'bg-[#0f6b52] text-white'
+                              : 'bg-[#f5f5f5] hover:bg-[#def0e5] text-[#616161] hover:text-[#0f6b52]'
+                          }`}
+                          title={
+                            isTtsSpeaking && ttsSourceId === msg.id
+                              ? 'Ferma lettura vocale'
+                              : 'Ascolta questa risposta'
+                          }
+                        >
+                          {isTtsSpeaking && ttsSourceId === msg.id ? (
+                            <>
+                              <VolumeX className="w-3.5 h-3.5" />
+                              Ferma lettura
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="w-3.5 h-3.5" />
+                              Ascolta
+                            </>
+                          )}
+                        </button>
+
+                        {msg.modality === 'voice' && (
+                          <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#0f6b52] bg-[#def0e5]/70 px-2 py-0.5 rounded-full">
+                            <Mic className="w-3 h-3" />
+                            Voce
+                          </span>
+                        )}
+
+                        {msg.sourceBadge && (
+                          <span className="inline-flex items-center gap-1 text-[11.5px] text-[#888]">
+                            <Sparkles className="w-3 h-3 text-[#28b28d]" />
+                            {msg.sourceBadge}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     {/* Highlighted document excerpt card (matching Trovare un'informazione Figma) */}
                     {msg.highlightDocId && msg.highlightExcerpt && (

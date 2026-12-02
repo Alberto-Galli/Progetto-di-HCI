@@ -32,6 +32,7 @@ const EVENT_KIND_BADGE: Record<LiveEventKind, string> = {
   tool: 'bg-[#28b28d]/25 text-[#5eead4]',
   interrupted: 'bg-amber-500/25 text-amber-300',
   error: 'bg-red-500/25 text-red-300',
+  text: 'bg-emerald-500/25 text-emerald-300',
 };
 
 export const AgentDebugDrawer: React.FC = () => {

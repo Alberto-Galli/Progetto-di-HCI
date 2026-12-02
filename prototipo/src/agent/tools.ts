@@ -34,6 +34,7 @@ export interface AgentToolActionBridge {
   setArchiveSort: (sortBy: ArchiveSortBy, order: ArchiveSortOrder) => void;
   openShareModal: (docIds: string[]) => void;
   triggerPrintDocument: (docId: string) => void;
+  createDocumentNote: (name: string, content: string) => { id: string; name: string };
   sendChatMessage: (flowId: ChatFlowId, text: string, attachmentName?: string) => void;
   toggleSourceDocument: (flowId: ChatFlowId, docId: string) => void;
   uploadCorrectedSubentroDocument: () => void;
@@ -1326,6 +1327,42 @@ export function createAgentTools(
           ok: true,
           message: `Stampa avviata per "${doc.name}".`,
           data: { docId: doc.id, name: doc.name },
+        };
+      },
+    },
+    {
+      name: 'create_document_note',
+      description:
+        'Salva un nuovo riepilogo o nota testuale generata dall’assistente come documento .txt direttamente nell’Archivio.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: {
+            type: 'string',
+            description: 'Nome del file nota (es. "Riepilogo_contratto.txt").',
+          },
+          content: {
+            type: 'string',
+            description: 'Testo completo della nota o del riepilogo da salvare.',
+          },
+        },
+        required: ['name', 'content'],
+      },
+      sampleArgs: {
+        name: 'Riepilogo_contratto.txt',
+        content: 'Contratto di locazione 4+4: preavviso 6 mesi, spese condominiali ordinarie 120 EUR/mese.',
+      },
+      execute: (args) => {
+        const name = String(args.name ?? '').trim() || `Nota_House_${Date.now()}.txt`;
+        const content = String(args.content ?? '').trim();
+        if (!content) {
+          return { ok: false, message: 'Il contenuto della nota non può essere vuoto.' };
+        }
+        const created = actions.createDocumentNote(name, content);
+        return {
+          ok: true,
+          message: `Documento "${created.name}" salvato nell’Archivio.`,
+          data: { id: created.id, name: created.name },
         };
       },
     },

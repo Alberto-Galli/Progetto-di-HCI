@@ -21,6 +21,7 @@ import { getAgentContext } from '../agent/contextSnapshot';
 import { createAgentTools } from '../agent/tools';
 import { analyzeUploadedFile, isSupportedUploadFile } from '../agent/documentAnalyzer';
 import { printDocumentItem } from '../agent/printDocument';
+import { runTextAgent } from '../agent/textAgent';
 import type {
   AgentContextSnapshot,
   AgentStatus,
@@ -93,9 +94,11 @@ export interface AppStateContextValue extends AppStateData {
   closeTagManager: () => void;
   triggerPrintDocument: (docId: string) => void;
   getFolderBreadcrumb: (folderId: string | null) => FolderItem[];
+  createDocumentNote: (name: string, content: string) => DocumentItem;
 
   // Chat & Document Analysis Flows
   sendChatMessage: (flowId: ChatFlowId, text: string, attachmentName?: string) => void;
+  appendVoiceTurnToChat: (flowId: ChatFlowId, role: 'user' | 'assistant', content: string) => void;
   toggleSourceDocument: (flowId: ChatFlowId, docId: string) => void;
   uploadCorrectedSubentroDocument: () => void;
 
@@ -166,90 +169,6 @@ const ROUTE_META: Record<string, { title: string; icon: AppTab['icon'] }> = {
   '/chat/verificare-documenti': { title: 'Verificare i documenti', icon: 'chat' },
   '/voce': { title: 'Chat vocale', icon: 'voice' },
 };
-
-function generateAssistantReply(
-  flowId: ChatFlowId,
-  query: string
-): Omit<ChatMessage, 'id' | 'timestamp'> {
-  const lower = query.toLowerCase();
-
-  if (
-    lower.includes('polizza') ||
-    lower.includes('assicuraz') ||
-    lower.includes('danni') ||
-    lower.includes('sinistr')
-  ) {
-    return {
-      role: 'assistant',
-      content:
-        'Nella **Polizza assicurativa di Via Verdi** sono coperti **incendi, danni da acqua e furto**. In caso di sinistro, la denuncia va presentata entro **3 giorni dall’evento** (Art. 7 – Denuncia del sinistro).',
-      highlightDocId: 'doc-polizza-verdi',
-      highlightTitle: 'Art. 7 – Denuncia del sinistro e garanzie',
-      highlightExcerpt:
-        'La copertura assicurativa comprende incendi, danni da acqua condotta e furto con scasso. Denuncia scritta entro 3 giorni dall’evento.',
-    };
-  }
-
-  if (lower.includes('spese') || lower.includes('condomin') || lower.includes('manutenz')) {
-    return {
-      role: 'assistant',
-      content:
-        'Secondo gli **articoli 8 e 11** del contratto di affitto, le **spese condominiali ordinarie** ammontano a **120 € mensili** (salvo conguaglio) e sono a carico del conduttore insieme alle utenze e alla manutenzione ordinaria. Le spese straordinarie restano a carico del locatore.',
-      highlightDocId: 'doc-contratto-matteo',
-      highlightTitle: 'Art. 8 e 11 – Ripartizione delle spese',
-      highlightExcerpt:
-        'Spese condominiali ordinarie a carico della conduttrice: 120 € mensili salvo conguaglio annuale. Manutenzione straordinaria a carico del locatore.',
-    };
-  }
-
-  if (
-    lower.includes('scad') ||
-    lower.includes('preavvis') ||
-    lower.includes('rinnov') ||
-    lower.includes('durat')
-  ) {
-    return {
-      role: 'assistant',
-      content:
-        'Il contratto di Via Verdi ha una durata di **4 anni** con prossima scadenza il **31 dicembre 2027** e rinnovo automatico di altri 4 anni. Per disdetta o recesso anticipato è richiesto un **preavviso scritto di almeno 6 mesi** (Art. 3).',
-      highlightDocId: 'doc-contratto-matteo',
-      highlightTitle: 'Art. 3 – Durata, scadenza e rinnovo',
-      highlightExcerpt:
-        'Durata 4+4 anni, prossima scadenza 31 dicembre 2027, preavviso scritto di almeno 6 mesi.',
-    };
-  }
-
-  if (
-    lower.includes('subentr') ||
-    lower.includes('luca') ||
-    lower.includes('matteo') ||
-    lower.includes('verific')
-  ) {
-    return {
-      role: 'assistant',
-      content:
-        'Ho riesaminato i fascicoli del subentro: **Matteo Rossi** ha tutta la documentazione conforme, mentre per **Luca Bianchi** è necessario sostituire il documento d’identità scaduto (10/10/2026) e far firmare la delega.',
-      highlightDocId: 'doc-allegati-luca',
-      highlightTitle: 'Anomalie rilevate – Allegati Luca Bianchi',
-      highlightExcerpt:
-        'Documento identificativo scaduto il 10/10/2026 e campo firma delegante mancante.',
-    };
-  }
-
-  if (flowId === 'verificare-documenti') {
-    return {
-      role: 'assistant',
-      content:
-        'Ho controllato i documenti selezionati nella barra laterale **Source**. Tutti i dati anagrafici principali coincidono; se vuoi, puoi caricare i documenti aggiornati per ripetere il controllo automatico.',
-    };
-  }
-
-  return {
-    role: 'assistant',
-    content:
-      'Ho consultato i documenti presenti nella tua libreria. Posso approfondire clausole specifiche del contratto di **Via Verdi**, verificare la **polizza assicurativa** o ricontrollare gli allegati della **pratica di subentro**.',
-  };
-}
 
 export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const navigate = useNavigate();
@@ -719,7 +638,81 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [folders]
   );
 
-  // --- Chat Actions ---
+  const createDocumentNote = useCallback(
+    (name: string, content: string): DocumentItem => {
+      const cleanName = name.trim() || `Nota_House_${Date.now()}.txt`;
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const todayLabel = new Intl.DateTimeFormat('it-IT', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }).format(new Date());
+
+      const newDoc: DocumentItem = {
+        id: `doc-note-${Date.now()}`,
+        name: cleanName,
+        format: cleanName.toLowerCase().endsWith('.pdf') ? 'PDF' : 'TXT',
+        size: `${Math.max(1, Math.ceil(content.length / 1024))} KB`,
+        folderId: activeFolderId,
+        property: 'Nota creata da House',
+        updatedAt: todayLabel,
+        archivedAt: todayIso,
+        expirationDate: null,
+        tagIds: [],
+        isRecent: true,
+        isFavorite: false,
+        ocrApplied: false,
+        excerptTitle: cleanName.replace(/\.[^.]+$/, ''),
+        excerptBody: content,
+        summary: content.slice(0, 260),
+        extractedText: content,
+        status: 'ok',
+        tags: ['nota', 'house'],
+      };
+
+      setDocuments((prev) => [newDoc, ...prev]);
+      showToast(`Nota salvata in Archivio: "${cleanName}"`, 'success');
+      return newDoc;
+    },
+    [activeFolderId, showToast]
+  );
+
+  // Forward refs populated once agentTools, executeAgentTool & addLiveEvent are created below
+  const agentToolsRef = useRef<AgentToolDefinition[]>([]);
+  const executeAgentToolRef = useRef<
+    (toolName: string, args?: Record<string, unknown>) => ToolExecutionResult
+  >(() => ({ ok: false, message: 'Tool registry non ancora pronto.' }));
+  const addLiveEventRef = useRef<
+    (kind: LiveEventKind, summary: string, detail?: string) => void
+  >(() => {});
+
+  const appendVoiceTurnToChat = useCallback(
+    (flowId: ChatFlowId, role: 'user' | 'assistant', content: string) => {
+      const trimmed = content.trim();
+      if (!trimmed) return;
+      const now = new Date().toLocaleTimeString('it-IT', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setChatThreads((prev) => ({
+        ...prev,
+        [flowId]: [
+          ...prev[flowId],
+          {
+            id: `msg-v-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            role,
+            content: trimmed,
+            timestamp: now,
+            modality: 'voice',
+            sourceBadge: role === 'assistant' ? 'House · Voce' : undefined,
+          },
+        ],
+      }));
+    },
+    []
+  );
+
+  // --- Chat Actions (Unified Text Agent powered by Gemini + shared Client Tools) ---
   const sendChatMessage = useCallback(
     (flowId: ChatFlowId, text: string, attachmentName?: string) => {
       const trimmed = text.trim();
@@ -730,12 +723,16 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         minute: '2-digit',
       });
 
+      const historyBefore = stateRef.current.chatThreads[flowId] ?? [];
+      const attachedDocIds = stateRef.current.sourceDocIds[flowId] ?? [];
+
       const userMsg: ChatMessage = {
         id: `msg-u-${Date.now()}`,
         role: 'user',
         content: trimmed,
         attachment: attachmentName ? { name: attachmentName, size: '2MB' } : undefined,
         timestamp: now,
+        modality: 'text',
       };
 
       setChatThreads((prev) => ({
@@ -744,22 +741,83 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }));
       setIsChatProcessing(true);
 
-      setTimeout(() => {
-        const reply = generateAssistantReply(flowId, trimmed);
-        const aiMsg: ChatMessage = {
-          id: `msg-a-${Date.now()}`,
-          ...reply,
-          timestamp: new Date().toLocaleTimeString('it-IT', {
+      void runTextAgent({
+        prompt: trimmed,
+        history: historyBefore,
+        attachedDocIds,
+        getState: () => stateRef.current,
+        agentTools: agentToolsRef.current,
+        executeTool: (toolName, args) => executeAgentToolRef.current(toolName, args),
+        onLogEvent: (kind, summary, detail) => addLiveEventRef.current(kind, summary, detail),
+      })
+        .then((reply) => {
+          const msgId = `msg-a-${Date.now()}`;
+          const timestamp = new Date().toLocaleTimeString('it-IT', {
             hour: '2-digit',
             minute: '2-digit',
-          }),
-        };
-        setChatThreads((prev) => ({
-          ...prev,
-          [flowId]: [...prev[flowId], aiMsg],
-        }));
-        setIsChatProcessing(false);
-      }, 650);
+          });
+
+          // Insert empty streaming message immediately and hide the thinking spinner
+          const streamingMsg: ChatMessage = {
+            id: msgId,
+            role: 'assistant',
+            content: '',
+            sourceBadge: reply.sourceBadge,
+            modality: 'text',
+            isStreaming: true,
+            timestamp,
+          };
+
+          setIsChatProcessing(false);
+          setChatThreads((prev) => ({
+            ...prev,
+            [flowId]: [...prev[flowId], streamingMsg],
+          }));
+
+          // Smooth Gemini-like progressive word-by-word reveal
+          const fullText = reply.text;
+          const tokens = fullText.match(/\S+\s*/g) ?? [fullText];
+          const wordsPerTick = tokens.length > 90 ? 3 : tokens.length > 45 ? 2 : 1;
+          let tokenIndex = 0;
+
+          const streamInterval = window.setInterval(() => {
+            tokenIndex = Math.min(tokens.length, tokenIndex + wordsPerTick);
+            const partialText = tokens.slice(0, tokenIndex).join('');
+            const isDone = tokenIndex >= tokens.length;
+
+            setChatThreads((prev) => ({
+              ...prev,
+              [flowId]: prev[flowId].map((m) =>
+                m.id === msgId
+                  ? {
+                      ...m,
+                      content: isDone ? fullText : partialText,
+                      isStreaming: !isDone,
+                      ...(isDone
+                        ? {
+                            executedActions: reply.executedActions,
+                            webCitations: reply.webCitations,
+                            searchQueries: reply.searchQueries,
+                            highlightDocId: reply.highlightDoc?.id,
+                            highlightTitle: reply.highlightDoc?.excerptTitle,
+                            highlightExcerpt:
+                              reply.highlightDoc?.highlightedClause ||
+                              reply.highlightDoc?.excerptBody,
+                          }
+                        : {}),
+                    }
+                  : m
+              ),
+            }));
+
+            if (isDone) {
+              window.clearInterval(streamInterval);
+            }
+          }, 26);
+        })
+        .catch(() => {
+          setIsChatProcessing(false);
+        });
     },
     []
   );
@@ -1327,6 +1385,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setArchiveSort,
         openShareModal,
         triggerPrintDocument,
+        createDocumentNote,
         sendChatMessage,
         toggleSourceDocument,
         uploadCorrectedSubentroDocument,
@@ -1364,6 +1423,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setArchiveSort,
       openShareModal,
       triggerPrintDocument,
+      createDocumentNote,
       sendChatMessage,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,
@@ -1445,6 +1505,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
+  // Sync forward refs for the unified text agent
+  agentToolsRef.current = agentTools;
+  executeAgentToolRef.current = executeAgentTool;
+  addLiveEventRef.current = addLiveEvent;
+
   const value = useMemo<AppStateContextValue>(
     () => ({
       ...stateData,
@@ -1480,7 +1545,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       closeTagManager,
       triggerPrintDocument,
       getFolderBreadcrumb,
+      createDocumentNote,
       sendChatMessage,
+      appendVoiceTurnToChat,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,
       goToPreviousMonth,
@@ -1558,7 +1625,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       closeTagManager,
       triggerPrintDocument,
       getFolderBreadcrumb,
+      createDocumentNote,
       sendChatMessage,
+      appendVoiceTurnToChat,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,
       goToPreviousMonth,

@@ -24,12 +24,17 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
     micVolume,
     liveTranscript,
     toggleVoiceSession,
+    interruptAgent,
   } = useVoiceAgentContext();
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = value.trim();
     if (!trimmed) return;
+    // Prevent audio overlap: cleanly interrupt voice/TTS when user sends a text message
+    if (isSpeaking) {
+      interruptAgent();
+    }
     onSubmit(trimmed);
     setValue('');
   };
