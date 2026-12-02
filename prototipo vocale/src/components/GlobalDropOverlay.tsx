@@ -13,8 +13,11 @@ export const GlobalDropOverlay: React.FC = () => {
   const dragCounterRef = useRef(0);
 
   useEffect(() => {
-    const hasFiles = (e: DragEvent) =>
-      Array.from(e.dataTransfer?.types ?? []).includes('Files');
+    const hasFiles = (e: DragEvent) => {
+      const types = Array.from(e.dataTransfer?.types ?? []);
+      if (types.includes('application/x-homedoc-tab')) return false;
+      return types.includes('Files');
+    };
 
     const handleDragEnter = (e: DragEvent) => {
       if (!hasFiles(e)) return;

@@ -14,7 +14,9 @@ import type {
 
 export interface AgentToolActionBridge {
   navigateTo: (path: string, tabTitle?: string, icon?: AppTab['icon']) => void;
-  closeTab: (tabId: string) => void;
+  switchTab: (tabId: string) => void;
+  openNewTab: (initialRoute?: string) => AppTab;
+  closeTab: (tabId?: string) => void;
   setLibrarySearchQuery: (query: string) => void;
   setActiveFolderId: (folderId: string | null) => void;
   openDocumentModal: (docId: string) => void;
@@ -294,27 +296,88 @@ export function createAgentTools(
       },
     },
     {
-      name: 'close_tab',
-      description: 'Chiude una scheda aperta nella barra superiore dato il suo tabId.',
+      name: 'open_new_tab',
+      description:
+        'Apre una nuova scheda nella barra in alto (default: Home) e la seleziona subito come attiva.',
+      parameters: {
+        type: 'object',
+        properties: {
+          route: {
+            type: 'string',
+            description: 'Rotta opzionale da aprire nella nuova scheda (default "/").',
+            enum: VALID_ROUTES,
+          },
+        },
+      },
+      sampleArgs: { route: '/' },
+      execute: (args) => {
+        const route = args.route ? String(args.route) : '/';
+        if (!VALID_ROUTES.includes(route)) {
+          return { ok: false, message: `Rotta non valida: "${route}".` };
+        }
+        const tab = actions.openNewTab(route);
+        return {
+          ok: true,
+          message: `Nuova scheda "${tab.title}" aperta.`,
+          data: { id: tab.id, title: tab.title, route: tab.route },
+        };
+      },
+    },
+    {
+      name: 'switch_tab',
+      description: 'Passa a un’altra scheda già aperta nella barra in alto tramite tabId o titolo.',
       parameters: {
         type: 'object',
         properties: {
           tabId: {
             type: 'string',
-            description: 'ID della scheda da chiudere (es. "tab-home").',
+            description: 'ID della scheda o parte del titolo della scheda da attivare.',
           },
         },
         required: ['tabId'],
       },
       sampleArgs: { tabId: 'tab-home' },
       execute: (args) => {
-        const tabId = String(args.tabId ?? '');
-        const exists = getState().tabs.some((t) => t.id === tabId);
-        if (!exists) {
-          return { ok: false, message: `Scheda "${tabId}" non trovata.` };
+        const key = String(args.tabId ?? '').trim().toLowerCase();
+        const tab = getState().tabs.find(
+          (t) => t.id.toLowerCase() === key || t.title.toLowerCase().includes(key)
+        );
+        if (!tab) {
+          return { ok: false, message: `Scheda "${args.tabId}" non trovata.` };
         }
-        actions.closeTab(tabId);
-        return { ok: true, message: `Scheda "${tabId}" chiusa.` };
+        actions.switchTab(tab.id);
+        return {
+          ok: true,
+          message: `Attivata scheda "${tab.title}".`,
+          data: { id: tab.id, title: tab.title, route: tab.route },
+        };
+      },
+    },
+    {
+      name: 'close_tab',
+      description:
+        'Chiude una scheda aperta nella barra superiore dato il suo tabId (o la scheda attiva se omesso).',
+      parameters: {
+        type: 'object',
+        properties: {
+          tabId: {
+            type: 'string',
+            description: 'ID opzionale della scheda da chiudere; se omesso chiude la scheda attiva.',
+          },
+        },
+      },
+      sampleArgs: {},
+      execute: (args) => {
+        const state = getState();
+        const rawId = args.tabId ? String(args.tabId).trim() : state.activeTabId;
+        const target = state.tabs.find(
+          (t) => t.id === rawId || t.title.toLowerCase().includes(rawId.toLowerCase())
+        );
+        if (!target) {
+          return { ok: false, message: `Scheda "${rawId}" non trovata.` };
+        }
+        actions.closeTab(target.id);
+        return { ok: true, message: `Scheda "${target.title}" chiusa.` };
       },
     },
     {

@@ -48,10 +48,17 @@ import type {
 } from '../types/app';
 
 export interface AppStateContextValue extends AppStateData {
-  // Navigation & Tabs
-  navigateTo: (path: string, tabTitle?: string, icon?: AppTab['icon']) => void;
-  closeTab: (tabId: string) => void;
-  openNewTab: () => void;
+  // Navigation & Chrome Tabs
+  navigateTo: (
+    route: string,
+    tabTitle?: string,
+    icon?: AppTab['icon'],
+    params?: Record<string, unknown>
+  ) => void;
+  switchTab: (tabId: string) => void;
+  closeTab: (tabId?: string) => void;
+  openNewTab: (initialRoute?: string) => AppTab;
+  reorderTabs: (fromTabId: string, toTabId: string) => void;
 
   // Library & Documents
   setLibrarySearchQuery: (query: string) => void;
@@ -221,9 +228,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Tabs
+  // Tabs (Google Chrome model)
   const [tabs, setTabs] = useState<AppTab[]>([
-    { id: 'tab-home', title: 'Home', path: '/', icon: 'home' },
+    { id: 'tab-home', title: 'Home', route: '/', icon: 'home' },
   ]);
   const [activeTabId, setActiveTabId] = useState<string>('tab-home');
 
@@ -290,48 +297,94 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }, 3000);
   }, []);
 
-  // --- Navigation & Tab Actions ---
+  // --- Navigation & Chrome Tab Actions ---
   const navigateTo = useCallback(
-    (path: string, customTitle?: string, customIcon?: AppTab['icon']) => {
-      const meta = ROUTE_META[path] ?? { title: 'Scheda', icon: 'home' as const };
+    (
+      route: string,
+      customTitle?: string,
+      customIcon?: AppTab['icon'],
+      params?: Record<string, unknown>
+    ) => {
+      const meta = ROUTE_META[route] ?? { title: 'Scheda', icon: 'home' as const };
       const title = customTitle ?? meta.title;
       const icon = customIcon ?? meta.icon;
 
       setTabs((prev) => {
-        const existing = prev.find((t) => t.path === path);
-        if (existing) {
-          setActiveTabId(existing.id);
-          return prev;
+        if (prev.length === 0) {
+          const fresh: AppTab = {
+            id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            title,
+            route,
+            icon,
+            ...(params ? { params } : {}),
+          };
+          setActiveTabId(fresh.id);
+          return [fresh];
         }
-        const newTab: AppTab = {
-          id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          title,
-          path,
-          icon,
-        };
-        setActiveTabId(newTab.id);
-        return [...prev, newTab];
+        return prev.map((t) =>
+          t.id === activeTabId
+            ? { ...t, title, route, icon, ...(params ? { params } : { params: undefined }) }
+            : t
+        );
       });
-      navigate(path);
+      navigate(route);
+    },
+    [activeTabId, navigate]
+  );
+
+  const switchTab = useCallback(
+    (tabId: string) => {
+      const target = tabs.find((t) => t.id === tabId);
+      if (!target) return;
+      setActiveTabId(target.id);
+      navigate(target.route);
+    },
+    [navigate, tabs]
+  );
+
+  const openNewTab = useCallback(
+    (initialRoute = '/'): AppTab => {
+      const meta = ROUTE_META[initialRoute] ?? { title: 'Home', icon: 'home' as const };
+      const newTab: AppTab = {
+        id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: meta.title,
+        route: initialRoute,
+        icon: meta.icon,
+      };
+      setTabs((prev) => [...prev, newTab]);
+      setActiveTabId(newTab.id);
+      navigate(initialRoute);
+      return newTab;
     },
     [navigate]
   );
 
   const closeTab = useCallback(
-    (tabId: string) => {
+    (targetTabId?: string) => {
+      const idToClose = targetTabId ?? activeTabId;
       setTabs((prev) => {
+        const idx = prev.findIndex((t) => t.id === idToClose);
+        if (idx === -1) return prev;
+
+        // If closing the last remaining tab, always open a fresh clean Home tab
         if (prev.length <= 1) {
-          const homeTab: AppTab = { id: 'tab-home', title: 'Home', path: '/', icon: 'home' };
-          setActiveTabId('tab-home');
+          const freshHome: AppTab = {
+            id: `tab-home-${Date.now()}`,
+            title: 'Home',
+            route: '/',
+            icon: 'home',
+          };
+          setActiveTabId(freshHome.id);
           navigate('/');
-          return [homeTab];
+          return [freshHome];
         }
-        const idx = prev.findIndex((t) => t.id === tabId);
-        const nextTabs = prev.filter((t) => t.id !== tabId);
-        if (activeTabId === tabId) {
-          const fallback = nextTabs[Math.max(0, idx - 1)] ?? nextTabs[0];
-          setActiveTabId(fallback.id);
-          navigate(fallback.path);
+
+        const nextTabs = prev.filter((t) => t.id !== idToClose);
+        if (activeTabId === idToClose) {
+          // Chrome rule: activate right-adjacent tab if it exists, otherwise left-adjacent
+          const nextActive = nextTabs[idx] ?? nextTabs[idx - 1] ?? nextTabs[0];
+          setActiveTabId(nextActive.id);
+          navigate(nextActive.route);
         }
         return nextTabs;
       });
@@ -339,13 +392,18 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [activeTabId, navigate]
   );
 
-  const openNewTab = useCallback(() => {
-    if (location.pathname === '/') {
-      showToast('Sei già nella scheda Home', 'info');
-      return;
-    }
-    navigateTo('/', 'Home', 'home');
-  }, [location.pathname, navigateTo, showToast]);
+  const reorderTabs = useCallback((fromTabId: string, toTabId: string) => {
+    if (fromTabId === toTabId) return;
+    setTabs((prev) => {
+      const fromIndex = prev.findIndex((t) => t.id === fromTabId);
+      const toIndex = prev.findIndex((t) => t.id === toTabId);
+      if (fromIndex === -1 || toIndex === -1) return prev;
+      const updated = [...prev];
+      const [moved] = updated.splice(fromIndex, 1);
+      updated.splice(toIndex, 0, moved);
+      return updated;
+    });
+  }, []);
 
   // --- Library Actions ---
   const setActiveFolderIdWithFeedback = useCallback(
@@ -949,6 +1007,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     () =>
       createAgentTools(() => stateRef.current, {
         navigateTo,
+        switchTab,
+        openNewTab,
         closeTab,
         setLibrarySearchQuery,
         setActiveFolderId,
@@ -978,6 +1038,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }),
     [
       navigateTo,
+      switchTab,
+      openNewTab,
       closeTab,
       openDocumentModal,
       closeDocumentModal,
@@ -1067,8 +1129,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     () => ({
       ...stateData,
       navigateTo,
+      switchTab,
       closeTab,
       openNewTab,
+      reorderTabs,
       setLibrarySearchQuery,
       setActiveFolderId: setActiveFolderIdWithFeedback,
       openDocumentModal,
@@ -1122,8 +1186,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [
       stateData,
       navigateTo,
+      switchTab,
       closeTab,
       openNewTab,
+      reorderTabs,
       setActiveFolderIdWithFeedback,
       openDocumentModal,
       closeDocumentModal,

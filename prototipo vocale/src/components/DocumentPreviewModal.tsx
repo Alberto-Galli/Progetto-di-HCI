@@ -51,7 +51,7 @@ export const DocumentPreviewModal: React.FC = () => {
       onClick={closeDocumentModal}
     >
       <div
-        className="w-full max-w-[840px] bg-white rounded-[28px] border border-[#e6e6e6] shadow-[0_24px_72px_rgba(0,0,0,0.2)] overflow-hidden animate-modal-in flex flex-col max-h-[90vh]"
+        className="w-full max-w-[840px] bg-white rounded-[32px] border border-[#e6e6e6] shadow-[0px_20px_72px_0px_rgba(0,0,0,0.18)] overflow-hidden animate-modal-in flex flex-col max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top bar */}

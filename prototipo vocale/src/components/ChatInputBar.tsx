@@ -60,7 +60,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
         <button
           type="button"
           onClick={handleVoiceClick}
-          className="h-9 w-[52px] rounded-[18px] bg-[#28b28d]/25 hover:bg-[#28b28d]/35 text-[#0f6b52] flex items-center justify-center transition-colors cursor-pointer"
+          className="h-[36px] w-[54px] rounded-[18px] bg-[#28b28d] text-white flex items-center justify-center cursor-pointer"
           title="Avvia chat vocale"
           aria-label="Avvia chat vocale"
         >
@@ -69,7 +69,7 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
 
         <button
           type="submit"
-          className="h-9 w-[52px] rounded-[18px] bg-[#28b28d] hover:bg-[#219b7a] text-white flex items-center justify-center transition-colors cursor-pointer"
+          className="h-[36px] w-[54px] rounded-[18px] bg-[#28b28d] text-white flex items-center justify-center cursor-pointer"
           title="Invia richiesta"
           aria-label="Invia richiesta"
         >

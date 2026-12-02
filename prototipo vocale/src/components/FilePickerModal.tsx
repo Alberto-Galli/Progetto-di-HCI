@@ -27,7 +27,7 @@ export const FilePickerModal: React.FC = () => {
       onClick={closeFilePickerModal}
     >
       <div
-        className="w-full max-w-[680px] bg-white rounded-[28px] border border-[#e6e6e6] shadow-[0_24px_72px_rgba(0,0,0,0.2)] overflow-hidden animate-modal-in"
+        className="w-full max-w-[680px] bg-white rounded-[32px] border border-[#e6e6e6] shadow-[0px_20px_72px_0px_rgba(0,0,0,0.18)] overflow-hidden animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-7 py-5 border-b border-[#efefef]">

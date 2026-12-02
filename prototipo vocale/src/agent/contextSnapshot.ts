@@ -224,8 +224,8 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
     openTabs: state.tabs.map((t) => ({
       id: t.id,
       title: t.title,
-      path: t.path,
-      active: t.id === state.activeTabId,
+      route: t.route,
+      isActive: t.id === state.activeTabId,
     })),
     activeFilters: {
       librarySearchQuery: state.librarySearchQuery,

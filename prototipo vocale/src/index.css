@@ -16,6 +16,7 @@
   --color-ink-muted: #949494;
 
   --color-brand-green: #13a10e;
+  --color-brand-green-hover: #10840b;
   --color-brand-emerald: #0f6b52;
   --color-brand-teal: #28b28d;
   --color-brand-teal-soft: rgba(40, 178, 141, 0.2);
@@ -23,6 +24,16 @@
   --color-brand-amber: #fff2c9;
   --color-brand-avatar-bg: #89f58b;
   --color-brand-avatar-ink: #005601;
+
+  /* Pietro-sperimentale interactive overlays & shape scale */
+  --overlay-hover: rgba(0, 0, 0, 0.075);
+  --overlay-pressed: rgba(0, 0, 0, 0);
+  --radius-card: 32px;
+  --radius-modal: 32px;
+  --radius-item: 18px;
+  --radius-input: 12px;
+  --radius-event: 10px;
+  --shadow-modal: 0px 20px 72px 0px rgba(0, 0, 0, 0.18);
 }
 
 @layer base {
@@ -35,16 +46,25 @@
     color: var(--color-ink);
   }
 
+  /* Pietro-sperimentale visual interaction:
+     - Hover: subtle 7.5% neutral darkening overlay over any surface
+     - Pressed (MOUSE_DOWN / :active): crisp overlay release back to pure fill + subtle 1px tactile press */
   button:not(:disabled),
   [role="button"] {
     transition-property: transform, background-color, border-color, color, box-shadow, opacity;
-    transition-duration: 150ms;
+    transition-duration: 140ms;
     transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  button:not(:disabled):hover,
+  [role="button"]:hover {
+    box-shadow: inset 0 0 0 999px var(--overlay-hover);
   }
 
   button:not(:disabled):active,
   [role="button"]:active {
-    transform: scale(0.97);
+    box-shadow: inset 0 0 0 999px var(--overlay-pressed);
+    transform: translateY(1px) scale(0.985);
   }
 
   button:focus-visible,

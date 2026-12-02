@@ -28,7 +28,8 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
     ├── hooks/
     │   └── useVoiceAgent.ts          # Client Gemini Live API (gemini-3.8-live), tool calling e sync contesto
     ├── components/
-    │   ├── AppShell.tsx              # Layout a schede stile browser + modali globali + overlay agente
+    │   ├── AppShell.tsx              # Layout principale + modali globali + overlay agente
+    │   ├── ChromeTabBar.tsx          # Tab bar stile Google Chrome (curve concave, shrink, D&D, Alt+T/W)
     │   ├── ChatInputBar.tsx          # Barra flottante "Ask anything..." + voce + invio
     │   ├── DocumentPreviewModal.tsx  # Anteprima documento con clausola evidenziata
     │   ├── NewEventModal.tsx         # Modale Nuovo appuntamento / Nuova scadenza
@@ -86,8 +87,10 @@ Ogni tool rispetta il contratto `AgentToolDefinition` (`name`, `description`, `p
 | `get_calendar_events` | `date?` (`YYYY-MM-DD`), `range?` (`today` \| `tomorrow` \| `week` \| `all`) | Legge gli eventi e le scadenze dal Calendario (default: oggi) |
 | `open_last_uploaded_document` | *(nessuno)* | Apre nella modale di anteprima l’ultimo documento caricato via drag & drop / PC |
 | `get_document_summary` | `documentId?` (ID, nome o `"latest"`) | Legge titolo, categoria, scadenza, riassunto e testo estratto di un documento |
-| `navigate_to_page` | `path` (enum rotte) | Naviga verso una schermata e attiva/apre la scheda corrispondente |
-| `close_tab` | `tabId` | Chiude una scheda aperta nella barra superiore |
+| `navigate_to_page` | `path` (enum rotte) | Naviga verso una schermata aggiornando la scheda attiva |
+| `open_new_tab` | `route?` (default `"/"`) | Apre una nuova scheda (default Home) e la seleziona come attiva |
+| `switch_tab` | `tabId` (ID o titolo) | Passa a una scheda già aperta nella tab bar |
+| `close_tab` | `tabId?` (default attiva) | Chiude una scheda (o la scheda attiva se omesso) |
 | `search_documents` | `query` | Imposta la ricerca in Libreria e apre `/library` |
 | `filter_documents_by_folder` | `folderId` (nullable) | Filtra la Libreria per cartella o azzera il filtro |
 | `open_document` | `documentId` | Apre la modale di anteprima di un documento (per ID o nome parziale) |

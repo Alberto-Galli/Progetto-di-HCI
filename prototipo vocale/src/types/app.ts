@@ -105,11 +105,14 @@ export interface OcrIssueItem {
   contextAfter: string;
 }
 
+export type AppTabIcon = 'home' | 'library' | 'chat' | 'calendar' | 'upload' | 'voice';
+
 export interface AppTab {
   id: string;
   title: string;
-  path: string;
-  icon: 'home' | 'library' | 'chat' | 'calendar' | 'upload' | 'voice';
+  route: string;
+  icon: AppTabIcon;
+  params?: Record<string, unknown>;
 }
 
 export type UploadStep =
@@ -196,7 +199,7 @@ export interface AgentContextSnapshot {
   screenTitle: string;
   activeTabTitle: string;
   agentStatus: AgentStatus;
-  openTabs: Array<{ id: string; title: string; path: string; active: boolean }>;
+  openTabs: Array<{ id: string; title: string; route: string; isActive: boolean }>;
   activeFilters: {
     librarySearchQuery: string;
     activeFolderId: string | null;
