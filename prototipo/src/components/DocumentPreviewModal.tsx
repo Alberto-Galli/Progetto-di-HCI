@@ -4,6 +4,7 @@ import {
   FileText,
   Star,
   MessageSquare,
+  MessageSquarePlus,
   CheckCircle2,
   AlertTriangle,
   Eye,
@@ -21,12 +22,14 @@ import { TagPopover } from './TagPopover';
 export const DocumentPreviewModal: React.FC = () => {
   const {
     documents,
+    documentChatThreads,
     tags,
     selectedDocumentId,
     closeDocumentModal,
     toggleFavoriteDocument,
     toggleTagFilter,
     openShareModal,
+    openDocumentChat,
     triggerPrintDocument,
     showToast,
     navigateTo,
@@ -48,6 +51,7 @@ export const DocumentPreviewModal: React.FC = () => {
 
   const docTtsId = `doc-preview-${doc.id}`;
   const isReadingDoc = isTtsSpeaking && ttsSourceId === docTtsId;
+  const existingDocChatCount = documentChatThreads[doc.id]?.length ?? 0;
 
   const handleToggleSpeakDoc = () => {
     if (isReadingDoc) {
@@ -360,16 +364,39 @@ export const DocumentPreviewModal: React.FC = () => {
               <Printer className="w-4 h-4" />
               Stampa
             </button>
+            {existingDocChatCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  closeDocumentModal();
+                  openDocumentChat(doc.id, { fresh: true });
+                }}
+                className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-[#f5f5f5] hover:bg-[#eaeaea] text-[#141414] text-[13.5px] font-semibold cursor-pointer"
+                title="Apri una nuova chat vuota su questo documento"
+              >
+                <MessageSquarePlus className="w-4 h-4 text-[#0f6b52]" />
+                Nuova chat
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
                 closeDocumentModal();
-                navigateTo('/chat/capire-contratto', 'Capire il contratto', 'chat');
+                openDocumentChat(doc.id);
               }}
               className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-[#0f6b52] hover:bg-[#0c5944] text-white text-[14px] font-semibold transition-colors cursor-pointer"
             >
-              <MessageSquare className="w-4 h-4" />
-              Analizza con l’assistente
+              {existingDocChatCount > 0 ? (
+                <>
+                  <MessageSquare className="w-4 h-4" />
+                  Continua chat ({existingDocChatCount})
+                </>
+              ) : (
+                <>
+                  <MessageSquarePlus className="w-4 h-4" />
+                  Nuova chat
+                </>
+              )}
             </button>
           </div>
         </div>

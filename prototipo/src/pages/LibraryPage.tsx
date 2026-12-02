@@ -23,6 +23,8 @@ import {
   Clock,
   FolderOpen,
   Eye,
+  MessageSquare,
+  MessageSquarePlus,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { ChatInputBar } from '../components/ChatInputBar';
@@ -214,8 +216,10 @@ interface DocumentCardProps {
   doc: DocumentItem;
   assignedTags: TagItem[];
   selected: boolean;
+  existingChatCount: number;
   onToggleSelect: () => void;
   onOpen: () => void;
+  onOpenChat: () => void;
   onToggleFavorite: () => void;
   onMove: () => void;
   onShare: () => void;
@@ -227,8 +231,10 @@ const DocumentCard: React.FC<DocumentCardProps> = ({
   doc,
   assignedTags,
   selected,
+  existingChatCount,
   onToggleSelect,
   onOpen,
+  onOpenChat,
   onToggleFavorite,
   onMove,
   onShare,
@@ -312,6 +318,26 @@ const DocumentCard: React.FC<DocumentCardProps> = ({
                   >
                     <Eye className="w-3.5 h-3.5 text-[#616161]" />
                     Apri anteprima
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenChat();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#0f6b52] font-medium hover:bg-[#def0e5]/60 cursor-pointer"
+                  >
+                    {existingChatCount > 0 ? (
+                      <>
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        Continua chat ({existingChatCount})
+                      </>
+                    ) : (
+                      <>
+                        <MessageSquarePlus className="w-3.5 h-3.5" />
+                        Nuova chat
+                      </>
+                    )}
                   </button>
                   <button
                     type="button"
@@ -418,6 +444,7 @@ const DocumentCard: React.FC<DocumentCardProps> = ({
 export const LibraryPage: React.FC = () => {
   const {
     documents,
+    documentChatThreads,
     folders,
     tags,
     librarySearchQuery,
@@ -429,6 +456,7 @@ export const LibraryPage: React.FC = () => {
     setLibrarySearchQuery,
     setActiveFolderId,
     openDocumentModal,
+    openDocumentChat,
     toggleFavoriteDocument,
     moveFolder,
     moveDocument,
@@ -838,8 +866,10 @@ export const LibraryPage: React.FC = () => {
                   doc={doc}
                   assignedTags={tags.filter((t) => doc.tagIds.includes(t.id))}
                   selected={selectedDocumentIds.includes(doc.id)}
+                  existingChatCount={documentChatThreads[doc.id]?.length ?? 0}
                   onToggleSelect={() => toggleSelectDocument(doc.id)}
                   onOpen={() => openDocumentModal(doc.id)}
+                  onOpenChat={() => openDocumentChat(doc.id)}
                   onToggleFavorite={() => toggleFavoriteDocument(doc.id)}
                   onMove={() =>
                     setFolderModal({

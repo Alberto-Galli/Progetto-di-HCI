@@ -1,4 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   MoreHorizontal,
@@ -6,7 +7,6 @@ import {
   FileText,
   CheckCircle2,
   Circle,
-  Paperclip,
   Loader2,
   LayoutGrid,
   Upload,
@@ -17,6 +17,8 @@ import {
   ExternalLink,
   Sparkles,
   Mic,
+  MessageSquarePlus,
+  MessageSquare,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
@@ -67,14 +69,19 @@ function renderFormattedText(text: string) {
 }
 
 export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
+  const { docId } = useParams<{ docId?: string }>();
   const {
     chatThreads,
+    documentChatThreads,
     documents,
     sourceDocIds,
     isChatProcessing,
     sendChatMessage,
+    sendDocumentChatMessage,
+    openDocumentChat,
+    clearChatThread,
+    clearDocumentChat,
     toggleSourceDocument,
-    uploadCorrectedSubentroDocument,
     openDocumentModal,
     navigateTo,
     resetUploadFlow,
@@ -84,14 +91,27 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const { isTtsSpeaking, ttsSourceId, speakText, stopSpeaking } = useVoiceAgentContext();
 
-  const messages = chatThreads[flowId];
-  const activeSources = sourceDocIds[flowId];
-  const showSourceSidebar = flowId !== 'trovare-informazione';
+  const activeDoc = docId ? documents.find((d) => d.id === docId) ?? null : null;
+  const messages = docId ? (documentChatThreads[docId] ?? []) : chatThreads[flowId];
+  const activeSources = docId ? [docId] : sourceDocIds[flowId];
+  const showSourceSidebar = Boolean(docId) || flowId !== 'trovare-informazione';
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  const hasUploadedCorrected = messages.some(
-    (m) => m.attachment?.name === 'Allegati_Luca_Bianchi_CORRETTI.pdf'
-  );
+  const handleSend = (text: string) => {
+    if (docId) {
+      sendDocumentChatMessage(docId, text);
+    } else {
+      sendChatMessage(flowId, text);
+    }
+  };
+
+  const handleStartFreshChat = () => {
+    if (docId) {
+      clearDocumentChat(docId);
+    } else {
+      clearChatThread(flowId);
+    }
+  };
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -113,12 +133,24 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
             <ArrowLeft className="w-4 h-4" />
           </button>
 
-          <div className="h-[34px] px-3.5 rounded-[12px] border-2 border-[#191919]/10 flex items-center text-[15px] text-[#191919]/80 font-normal">
-            {FLOW_LABELS[flowId]}
+          <div className="h-[34px] px-3.5 rounded-[12px] border-2 border-[#191919]/10 flex items-center gap-2 text-[15px] text-[#191919]/80 font-normal max-w-[320px]">
+            {activeDoc && <FileText className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />}
+            <span className="truncate">{activeDoc ? activeDoc.name : FLOW_LABELS[flowId]}</span>
           </div>
         </div>
 
-        <div className="relative">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleStartFreshChat}
+            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-white border border-[#dcdcdc] hover:bg-[#f5f5f5] text-[13px] font-semibold text-[#141414] cursor-pointer"
+            title="Inizia una nuova conversazione pulita"
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5 text-[#0f6b52]" />
+            Nuova chat
+          </button>
+
+          <div className="relative">
           <button
             type="button"
             onClick={() => setIsMenuOpen((v) => !v)}
@@ -169,6 +201,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
               </button>
             </div>
           )}
+          </div>
         </div>
 
         <div className="w-24 hidden sm:block" />
@@ -178,6 +211,104 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
       <div className="flex-1 flex min-h-0 relative">
         <div ref={scrollRef} className="flex-1 overflow-y-auto px-6 pb-28 pt-4">
           <div className="max-w-[750px] mx-auto space-y-7">
+            {/* Clean empty state: start a new chat or resume an existing session chat for any document */}
+            {messages.length === 0 && !isChatProcessing && (
+              <div className="py-8 space-y-6">
+                <div className="space-y-1.5">
+                  <h2 className="text-[26px] font-semibold text-[#141414]">
+                    {activeDoc ? `Chat su ${activeDoc.name}` : FLOW_LABELS[flowId]}
+                  </h2>
+                  <p className="text-[15px] text-[#616161]">
+                    {activeDoc
+                      ? 'Scrivi qui sotto una domanda su questo documento oppure scegli uno spunto rapido.'
+                      : 'Seleziona un documento per aprire una nuova chat dedicata o continuare una conversazione già avviata in questa sessione.'}
+                  </p>
+                </div>
+
+                {activeDoc ? (
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      'Riassumimi i punti principali di questo documento',
+                      'Quali sono le scadenze o gli obblighi indicati?',
+                      'Ci sono clausole critiche o dati mancanti?',
+                    ].map((promptText) => (
+                      <button
+                        key={promptText}
+                        type="button"
+                        onClick={() => handleSend(promptText)}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#f7f7f7] hover:bg-[#def0e5] text-[13.5px] font-medium text-[#141414] hover:text-[#0f6b52] transition-colors cursor-pointer"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-[#28b28d]" />
+                        {promptText}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {documents.map((doc) => {
+                      const existingCount = documentChatThreads[doc.id]?.length ?? 0;
+                      const hasExisting = existingCount > 0;
+                      return (
+                        <div
+                          key={doc.id}
+                          className="rounded-[20px] bg-[#f7f7f7] border border-[#ececec] p-4 flex flex-col justify-between gap-3"
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="w-9 h-9 rounded-[11px] bg-white flex items-center justify-center shrink-0 border border-[#ececec]">
+                              <FileText className="w-4 h-4 text-[#0f6b52]" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-[14px] font-semibold text-[#141414] truncate">
+                                {doc.name}
+                              </p>
+                              <p className="text-[12px] text-[#616161] truncate">
+                                {doc.property} · {doc.format}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openDocumentChat(doc.id)}
+                              className={`flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-full text-[12.5px] font-semibold cursor-pointer transition-colors ${
+                                hasExisting
+                                  ? 'bg-[#0f6b52] text-white'
+                                  : 'bg-white border border-[#dcdcdc] hover:bg-[#def0e5] hover:border-[#28b28d]/40 text-[#141414] hover:text-[#0f6b52]'
+                              }`}
+                            >
+                              {hasExisting ? (
+                                <>
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                  Continua chat ({existingCount})
+                                </>
+                              ) : (
+                                <>
+                                  <MessageSquarePlus className="w-3.5 h-3.5" />
+                                  Nuova chat
+                                </>
+                              )}
+                            </button>
+
+                            {hasExisting && (
+                              <button
+                                type="button"
+                                onClick={() => openDocumentChat(doc.id, { fresh: true })}
+                                className="h-8 px-3 rounded-full bg-white border border-[#dcdcdc] hover:bg-[#f0f0f0] text-[12px] font-semibold text-[#616161] cursor-pointer"
+                                title="Apri una nuova chat vuota su questo documento"
+                              >
+                                + Nuova
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             {messages.map((msg) => (
               <div key={msg.id} className="space-y-3">
                 {msg.role === 'user' ? (
@@ -376,20 +507,6 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
               </div>
             ))}
 
-            {/* Quick action for Verificare i documenti second turn (Figma 27:2068) */}
-            {flowId === 'verificare-documenti' && !hasUploadedCorrected && !isChatProcessing && (
-              <div className="flex justify-end pt-2">
-                <button
-                  type="button"
-                  onClick={uploadCorrectedSubentroDocument}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#def0e5] hover:bg-[#cbe6d6] text-[#0f6b52] text-[14px] font-semibold transition-colors cursor-pointer"
-                >
-                  <Paperclip className="w-4 h-4" />
-                  Simula invio Allegati_Luca_Bianchi_CORRETTI.pdf e riverifica
-                </button>
-              </div>
-            )}
-
             {isChatProcessing && (
               <div className="flex items-center gap-2.5 text-[#616161] text-[14px] py-2">
                 <Loader2 className="w-4 h-4 animate-spin text-[#28b28d]" />
@@ -421,9 +538,11 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
               <div className="space-y-1.5">
                 {documents
                   .filter((d) =>
-                    flowId === 'capire-contratto'
-                      ? d.id === 'doc-contratto-matteo' || activeSources.includes(d.id)
-                      : d.folderId === 'folder-subentri' || activeSources.includes(d.id)
+                    docId
+                      ? d.id === docId
+                      : flowId === 'capire-contratto'
+                        ? d.id === 'doc-contratto-matteo' || activeSources.includes(d.id)
+                        : d.folderId === 'folder-subentri' || activeSources.includes(d.id)
                   )
                   .map((doc) => {
                     const isChecked = activeSources.includes(doc.id);
@@ -464,14 +583,10 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
       {/* Bottom Floating Chat Input */}
       <div className="absolute inset-x-0 bottom-5 px-6">
         <ChatInputBar
-          onSubmit={(text) => sendChatMessage(flowId, text)}
+          onSubmit={handleSend}
           onAttachClick={() => {
-            if (flowId === 'verificare-documenti' && !hasUploadedCorrected) {
-              uploadCorrectedSubentroDocument();
-            } else {
-              resetUploadFlow();
-              navigateTo('/carica', 'Caricare documenti', 'upload');
-            }
+            resetUploadFlow();
+            navigateTo('/carica', 'Caricare documenti', 'upload');
           }}
         />
       </div>

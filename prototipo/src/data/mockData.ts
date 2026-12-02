@@ -309,58 +309,9 @@ export const INITIAL_CALENDAR_EVENTS: CalendarEvent[] = [
 ];
 
 export const INITIAL_CHAT_THREADS: Record<ChatFlowId, ChatMessage[]> = {
-  'capire-contratto': [
-    {
-      id: 'm-cc-1',
-      role: 'user',
-      content:
-        'Mi spieghi le clausole principali, soprattutto durata, rinnovo, preavviso e ripartizione delle spese?',
-      timestamp: '09:10',
-    },
-    {
-      id: 'm-cc-2',
-      role: 'assistant',
-      content:
-        'Ho esaminato il contratto. La durata indicata è di **4 anni**, dal 1° gennaio 2027 al 31 dicembre 2030; è previsto il **rinnovo per ulteriori 4 anni**, salvo disdetta secondo le modalità e i termini di legge. Per il recesso anticipato della conduttrice per gravi motivi è richiesto un **preavviso scritto di almeno 6 mesi**.\n\nLe spese sono ripartite così: la conduttrice sostiene le **spese condominiali ordinarie (120 € mensili, salvo conguaglio)**, le utenze e la manutenzione ordinaria; il locatore sostiene le spese straordinarie e le riparazioni di sua competenza.\nI passaggi relativi a ciascun punto si trovano negli **articoli 3, 6, 8 e 11** del contratto.\nVuoi che approfondisca una clausola?',
-      timestamp: '09:10',
-    },
-  ],
-  'trovare-informazione': [
-    {
-      id: 'm-ti-1',
-      role: 'user',
-      content:
-        'Nel contratto d’affitto della casa in via Verdi, quando scade il contratto e qual è il preavviso richiesto per il rinnovo?',
-      timestamp: '09:12',
-    },
-    {
-      id: 'm-ti-2',
-      role: 'assistant',
-      content:
-        'Nel contratto della casa in via Verdi, la prossima scadenza è il **31 dicembre 2027**. Il contratto si rinnova automaticamente per altri 4 anni, salvo disdetta o proposta di rinnovo a nuove condizioni, da comunicare con un **preavviso di almeno 6 mesi**.\n\nHo trovato queste informazioni nella sezione **“Art. 3 – Durata, scadenza e rinnovo”**, vedi qui sotto il passaggio evidenziato.',
-      highlightDocId: 'doc-contratto-matteo',
-      highlightTitle: 'Art. 3 – Durata, scadenza e rinnovo',
-      highlightExcerpt:
-        'Il contratto ha durata di anni 4 con prima scadenza fissata al 31 dicembre 2027. Alla scadenza il contratto si rinnova tacitamente per un ulteriore quadriennio, salvo disdetta da comunicarsi mediante lettera raccomandata con preavviso di almeno 6 mesi.',
-      timestamp: '09:12',
-    },
-  ],
-  'verificare-documenti': [
-    {
-      id: 'm-vd-1',
-      role: 'user',
-      content:
-        'Controlla questi documenti per la pratica di subentro e verifica che le informazioni corrispondano tra loro. Segnalami eventuali dati mancanti o incongruenze e indicami in quale documento le hai trovate.',
-      timestamp: '09:15',
-    },
-    {
-      id: 'm-vd-2',
-      role: 'assistant',
-      content:
-        'Ho analizzato i 4 documenti relativi al subentro di Matteo Rossi e Luca Bianchi.\n\n**Matteo Rossi:** nessuna incongruenza rilevata.\n**Luca Bianchi:** ho individuato 2 problemi:\n- **Documento identificativo scaduto:** la scadenza riportata è il 10/10/2026.\n- **Firma mancante:** la delega non risulta firmata dal delegante.\n\nHo evidenziato i passaggi interessati nei rispettivi documenti.\nPrima di procedere, ti consiglio di richiedere a Luca un documento identificativo aggiornato e la delega firmata.',
-      timestamp: '09:15',
-    },
-  ],
+  'capire-contratto': [],
+  'trovare-informazione': [],
+  'verificare-documenti': [],
 };
 
 export const INITIAL_VOICE_EXCHANGE: VoiceExchange = {

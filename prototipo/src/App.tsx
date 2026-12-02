@@ -33,6 +33,10 @@ export const App: React.FC = () => {
                 path="/chat/verificare-documenti"
                 element={<ChatFlowPage flowId="verificare-documenti" />}
               />
+              <Route
+                path="/chat/doc/:docId"
+                element={<ChatFlowPage flowId="capire-contratto" />}
+              />
               <Route path="/voce" element={<VoiceChatPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

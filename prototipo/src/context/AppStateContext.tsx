@@ -98,6 +98,10 @@ export interface AppStateContextValue extends AppStateData {
 
   // Chat & Document Analysis Flows
   sendChatMessage: (flowId: ChatFlowId, text: string, attachmentName?: string) => void;
+  sendDocumentChatMessage: (docId: string, text: string) => void;
+  openDocumentChat: (docId: string, options?: { fresh?: boolean }) => void;
+  clearChatThread: (flowId: ChatFlowId) => void;
+  clearDocumentChat: (docId: string) => void;
   appendVoiceTurnToChat: (flowId: ChatFlowId, role: 'user' | 'assistant', content: string) => void;
   toggleSourceDocument: (flowId: ChatFlowId, docId: string) => void;
   uploadCorrectedSubentroDocument: () => void;
@@ -198,6 +202,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [chatThreads, setChatThreads] = useState<Record<ChatFlowId, ChatMessage[]>>(
     INITIAL_CHAT_THREADS
   );
+  const [documentChatThreads, setDocumentChatThreads] = useState<Record<string, ChatMessage[]>>({});
   const [sourceDocIds, setSourceDocIds] = useState<Record<ChatFlowId, string[]>>(
     INITIAL_SOURCE_DOC_IDS
   );
@@ -822,6 +827,138 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
+  const clearChatThread = useCallback(
+    (flowId: ChatFlowId) => {
+      setChatThreads((prev) => ({ ...prev, [flowId]: [] }));
+      showToast('Nuova chat avviata', 'info');
+    },
+    [showToast]
+  );
+
+  const clearDocumentChat = useCallback(
+    (docId: string) => {
+      setDocumentChatThreads((prev) => ({ ...prev, [docId]: [] }));
+      showToast('Nuova chat sul documento avviata', 'info');
+    },
+    [showToast]
+  );
+
+  const openDocumentChat = useCallback(
+    (docId: string, options?: { fresh?: boolean }) => {
+      const doc = documents.find((d) => d.id === docId);
+      if (!doc) return;
+      if (options?.fresh) {
+        setDocumentChatThreads((prev) => ({ ...prev, [docId]: [] }));
+      }
+      const cleanTitle = doc.name.replace(/\.[^.]+$/, '');
+      const shortTitle = cleanTitle.length > 26 ? `${cleanTitle.slice(0, 26)}…` : cleanTitle;
+      navigateTo(`/chat/doc/${docId}`, shortTitle, 'chat');
+    },
+    [documents, navigateTo]
+  );
+
+  const sendDocumentChatMessage = useCallback((docId: string, text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+
+    const now = new Date().toLocaleTimeString('it-IT', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const historyBefore = stateRef.current.documentChatThreads[docId] ?? [];
+
+    const userMsg: ChatMessage = {
+      id: `msg-du-${Date.now()}`,
+      role: 'user',
+      content: trimmed,
+      timestamp: now,
+      modality: 'text',
+    };
+
+    setDocumentChatThreads((prev) => ({
+      ...prev,
+      [docId]: [...(prev[docId] ?? []), userMsg],
+    }));
+    setIsChatProcessing(true);
+
+    void runTextAgent({
+      prompt: trimmed,
+      history: historyBefore,
+      attachedDocIds: [docId],
+      getState: () => stateRef.current,
+      agentTools: agentToolsRef.current,
+      executeTool: (toolName, args) => executeAgentToolRef.current(toolName, args),
+      onLogEvent: (kind, summary, detail) => addLiveEventRef.current(kind, summary, detail),
+    })
+      .then((reply) => {
+        const msgId = `msg-da-${Date.now()}`;
+        const timestamp = new Date().toLocaleTimeString('it-IT', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+
+        const streamingMsg: ChatMessage = {
+          id: msgId,
+          role: 'assistant',
+          content: '',
+          sourceBadge: reply.sourceBadge,
+          modality: 'text',
+          isStreaming: true,
+          timestamp,
+        };
+
+        setIsChatProcessing(false);
+        setDocumentChatThreads((prev) => ({
+          ...prev,
+          [docId]: [...(prev[docId] ?? []), streamingMsg],
+        }));
+
+        const fullText = reply.text;
+        const tokens = fullText.match(/\S+\s*/g) ?? [fullText];
+        const wordsPerTick = tokens.length > 90 ? 3 : tokens.length > 45 ? 2 : 1;
+        let tokenIndex = 0;
+
+        const streamInterval = window.setInterval(() => {
+          tokenIndex = Math.min(tokens.length, tokenIndex + wordsPerTick);
+          const partialText = tokens.slice(0, tokenIndex).join('');
+          const isDone = tokenIndex >= tokens.length;
+
+          setDocumentChatThreads((prev) => ({
+            ...prev,
+            [docId]: (prev[docId] ?? []).map((m) =>
+              m.id === msgId
+                ? {
+                    ...m,
+                    content: isDone ? fullText : partialText,
+                    isStreaming: !isDone,
+                    ...(isDone
+                      ? {
+                          executedActions: reply.executedActions,
+                          webCitations: reply.webCitations,
+                          searchQueries: reply.searchQueries,
+                          highlightDocId: reply.highlightDoc?.id,
+                          highlightTitle: reply.highlightDoc?.excerptTitle,
+                          highlightExcerpt:
+                            reply.highlightDoc?.highlightedClause ||
+                            reply.highlightDoc?.excerptBody,
+                        }
+                      : {}),
+                  }
+                : m
+            ),
+          }));
+
+          if (isDone) {
+            window.clearInterval(streamInterval);
+          }
+        }, 26);
+      })
+      .catch(() => {
+        setIsChatProcessing(false);
+      });
+  }, []);
+
   const toggleSourceDocument = useCallback(
     (flowId: ChatFlowId, docId: string) => {
       const target = documents.find((d) => d.id === docId);
@@ -1284,6 +1421,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       shareDocumentIds,
       isTagManagerOpen,
       chatThreads,
+      documentChatThreads,
       sourceDocIds,
       isChatProcessing,
       calendarYear,
@@ -1330,6 +1468,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       shareDocumentIds,
       isTagManagerOpen,
       chatThreads,
+      documentChatThreads,
       sourceDocIds,
       isChatProcessing,
       calendarYear,
@@ -1547,6 +1686,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       getFolderBreadcrumb,
       createDocumentNote,
       sendChatMessage,
+      sendDocumentChatMessage,
+      openDocumentChat,
+      clearChatThread,
+      clearDocumentChat,
       appendVoiceTurnToChat,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,
@@ -1627,6 +1770,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       getFolderBreadcrumb,
       createDocumentNote,
       sendChatMessage,
+      sendDocumentChatMessage,
+      openDocumentChat,
+      clearChatThread,
+      clearDocumentChat,
       appendVoiceTurnToChat,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,

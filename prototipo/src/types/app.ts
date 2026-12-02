@@ -311,6 +311,7 @@ export interface AppStateData {
   shareDocumentIds: string[] | null;
   isTagManagerOpen: boolean;
   chatThreads: Record<ChatFlowId, ChatMessage[]>;
+  documentChatThreads: Record<string, ChatMessage[]>;
   sourceDocIds: Record<ChatFlowId, string[]>;
   isChatProcessing: boolean;
   calendarYear: number;
