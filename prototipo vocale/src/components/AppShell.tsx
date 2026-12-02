@@ -18,6 +18,8 @@ import { NewEventModal } from './NewEventModal';
 import { FilePickerModal } from './FilePickerModal';
 import { AgentStatusBadge } from './AgentStatusBadge';
 import { AgentDebugDrawer } from './AgentDebugDrawer';
+import { ToastContainer } from './ToastContainer';
+import { GlobalDropOverlay } from './GlobalDropOverlay';
 
 function TabIcon({ icon, active }: { icon: AppTab['icon']; active: boolean }) {
   const cls = active ? 'w-4 h-4 text-[#28b28d]' : 'w-4 h-4 text-[#616161]';
@@ -40,7 +42,7 @@ function TabIcon({ icon, active }: { icon: AppTab['icon']; active: boolean }) {
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const location = useLocation();
-  const { tabs, activeTabId, navigateTo, closeTab, openNewTab } = useAppState();
+  const { tabs, activeTabId, navigateTo, closeTab, openNewTab, showToast } = useAppState();
 
   return (
     <div className="min-h-screen bg-[#f5f5f5] flex flex-col p-2 select-none">
@@ -143,7 +145,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
           <button
             type="button"
-            onClick={() => navigateTo('/', 'Home', 'home')}
+            onClick={() =>
+              showToast('Profilo Marco · Impostazioni non ancora attive nel prototipo', 'info')
+            }
             className="w-8 h-8 rounded-full bg-[#89f58b] text-[#005601] flex items-center justify-center text-[15px] font-medium cursor-pointer hover:brightness-95 transition"
             title="Profilo utente"
           >
@@ -152,15 +156,22 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
       </header>
 
-      {/* Main White Rounded Surface */}
+      {/* Main White Rounded Surface with Route Transition */}
       <main className="flex-1 bg-white rounded-[28px] relative flex flex-col overflow-hidden shadow-[0_1px_6px_rgba(0,0,0,0.03)] select-text">
-        {children}
+        <div
+          key={location.pathname}
+          className="flex-1 flex flex-col min-h-0 animate-page-enter"
+        >
+          {children}
+        </div>
       </main>
 
-      {/* Global Modals & Agentic Overlays */}
+      {/* Global Modals, Toasts & Agentic Overlays */}
       <DocumentPreviewModal />
       <NewEventModal />
       <FilePickerModal />
+      <ToastContainer />
+      <GlobalDropOverlay />
       <AgentStatusBadge />
       <AgentDebugDrawer />
     </div>

@@ -179,6 +179,93 @@ export function createAgentTools(
       },
     },
     {
+      name: 'open_last_uploaded_document',
+      description:
+        'Apre nella modale di anteprima l’ultimo documento caricato dall’utente (via drag & drop o selettore file) e ne restituisce riassunto e metadati.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+      sampleArgs: {},
+      execute: () => {
+        const state = getState();
+        const doc = state.lastUploadedDocumentId
+          ? state.documents.find((d) => d.id === state.lastUploadedDocumentId)
+          : state.documents.find((d) => d.isUserUploaded);
+        if (!doc) {
+          return {
+            ok: false,
+            message: 'Non è stato ancora caricato alcun file locale in questa sessione.',
+          };
+        }
+        actions.openDocumentModal(doc.id);
+        return {
+          ok: true,
+          message: `Aperto l’ultimo documento caricato: "${doc.name}".`,
+          data: {
+            id: doc.id,
+            name: doc.name,
+            category: doc.category ?? doc.property,
+            expiryDate: doc.expiryDate ?? null,
+            summary: doc.summary || doc.excerptBody,
+          },
+        };
+      },
+    },
+    {
+      name: 'get_document_summary',
+      description:
+        'Legge titolo, categoria, eventuale data di scadenza, riassunto e testo estratto di un documento (passando documentId, nome parziale oppure "latest" per l’ultimo documento caricato).',
+      parameters: {
+        type: 'object',
+        properties: {
+          documentId: {
+            type: 'string',
+            description:
+              'ID del documento, parte del nome file oppure "latest" per leggere l’ultimo documento caricato.',
+          },
+        },
+      },
+      sampleArgs: { documentId: 'latest' },
+      execute: (args) => {
+        const state = getState();
+        const rawKey = String(args.documentId ?? 'latest').trim().toLowerCase();
+
+        const doc =
+          rawKey === '' || rawKey === 'latest'
+            ? (state.lastUploadedDocumentId
+                ? state.documents.find((d) => d.id === state.lastUploadedDocumentId)
+                : state.documents[0])
+            : state.documents.find(
+                (d) =>
+                  d.id.toLowerCase() === rawKey ||
+                  d.name.toLowerCase().includes(rawKey) ||
+                  d.excerptTitle.toLowerCase().includes(rawKey)
+              );
+
+        if (!doc) {
+          return { ok: false, message: `Documento "${args.documentId}" non trovato.` };
+        }
+
+        return {
+          ok: true,
+          message: `Contenuto letto per "${doc.name}".`,
+          data: {
+            id: doc.id,
+            name: doc.name,
+            title: doc.excerptTitle,
+            category: doc.category ?? doc.property,
+            format: doc.format,
+            size: doc.size,
+            expiryDate: doc.expiryDate ?? null,
+            summary: doc.summary || doc.excerptBody,
+            excerpt: doc.extractedText || doc.excerptBody,
+            highlightedClause: doc.highlightedClause ?? null,
+          },
+        };
+      },
+    },
+    {
       name: 'navigate_to_page',
       description:
         'Naviga verso una delle schermate principali della web app e apre o attiva la relativa scheda in alto.',

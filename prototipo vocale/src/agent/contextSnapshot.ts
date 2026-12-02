@@ -45,9 +45,12 @@ function buildVisibleContent(
     activeModal.documentPreview = {
       id: selectedDoc.id,
       name: selectedDoc.name,
-      property: selectedDoc.property,
+      category: selectedDoc.category ?? selectedDoc.property,
+      expiryDate: selectedDoc.expiryDate ?? null,
       excerptTitle: selectedDoc.excerptTitle,
+      summary: selectedDoc.summary ?? truncate(selectedDoc.excerptBody, 180),
       highlightedClause: selectedDoc.highlightedClause ?? null,
+      hasRealFilePreview: Boolean(selectedDoc.fileUrl),
     };
   }
   if (state.isEventModalOpen) {
@@ -207,6 +210,10 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
       ? `${baseTitle} · Modale nuovo evento`
       : baseTitle;
 
+  const lastUploaded = state.lastUploadedDocumentId
+    ? state.documents.find((d) => d.id === state.lastUploadedDocumentId) ?? null
+    : null;
+
   return {
     currentDateTime: formatItalianDateTime(now),
     todayIso: toLocalIsoDate(now),
@@ -255,6 +262,10 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
         folderId: d.folderId,
         isFavorite: d.isFavorite,
         status: d.status,
+        ...(d.category ? { category: d.category } : {}),
+        ...(d.expiryDate ? { expiryDate: d.expiryDate } : {}),
+        ...(d.summary ? { summary: truncate(d.summary, 140) } : {}),
+        ...(d.isUserUploaded ? { isUserUploaded: true } : {}),
       })),
       folders: state.folders.map((f) => ({
         id: f.id,
@@ -276,5 +287,14 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
         status: i.status,
       })),
     },
+    lastUploadedDocument: lastUploaded
+      ? {
+          id: lastUploaded.id,
+          name: lastUploaded.name,
+          category: lastUploaded.category ?? lastUploaded.property,
+          expiryDate: lastUploaded.expiryDate ?? null,
+          summary: truncate(lastUploaded.summary || lastUploaded.excerptBody, 220),
+        }
+      : null,
   };
 }

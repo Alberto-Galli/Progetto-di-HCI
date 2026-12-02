@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X } from 'lucide-react';
+import { X, Check } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 
 export const NewEventModal: React.FC = () => {
@@ -18,9 +18,13 @@ export const NewEventModal: React.FC = () => {
   const [location, setLocation] = useState('Casa in via Verdi');
   const [linkedPractice, setLinkedPractice] = useState('Pratica di subentro');
   const [reminder, setReminder] = useState('1 giorno prima');
+  const [savedFlash, setSavedFlash] = useState(false);
 
   useEffect(() => {
-    if (!isEventModalOpen) return;
+    if (!isEventModalOpen) {
+      setSavedFlash(false);
+      return;
+    }
     setDate(selectedCalendarDay || '2026-11-20');
     if (eventModalType === 'appuntamento') {
       setTitle('Incontro con l’inquilino');
@@ -37,25 +41,28 @@ export const NewEventModal: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !date) return;
-    addCalendarEvent({
-      title: title.trim(),
-      date,
-      type: eventModalType,
-      time: eventModalType === 'appuntamento' ? time : undefined,
-      location: eventModalType === 'appuntamento' ? location : undefined,
-      linkedPractice: eventModalType === 'scadenza' ? linkedPractice : undefined,
-      reminder,
-    });
+    if (!title.trim() || !date || savedFlash) return;
+    setSavedFlash(true);
+    window.setTimeout(() => {
+      addCalendarEvent({
+        title: title.trim(),
+        date,
+        type: eventModalType,
+        time: eventModalType === 'appuntamento' ? time : undefined,
+        location: eventModalType === 'appuntamento' ? location : undefined,
+        linkedPractice: eventModalType === 'scadenza' ? linkedPractice : undefined,
+        reminder,
+      });
+    }, 350);
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[2px] flex items-center justify-center p-4 animate-backdrop-in"
       onClick={closeEventModal}
     >
       <div
-        className="w-full max-w-[640px] bg-white border border-[#e6e6e6] rounded-[32px] px-8 py-7 shadow-[0_20px_72px_rgba(0,0,0,0.18)]"
+        className="w-full max-w-[640px] bg-white border border-[#e6e6e6] rounded-[32px] px-8 py-7 shadow-[0_20px_72px_rgba(0,0,0,0.18)] animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -213,9 +220,19 @@ export const NewEventModal: React.FC = () => {
             </button>
             <button
               type="submit"
-              className="h-12 px-8 rounded-full bg-[#0f6b52] hover:bg-[#0c5944] text-[16px] font-semibold text-white transition-colors cursor-pointer"
+              disabled={savedFlash}
+              className="inline-flex items-center justify-center gap-2 h-12 px-8 rounded-full bg-[#0f6b52] hover:bg-[#0c5944] text-[16px] font-semibold text-white transition-colors cursor-pointer"
             >
-              {eventModalType === 'appuntamento' ? 'Salva appuntamento' : 'Salva scadenza'}
+              {savedFlash ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  Salvato!
+                </>
+              ) : eventModalType === 'appuntamento' ? (
+                'Salva appuntamento'
+              ) : (
+                'Salva scadenza'
+              )}
             </button>
           </div>
         </form>

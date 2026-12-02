@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ArrowLeft, Check, Loader2 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
+import { FileDropZone } from '../components/FileDropZone';
 
 export const UploadPage: React.FC = () => {
   const {
@@ -10,7 +11,9 @@ export const UploadPage: React.FC = () => {
     ocrIssues,
     activeOcrIssueId,
     ocrConfirmedCheckbox,
+    isAnalyzingUpload,
     openFilePickerModal,
+    addUploadedDocument,
     startUploadWithOcr,
     uploadWithoutOcr,
     confirmOcrIssue,
@@ -49,7 +52,7 @@ export const UploadPage: React.FC = () => {
           onClick={() => {
             if (uploadStep === 'ocr-manual') {
               returnToOcrIssueList();
-            } else if (uploadStep === 'ocr-choice') {
+            } else if (uploadStep === 'ocr-review' || uploadStep === 'ocr-choice') {
               resetUploadFlow();
             } else {
               navigateTo('/', 'Home', 'home');
@@ -78,21 +81,22 @@ export const UploadPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="bg-[#f7f7f7] rounded-[32px] py-14 px-8 text-center space-y-4">
-            <h2 className="text-[26px] font-semibold text-[#0f0f0f]">
-              Seleziona un documento dal tuo PC
-            </h2>
-            <p className="text-[19px] text-[#616161]">Formati supportati: .jpeg e .pdf</p>
-            <div className="pt-4">
+          <FileDropZone
+            isLoading={isAnalyzingUpload}
+            onFileSelected={async (file) => {
+              await addUploadedDocument(file, { openPreview: true });
+            }}
+            secondaryAction={
               <button
                 type="button"
+                disabled={isAnalyzingUpload}
                 onClick={openFilePickerModal}
-                className="h-[56px] px-12 rounded-full bg-[#0f6b52] hover:bg-[#0c5944] text-white text-[19px] font-semibold transition-colors cursor-pointer"
+                className="h-[52px] px-8 rounded-full bg-white border border-[#ccc] hover:bg-[#f0f0f0] text-[#0f0f0f] text-[16px] font-semibold cursor-pointer"
               >
-                Sfoglia file
+                File dimostrativi (OCR)
               </button>
-            </div>
-          </div>
+            }
+          />
 
           <div className="space-y-1.5">
             <h3 className="text-[22px] font-semibold text-[#0f0f0f]">
@@ -472,6 +476,13 @@ export const UploadPage: React.FC = () => {
               className="h-[56px] px-10 rounded-full bg-[#0f6b52] hover:bg-[#0c5944] text-white text-[18px] font-semibold transition-colors cursor-pointer"
             >
               Carica un altro documento
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateTo('/library', 'Library', 'library')}
+              className="h-[56px] px-9 rounded-full bg-white border border-[#ccc] hover:bg-[#f7f7f7] text-[#0f0f0f] text-[18px] font-semibold transition-colors cursor-pointer"
+            >
+              Apri nella Libreria
             </button>
             <button
               type="button"

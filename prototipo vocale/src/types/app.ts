@@ -1,4 +1,4 @@
-export type DocumentFormat = 'PDF' | 'JPEG';
+export type DocumentFormat = 'PDF' | 'JPEG' | 'PNG' | 'WEBP' | 'TXT';
 
 export interface DocumentItem {
   id: string;
@@ -16,6 +16,14 @@ export interface DocumentItem {
   highlightedClause?: string;
   status?: 'ok' | 'warning' | 'issue' | 'resolved';
   tags: string[];
+  // Real local file preview & AI extraction fields
+  fileUrl?: string;
+  mimeType?: string;
+  category?: string;
+  expiryDate?: string | null;
+  summary?: string;
+  extractedText?: string;
+  isUserUploaded?: boolean;
 }
 
 export interface FolderItem {
@@ -128,6 +136,14 @@ export type LiveConnectionState = 'disconnected' | 'connecting' | 'connected' | 
 
 export type WakeWordState = 'off' | 'standby' | 'active';
 
+export type ToastTone = 'success' | 'info' | 'warning';
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  tone: ToastTone;
+}
+
 export type LiveEventKind = 'connection' | 'audio' | 'context' | 'tool' | 'interrupted' | 'error';
 
 export interface LiveEventLogEntry {
@@ -210,11 +226,28 @@ export interface AgentContextSnapshot {
     lastQuestion: string;
   };
   visibleItems: {
-    documents: Array<{ id: string; name: string; folderId: string; isFavorite: boolean; status?: string }>;
+    documents: Array<{
+      id: string;
+      name: string;
+      folderId: string;
+      isFavorite: boolean;
+      status?: string;
+      category?: string;
+      expiryDate?: string | null;
+      summary?: string;
+      isUserUploaded?: boolean;
+    }>;
     folders: Array<{ id: string; name: string; itemCount: number }>;
     events: Array<{ id: string; title: string; date: string; time?: string; subtitle: string; type: CalendarEventType }>;
     ocrIssues: Array<{ id: string; pageLabel: string; detectedText: string; status: string }>;
   };
+  lastUploadedDocument: {
+    id: string;
+    name: string;
+    category: string;
+    expiryDate: string | null;
+    summary: string;
+  } | null;
 }
 
 export interface AppStateData {
@@ -252,4 +285,7 @@ export interface AppStateData {
   liveEvents: LiveEventLogEntry[];
   wakeWordState: WakeWordState;
   isMicGated: boolean;
+  toasts: ToastItem[];
+  isAnalyzingUpload: boolean;
+  lastUploadedDocumentId: string | null;
 }

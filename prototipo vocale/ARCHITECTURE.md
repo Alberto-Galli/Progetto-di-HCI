@@ -21,8 +21,9 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
     ├── context/
     │   └── AppStateContext.tsx       # Stato mutabile globale centralizzato + bridge verso agent tools
     ├── agent/
-    │   ├── audioManager.ts           # Cattura microfono 16kHz (AudioWorklet) + playback 24kHz gapless + barge-in
+    │   ├── audioManager.ts           # Cattura microfono 16kHz (AudioWorklet) + playback 24kHz gapless
     │   ├── contextSnapshot.ts        # getAgentContext(state): snapshot JSON compatto per LLM
+    │   ├── documentAnalyzer.ts       # Estrazione metadati + analisi opzionale Gemini su file caricati
     │   └── tools.ts                  # createAgentTools(): registro centralizzato dei Client Tools
     ├── hooks/
     │   └── useVoiceAgent.ts          # Client Gemini Live API (gemini-3.8-live), tool calling e sync contesto
@@ -32,7 +33,10 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
     │   ├── DocumentPreviewModal.tsx  # Anteprima documento con clausola evidenziata
     │   ├── NewEventModal.tsx         # Modale Nuovo appuntamento / Nuova scadenza
     │   ├── FilePickerModal.tsx       # Esplora file dimostrativo + selezione file reale
-    │   ├── AgentStatusBadge.tsx      # Pillola flottante stato agente + microfono segnaposto
+    │   ├── FileDropZone.tsx          # Dropzone riutilizzabile drag & drop + selettore file (.pdf, img, .txt)
+    │   ├── GlobalDropOverlay.tsx     # Listener dragover/drop globale a livello window con overlay animato
+    │   ├── ToastContainer.tsx        # Notifiche toast globali per azioni in-page (UI e tool vocali)
+    │   ├── AgentStatusBadge.tsx      # Pillola flottante stato agente + modalità vocale "House"
     │   └── AgentDebugDrawer.tsx      # Pannello debug (Ctrl+Shift+D): Context JSON, Tools, Log
     └── pages/
         ├── HomePage.tsx              # Dashboard con 4 percorsi, anteprima calendario e chat bar
@@ -80,6 +84,8 @@ Ogni tool rispetta il contratto `AgentToolDefinition` (`name`, `description`, `p
 | :--- | :--- | :--- |
 | `get_current_screen_info` | *(nessuno)* | Restituisce lo snapshot dettagliato di dove si trova l’utente e cosa è mostrato a schermo |
 | `get_calendar_events` | `date?` (`YYYY-MM-DD`), `range?` (`today` \| `tomorrow` \| `week` \| `all`) | Legge gli eventi e le scadenze dal Calendario (default: oggi) |
+| `open_last_uploaded_document` | *(nessuno)* | Apre nella modale di anteprima l’ultimo documento caricato via drag & drop / PC |
+| `get_document_summary` | `documentId?` (ID, nome o `"latest"`) | Legge titolo, categoria, scadenza, riassunto e testo estratto di un documento |
 | `navigate_to_page` | `path` (enum rotte) | Naviga verso una schermata e attiva/apre la scheda corrispondente |
 | `close_tab` | `tabId` | Chiude una scheda aperta nella barra superiore |
 | `search_documents` | `query` | Imposta la ricerca in Libreria e apre `/library` |

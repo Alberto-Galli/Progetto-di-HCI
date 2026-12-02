@@ -87,7 +87,7 @@ export const AgentDebugDrawer: React.FC = () => {
 
   return (
     <aside
-      className="fixed top-2 right-2 bottom-2 z-50 w-full max-w-[470px] bg-[#111315] text-[#f3f4f6] rounded-[24px] border border-white/10 shadow-[0_24px_64px_rgba(0,0,0,0.45)] flex flex-col overflow-hidden"
+      className="fixed top-2 right-2 bottom-2 z-50 w-full max-w-[470px] bg-[#111315] text-[#f3f4f6] rounded-[24px] border border-white/10 shadow-[0_24px_64px_rgba(0,0,0,0.45)] flex flex-col overflow-hidden animate-drawer-in"
       aria-label="Agent Debug Drawer"
     >
       {/* Header */}

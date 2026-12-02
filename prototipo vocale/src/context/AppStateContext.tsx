@@ -18,6 +18,7 @@ import {
 } from '../data/mockData';
 import { getAgentContext } from '../agent/contextSnapshot';
 import { createAgentTools } from '../agent/tools';
+import { analyzeUploadedFile, isSupportedUploadFile } from '../agent/documentAnalyzer';
 import type {
   AgentContextSnapshot,
   AgentStatus,
@@ -36,6 +37,8 @@ import type {
   NewEventInput,
   OcrIssueItem,
   PendingUploadFile,
+  ToastItem,
+  ToastTone,
   ToolExecutionResult,
   ToolLogEntry,
   UploadStep,
@@ -66,6 +69,7 @@ export interface AppStateContextValue extends AppStateData {
   goToPreviousMonth: () => void;
   goToNextMonth: () => void;
   goToTodayMonth: () => void;
+  goToDateMonth: (isoDate: string) => void;
   selectCalendarDay: (isoDate: string | null) => void;
   openEventModal: (type?: CalendarEventType, prefillDate?: string) => void;
   closeEventModal: () => void;
@@ -77,6 +81,10 @@ export interface AppStateContextValue extends AppStateData {
   openFilePickerModal: () => void;
   closeFilePickerModal: () => void;
   selectFileForUpload: (file: PendingUploadFile) => void;
+  addUploadedDocument: (
+    file: File,
+    options?: { openPreview?: boolean }
+  ) => Promise<DocumentItem | null>;
   startUploadWithOcr: () => void;
   uploadWithoutOcr: () => void;
   confirmOcrIssue: (issueId: string) => void;
@@ -91,6 +99,10 @@ export interface AppStateContextValue extends AppStateData {
   setVoiceMode: (mode: VoiceMode) => void;
   askVoiceQuestion: (question: string) => void;
   toggleSpeakVoiceAnswer: () => void;
+
+  // Global Toast Notifications
+  showToast: (message: string, tone?: ToastTone) => void;
+  dismissToast: (toastId: string) => void;
 
   // Agentic Layer & Debug Panel
   setAgentStatus: (status: AgentStatus) => void;
@@ -262,6 +274,21 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [liveEvents, setLiveEvents] = useState<LiveEventLogEntry[]>([]);
   const [wakeWordState, setWakeWordState] = useState<WakeWordState>('off');
   const [isMicGated, setMicGated] = useState<boolean>(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [isAnalyzingUpload, setIsAnalyzingUpload] = useState<boolean>(false);
+  const [lastUploadedDocumentId, setLastUploadedDocumentId] = useState<string | null>(null);
+
+  const dismissToast = useCallback((toastId: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== toastId));
+  }, []);
+
+  const showToast = useCallback((message: string, tone: ToastTone = 'success') => {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3000);
+  }, []);
 
   // --- Navigation & Tab Actions ---
   const navigateTo = useCallback(
@@ -313,17 +340,46 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const openNewTab = useCallback(() => {
+    if (location.pathname === '/') {
+      showToast('Sei già nella scheda Home', 'info');
+      return;
+    }
     navigateTo('/', 'Home', 'home');
-  }, [navigateTo]);
+  }, [location.pathname, navigateTo, showToast]);
 
   // --- Library Actions ---
+  const setActiveFolderIdWithFeedback = useCallback(
+    (folderId: string | null) => {
+      setActiveFolderId(folderId);
+      if (folderId) {
+        const folder = folders.find((f) => f.id === folderId);
+        showToast(`Filtro applicato: ${folder?.name ?? folderId}`, 'info');
+      } else {
+        showToast('Filtro cartella rimosso', 'info');
+      }
+    },
+    [folders, showToast]
+  );
+
   const openDocumentModal = useCallback((docId: string) => setSelectedDocumentId(docId), []);
   const closeDocumentModal = useCallback(() => setSelectedDocumentId(null), []);
-  const toggleFavoriteDocument = useCallback((docId: string) => {
-    setDocuments((prev) =>
-      prev.map((d) => (d.id === docId ? { ...d, isFavorite: !d.isFavorite } : d))
-    );
-  }, []);
+  const toggleFavoriteDocument = useCallback(
+    (docId: string) => {
+      const target = documents.find((d) => d.id === docId);
+      setDocuments((prev) =>
+        prev.map((d) => (d.id === docId ? { ...d, isFavorite: !d.isFavorite } : d))
+      );
+      if (target) {
+        showToast(
+          target.isFavorite
+            ? `Rimosso dai preferiti: ${target.name}`
+            : `Aggiunto ai preferiti: ${target.name}`,
+          'success'
+        );
+      }
+    },
+    [documents, showToast]
+  );
 
   // --- Chat Actions ---
   const sendChatMessage = useCallback(
@@ -370,16 +426,29 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
-  const toggleSourceDocument = useCallback((flowId: ChatFlowId, docId: string) => {
-    setSourceDocIds((prev) => {
-      const current = prev[flowId];
-      const exists = current.includes(docId);
-      return {
-        ...prev,
-        [flowId]: exists ? current.filter((id) => id !== docId) : [...current, docId],
-      };
-    });
-  }, []);
+  const toggleSourceDocument = useCallback(
+    (flowId: ChatFlowId, docId: string) => {
+      const target = documents.find((d) => d.id === docId);
+      const currentlyActive = sourceDocIds[flowId].includes(docId);
+      setSourceDocIds((prev) => {
+        const current = prev[flowId];
+        const exists = current.includes(docId);
+        return {
+          ...prev,
+          [flowId]: exists ? current.filter((id) => id !== docId) : [...current, docId],
+        };
+      });
+      if (target) {
+        showToast(
+          currentlyActive
+            ? `Sorgente disattivata: ${target.name}`
+            : `Sorgente attivata: ${target.name}`,
+          'info'
+        );
+      }
+    },
+    [documents, showToast, sourceDocIds]
+  );
 
   const uploadCorrectedSubentroDocument = useCallback(() => {
     const correctedDocId = 'doc-allegati-luca-corretti';
@@ -467,6 +536,20 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setCalendarYear(2026);
     setCalendarMonth(10);
     setSelectedCalendarDay('2026-11-14');
+    showToast('Calendario centrato su Novembre 2026', 'info');
+  }, [showToast]);
+
+  const goToDateMonth = useCallback((isoDate: string) => {
+    const parts = isoDate.split('-');
+    if (parts.length === 3) {
+      const y = parseInt(parts[0], 10);
+      const m = parseInt(parts[1], 10) - 1;
+      if (!Number.isNaN(y) && !Number.isNaN(m)) {
+        setCalendarYear(y);
+        setCalendarMonth(m);
+      }
+    }
+    setSelectedCalendarDay(isoDate);
   }, []);
 
   const selectCalendarDay = useCallback((isoDate: string | null) => {
@@ -506,12 +589,20 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     setEvents((prev) => [...prev, created].sort((a, b) => a.date.localeCompare(b.date)));
     setIsEventModalOpen(false);
+    showToast(`Evento salvato: ${created.title}`, 'success');
     return created;
-  }, []);
+  }, [showToast]);
 
-  const deleteCalendarEvent = useCallback((eventId: string) => {
-    setEvents((prev) => prev.filter((e) => e.id !== eventId));
-  }, []);
+  const deleteCalendarEvent = useCallback(
+    (eventId: string) => {
+      const target = events.find((e) => e.id === eventId);
+      setEvents((prev) => prev.filter((e) => e.id !== eventId));
+      if (target) {
+        showToast(`Evento eliminato: ${target.title}`, 'info');
+      }
+    },
+    [events, showToast]
+  );
 
   // --- Upload & OCR Actions ---
   const openFilePickerModal = useCallback(() => setIsFilePickerOpen(true), []);
@@ -522,6 +613,76 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setIsFilePickerOpen(false);
     setUploadStep('ocr-choice');
   }, []);
+
+  const addUploadedDocument = useCallback(
+    async (
+      file: File,
+      options?: { openPreview?: boolean }
+    ): Promise<DocumentItem | null> => {
+      if (!isSupportedUploadFile(file)) {
+        showToast(
+          `Formato non supportato (${file.name}). Usa PDF, immagini o TXT.`,
+          'warning'
+        );
+        return null;
+      }
+
+      setIsAnalyzingUpload(true);
+      showToast(`Analisi documento in corso: ${file.name}...`, 'info');
+
+      const fileUrl = URL.createObjectURL(file);
+      const analyzed = await analyzeUploadedFile(file);
+      const todayFormatted = new Intl.DateTimeFormat('it-IT', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }).format(new Date());
+
+      const newDoc: DocumentItem = {
+        id: `doc-local-${Date.now()}`,
+        name: file.name,
+        format: analyzed.format,
+        size: analyzed.sizeLabel,
+        folderId: 'folder-verdi',
+        property: analyzed.category,
+        updatedAt: todayFormatted,
+        isRecent: true,
+        isFavorite: false,
+        ocrApplied: true,
+        excerptTitle: analyzed.cleanTitle,
+        excerptBody: analyzed.extractedText || analyzed.summary,
+        highlightedClause: analyzed.expiryDate
+          ? `Scadenza rilevata: ${analyzed.expiryDate}`
+          : undefined,
+        status: 'ok',
+        tags: [
+          'caricato',
+          analyzed.format.toLowerCase(),
+          analyzed.category.toLowerCase().split(' ')[0] || 'documento',
+        ],
+        fileUrl,
+        mimeType: file.type || undefined,
+        category: analyzed.category,
+        expiryDate: analyzed.expiryDate,
+        summary: analyzed.summary,
+        extractedText: analyzed.extractedText,
+        isUserUploaded: true,
+      };
+
+      setDocuments((prev) => [newDoc, ...prev]);
+      setLastUploadedDocumentId(newDoc.id);
+      setIsAnalyzingUpload(false);
+      setIsFilePickerOpen(false);
+      showToast(`Documento caricato: ${analyzed.cleanTitle}`, 'success');
+
+      if (options?.openPreview) {
+        setSelectedDocumentId(newDoc.id);
+      }
+
+      return newDoc;
+    },
+    [showToast]
+  );
 
   const addUploadedDocToLibrary = useCallback(
     (file: PendingUploadFile, ocrApplied: boolean) => {
@@ -567,36 +728,45 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }, 700);
   }, [pendingUploadFile, addUploadedDocToLibrary]);
 
-  const confirmOcrIssue = useCallback((issueId: string) => {
-    setOcrIssues((prev) =>
-      prev.map((item) =>
-        item.id === issueId
-          ? { ...item, correctedValue: item.proposal ?? item.correctedValue, status: 'confirmed' }
-          : item
-      )
-    );
-  }, []);
+  const confirmOcrIssue = useCallback(
+    (issueId: string) => {
+      setOcrIssues((prev) =>
+        prev.map((item) =>
+          item.id === issueId
+            ? { ...item, correctedValue: item.proposal ?? item.correctedValue, status: 'confirmed' }
+            : item
+        )
+      );
+      showToast('Parola OCR confermata', 'success');
+    },
+    [showToast]
+  );
 
   const openOcrManualCorrection = useCallback((issueId: string) => {
     setActiveOcrIssueId(issueId);
     setUploadStep('ocr-manual');
   }, []);
 
-  const saveOcrManualCorrection = useCallback((issueId: string, correctedText: string) => {
-    setOcrIssues((prev) =>
-      prev.map((item) =>
-        item.id === issueId
-          ? {
-              ...item,
-              correctedValue: correctedText.trim() || item.detectedText,
-              status: 'corrected',
-            }
-          : item
-      )
-    );
-    setActiveOcrIssueId(null);
-    setUploadStep('ocr-review');
-  }, []);
+  const saveOcrManualCorrection = useCallback(
+    (issueId: string, correctedText: string) => {
+      const cleaned = correctedText.trim();
+      setOcrIssues((prev) =>
+        prev.map((item) =>
+          item.id === issueId
+            ? {
+                ...item,
+                correctedValue: cleaned || item.detectedText,
+                status: 'corrected',
+              }
+            : item
+        )
+      );
+      setActiveOcrIssueId(null);
+      setUploadStep('ocr-review');
+      showToast(`Correzione salvata: "${cleaned}"`, 'success');
+    },
+    [showToast]
+  );
 
   const returnToOcrIssueList = useCallback(() => {
     setActiveOcrIssueId(null);
@@ -606,7 +776,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const completeOcrUpload = useCallback(() => {
     if (pendingUploadFile) addUploadedDocToLibrary(pendingUploadFile, true);
     setUploadStep('completed');
-  }, [pendingUploadFile, addUploadedDocToLibrary]);
+    showToast('Documento OCR salvato in libreria', 'success');
+  }, [pendingUploadFile, addUploadedDocToLibrary, showToast]);
 
   const resetUploadFlow = useCallback(() => {
     setPendingUploadFile(null);
@@ -725,6 +896,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       liveEvents,
       wakeWordState,
       isMicGated,
+      toasts,
+      isAnalyzingUpload,
+      lastUploadedDocumentId,
     }),
     [
       location.pathname,
@@ -761,6 +935,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       liveEvents,
       wakeWordState,
       isMicGated,
+      toasts,
+      isAnalyzingUpload,
+      lastUploadedDocumentId,
     ]
   );
 
@@ -893,7 +1070,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       closeTab,
       openNewTab,
       setLibrarySearchQuery,
-      setActiveFolderId,
+      setActiveFolderId: setActiveFolderIdWithFeedback,
       openDocumentModal,
       closeDocumentModal,
       toggleFavoriteDocument,
@@ -903,6 +1080,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       goToPreviousMonth,
       goToNextMonth,
       goToTodayMonth,
+      goToDateMonth,
       selectCalendarDay,
       openEventModal,
       closeEventModal,
@@ -912,6 +1090,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       openFilePickerModal,
       closeFilePickerModal,
       selectFileForUpload,
+      addUploadedDocument,
       startUploadWithOcr,
       uploadWithoutOcr,
       confirmOcrIssue,
@@ -924,6 +1103,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setVoiceMode,
       askVoiceQuestion,
       toggleSpeakVoiceAnswer,
+      showToast,
+      dismissToast,
       setAgentStatus,
       toggleDebugDrawer,
       setDebugDrawerOpen: setIsDebugDrawerOpen,
@@ -943,6 +1124,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       navigateTo,
       closeTab,
       openNewTab,
+      setActiveFolderIdWithFeedback,
       openDocumentModal,
       closeDocumentModal,
       toggleFavoriteDocument,
@@ -952,6 +1134,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       goToPreviousMonth,
       goToNextMonth,
       goToTodayMonth,
+      goToDateMonth,
       selectCalendarDay,
       openEventModal,
       closeEventModal,
@@ -960,6 +1143,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       openFilePickerModal,
       closeFilePickerModal,
       selectFileForUpload,
+      addUploadedDocument,
       startUploadWithOcr,
       uploadWithoutOcr,
       confirmOcrIssue,
@@ -970,6 +1154,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       resetUploadFlow,
       askVoiceQuestion,
       toggleSpeakVoiceAnswer,
+      showToast,
+      dismissToast,
       toggleDebugDrawer,
       clearToolHistory,
       addLiveEvent,

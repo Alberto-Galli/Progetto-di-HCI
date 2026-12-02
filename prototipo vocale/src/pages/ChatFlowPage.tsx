@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   MoreHorizontal,
@@ -8,6 +8,9 @@ import {
   Circle,
   Paperclip,
   Loader2,
+  LayoutGrid,
+  Upload,
+  Download,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { ChatInputBar } from '../components/ChatInputBar';
@@ -68,7 +71,10 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
     openDocumentModal,
     navigateTo,
     resetUploadFlow,
+    showToast,
   } = useAppState();
+
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
 
   const messages = chatThreads[flowId];
   const activeSources = sourceDocIds[flowId];
@@ -104,14 +110,58 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => navigateTo('/library', 'Library', 'library')}
-          className="w-9 h-9 rounded-full hover:bg-[#f5f5f5] flex items-center justify-center text-[#616161] cursor-pointer"
-          title="Opzioni e libreria"
-        >
-          <MoreHorizontal className="w-5 h-5" />
-        </button>
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setIsMenuOpen((v) => !v)}
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              isMenuOpen ? 'bg-[#eaeaea] text-black' : 'hover:bg-[#f5f5f5] text-[#616161]'
+            }`}
+            title="Opzioni conversazione"
+            aria-label="Opzioni conversazione"
+          >
+            <MoreHorizontal className="w-5 h-5" />
+          </button>
+
+          {isMenuOpen && (
+            <div className="absolute right-0 mt-2 w-56 bg-white rounded-[16px] border border-[#e6e6e6] shadow-[0_12px_36px_rgba(0,0,0,0.12)] p-1.5 z-30 animate-modal-in">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  navigateTo('/library', 'Library', 'library');
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] hover:bg-[#f5f5f5] text-[13.5px] text-[#141414] cursor-pointer text-left"
+              >
+                <LayoutGrid className="w-4 h-4 text-[#0f6b52]" />
+                Apri la Libreria
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  resetUploadFlow();
+                  navigateTo('/carica', 'Caricare documenti', 'upload');
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] hover:bg-[#f5f5f5] text-[13.5px] text-[#141414] cursor-pointer text-left"
+              >
+                <Upload className="w-4 h-4 text-[#0f6b52]" />
+                Carica un documento
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMenuOpen(false);
+                  showToast('Esportazione conversazione non ancora attiva nel prototipo', 'info');
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] hover:bg-[#f5f5f5] text-[13.5px] text-[#616161] cursor-pointer text-left"
+              >
+                <Download className="w-4 h-4" />
+                Esporta conversazione
+              </button>
+            </div>
+          )}
+        </div>
 
         <div className="w-24 hidden sm:block" />
       </div>
@@ -125,7 +175,19 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
                 {msg.role === 'user' ? (
                   <div className="flex flex-col items-end gap-2">
                     {msg.attachment && (
-                      <div className="bg-[#f7f7f7] rounded-[18px] p-1.5 pr-4 flex items-center gap-2.5 max-w-[300px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const found = documents.find((d) => d.name === msg.attachment?.name);
+                          if (found) {
+                            openDocumentModal(found.id);
+                          } else {
+                            showToast(`Anteprima di ${msg.attachment?.name} non disponibile`, 'info');
+                          }
+                        }}
+                        className="bg-[#f7f7f7] hover:bg-[#eeeeee] rounded-[18px] p-1.5 pr-4 flex items-center gap-2.5 max-w-[300px] cursor-pointer text-left"
+                        title="Apri allegato"
+                      >
                         <div className="w-10 h-10 rounded-[12px] bg-[#e7e7e7] flex items-center justify-center shrink-0">
                           <FileText className="w-5 h-5 text-[#d13b3b]" />
                         </div>
@@ -135,7 +197,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
                           </p>
                           <p className="text-[12px] text-[#717171]">{msg.attachment.size}</p>
                         </div>
-                      </div>
+                      </button>
                     )}
                     <div className="bg-[#28b28d]/20 rounded-[19px] px-4 py-2.5 max-w-[580px]">
                       <p className="text-[15.5px] leading-[1.45] text-[#191919]/85">{msg.content}</p>

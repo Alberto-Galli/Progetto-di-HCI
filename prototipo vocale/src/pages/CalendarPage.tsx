@@ -58,6 +58,7 @@ export const CalendarPage: React.FC = () => {
     goToPreviousMonth,
     goToNextMonth,
     goToTodayMonth,
+    goToDateMonth,
     selectCalendarDay,
     openEventModal,
     deleteCalendarEvent,
@@ -205,22 +206,20 @@ export const CalendarPage: React.FC = () => {
               return (
                 <div
                   key={cell.iso}
-                  onClick={() => {
-                    selectCalendarDay(cell.iso);
-                    openEventModal('appuntamento', cell.iso);
-                  }}
-                  className={`min-h-[88px] p-2 border-r border-b border-[#f0f0f0] last:border-r-0 cursor-pointer transition-colors ${
+                  onClick={() => selectCalendarDay(cell.iso)}
+                  onDoubleClick={() => openEventModal('appuntamento', cell.iso)}
+                  className={`group min-h-[88px] p-2 border-r border-b border-[#f0f0f0] last:border-r-0 cursor-pointer transition-colors ${
                     isToday
                       ? 'bg-[#def0e5]/75'
                       : isSelected
-                        ? 'bg-[#f7faf8]'
+                        ? 'bg-[#f0f7f4] ring-1 ring-inset ring-[#0f6b52]/30'
                         : 'hover:bg-[#fafafa]'
                   }`}
                 >
                   <div className="flex items-center justify-between mb-1">
                     <span
                       className={`text-[14px] font-medium ${
-                        isToday
+                        isToday || isSelected
                           ? 'text-[#0f6b52] font-semibold'
                           : cell.inCurrentMonth
                             ? 'text-[#141414]'
@@ -229,6 +228,18 @@ export const CalendarPage: React.FC = () => {
                     >
                       {cell.day}
                     </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEventModal('appuntamento', cell.iso);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 w-5 h-5 rounded-full bg-[#def0e5] hover:bg-[#0f6b52] text-[#0f6b52] hover:text-white flex items-center justify-center transition-all cursor-pointer"
+                      title={`Aggiungi evento il ${cell.iso}`}
+                      aria-label={`Aggiungi evento il ${cell.iso}`}
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
                   </div>
 
                   <div className="space-y-1">
@@ -256,36 +267,52 @@ export const CalendarPage: React.FC = () => {
         <aside className="bg-[#f7f7f7] rounded-[24px] p-6 flex flex-col">
           <h2 className="text-[22px] font-semibold text-[#141414] mb-5">In programma</h2>
 
-          <div className="space-y-4 overflow-y-auto flex-1 pr-1">
-            {events.map((ev) => (
-              <div
-                key={ev.id}
-                className="group flex items-start justify-between gap-2 pb-3 border-b border-[#eaeaea] last:border-b-0"
-              >
-                <div className="min-w-0">
-                  <p
-                    className={`text-[12px] font-semibold uppercase tracking-wide ${
-                      ev.type === 'scadenza' ? 'text-[#7c5c00]' : 'text-[#0f6b52]'
-                    }`}
-                  >
-                    {formatAgendaDate(ev.date, ev.time)}
-                  </p>
-                  <p className="text-[16px] font-medium text-[#141414] mt-0.5 leading-snug">
-                    {ev.title}
-                  </p>
-                  <p className="text-[13px] text-[#616161] mt-0.5">{ev.subtitle}</p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => deleteCalendarEvent(ev.id)}
-                  className="opacity-0 group-hover:opacity-100 p-1.5 rounded-full hover:bg-[#e5e5e5] text-[#616161] hover:text-[#c53030] transition-all cursor-pointer shrink-0"
-                  title="Elimina evento"
+          <div className="space-y-2.5 overflow-y-auto flex-1 pr-1">
+            {events.map((ev) => {
+              const isHighlighted = ev.date === selectedCalendarDay;
+              return (
+                <div
+                  key={ev.id}
+                  onClick={() => goToDateMonth(ev.date)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') goToDateMonth(ev.date);
+                  }}
+                  className={`group flex items-start justify-between gap-2 p-3 rounded-[14px] cursor-pointer transition-colors ${
+                    isHighlighted
+                      ? 'bg-white shadow-xs ring-1 ring-[#0f6b52]/25'
+                      : 'hover:bg-white/70'
+                  }`}
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0">
+                    <p
+                      className={`text-[12px] font-semibold uppercase tracking-wide ${
+                        ev.type === 'scadenza' ? 'text-[#7c5c00]' : 'text-[#0f6b52]'
+                      }`}
+                    >
+                      {formatAgendaDate(ev.date, ev.time)}
+                    </p>
+                    <p className="text-[16px] font-medium text-[#141414] mt-0.5 leading-snug">
+                      {ev.title}
+                    </p>
+                    <p className="text-[13px] text-[#616161] mt-0.5">{ev.subtitle}</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deleteCalendarEvent(ev.id);
+                    }}
+                    className="opacity-0 group-hover:opacity-100 p-1.5 rounded-full hover:bg-[#e5e5e5] text-[#616161] hover:text-[#c53030] transition-all cursor-pointer shrink-0"
+                    title="Elimina evento"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })}
 
             {events.length === 0 && (
               <p className="text-[14px] text-[#616161]">Nessun evento in programma.</p>

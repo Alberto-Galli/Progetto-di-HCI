@@ -4,7 +4,12 @@ import { useAppState } from '../context/AppStateContext';
 import { SAMPLE_LOCAL_FILES } from '../data/mockData';
 
 export const FilePickerModal: React.FC = () => {
-  const { isFilePickerOpen, closeFilePickerModal, selectFileForUpload } = useAppState();
+  const {
+    isFilePickerOpen,
+    closeFilePickerModal,
+    selectFileForUpload,
+    addUploadedDocument,
+  } = useAppState();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!isFilePickerOpen) return null;
@@ -12,22 +17,17 @@ export const FilePickerModal: React.FC = () => {
   const handleRealFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const isPdf = file.name.toLowerCase().endsWith('.pdf');
-    const sizeMb = (file.size / (1024 * 1024)).toFixed(1).replace('.', ',');
-    selectFileForUpload({
-      name: file.name,
-      format: isPdf ? 'PDF' : 'JPEG',
-      size: `${sizeMb} MB`,
-    });
+    void addUploadedDocument(file, { openPreview: true });
+    e.target.value = '';
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4 animate-backdrop-in"
       onClick={closeFilePickerModal}
     >
       <div
-        className="w-full max-w-[680px] bg-white rounded-[28px] border border-[#e6e6e6] shadow-[0_24px_72px_rgba(0,0,0,0.2)] overflow-hidden"
+        className="w-full max-w-[680px] bg-white rounded-[28px] border border-[#e6e6e6] shadow-[0_24px_72px_rgba(0,0,0,0.2)] overflow-hidden animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-7 py-5 border-b border-[#efefef]">
@@ -82,7 +82,7 @@ export const FilePickerModal: React.FC = () => {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,.jpg,.jpeg"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.txt"
             onChange={handleRealFileChange}
             className="hidden"
           />
