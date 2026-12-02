@@ -9,21 +9,31 @@ import {
   Eye,
   ExternalLink,
   Calendar,
+  Share2,
+  Printer,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
+import { useVoiceAgentContext } from '../context/VoiceAgentContext';
+import { TagPopover } from './TagPopover';
 
 export const DocumentPreviewModal: React.FC = () => {
   const {
     documents,
+    tags,
     selectedDocumentId,
     closeDocumentModal,
     toggleFavoriteDocument,
-    setLibrarySearchQuery,
+    toggleTagFilter,
+    openShareModal,
+    triggerPrintDocument,
     showToast,
     navigateTo,
   } = useAppState();
 
   const doc = documents.find((d) => d.id === selectedDocumentId);
+  const { isTtsSpeaking, ttsSourceId, speakText, stopSpeaking } = useVoiceAgentContext();
   const [viewMode, setViewMode] = useState<'summary' | 'file'>('summary');
 
   useEffect(() => {
@@ -35,6 +45,24 @@ export const DocumentPreviewModal: React.FC = () => {
   }, [doc?.id, doc?.fileUrl]);
 
   if (!doc) return null;
+
+  const docTtsId = `doc-preview-${doc.id}`;
+  const isReadingDoc = isTtsSpeaking && ttsSourceId === docTtsId;
+
+  const handleToggleSpeakDoc = () => {
+    if (isReadingDoc) {
+      stopSpeaking();
+      return;
+    }
+    const textToRead = [
+      `Documento ${doc.name}.`,
+      doc.summary || doc.excerptBody,
+      doc.highlightedClause ? `Passaggio evidenziato: ${doc.highlightedClause}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    speakText(textToRead, docTtsId);
+  };
 
   const hasLocalFile = Boolean(doc.fileUrl);
   const isPdf = doc.format === 'PDF' || doc.mimeType === 'application/pdf';
@@ -98,6 +126,47 @@ export const DocumentPreviewModal: React.FC = () => {
               </div>
             )}
 
+            <button
+              type="button"
+              onClick={handleToggleSpeakDoc}
+              className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                isReadingDoc
+                  ? 'bg-[#0f6b52] text-white'
+                  : 'bg-[#f5f5f5] hover:bg-[#def0e5] text-[#141414] hover:text-[#0f6b52]'
+              }`}
+              title={isReadingDoc ? 'Ferma lettura vocale' : 'Ascolta riassunto documento'}
+              aria-label={isReadingDoc ? 'Ferma lettura vocale' : 'Ascolta riassunto documento'}
+            >
+              {isReadingDoc ? (
+                <>
+                  <VolumeX className="w-3.5 h-3.5" />
+                  Ferma
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-3.5 h-3.5" />
+                  Ascolta
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => openShareModal([doc.id])}
+              className="w-9 h-9 rounded-full bg-[#f5f5f5] hover:bg-[#eaeaea] flex items-center justify-center text-[#141414] cursor-pointer"
+              title="Condividi documento"
+              aria-label="Condividi documento"
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerPrintDocument(doc.id)}
+              className="w-9 h-9 rounded-full bg-[#f5f5f5] hover:bg-[#eaeaea] flex items-center justify-center text-[#141414] cursor-pointer"
+              title="Stampa documento"
+              aria-label="Stampa documento"
+            >
+              <Printer className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => toggleFavoriteDocument(doc.id)}
@@ -220,37 +289,89 @@ export const DocumentPreviewModal: React.FC = () => {
         </div>
 
         {/* Footer Actions */}
-        <div className="px-7 py-4 bg-white border-t border-[#efefef] flex items-center justify-between gap-3 shrink-0">
-          <div className="flex flex-wrap gap-1.5">
-            {doc.tags.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => {
-                  closeDocumentModal();
-                  setLibrarySearchQuery(tag);
-                  navigateTo('/library', 'Library', 'library');
-                  showToast(`Filtro applicato: #${tag}`, 'info');
-                }}
-                className="text-[12px] px-2.5 py-1 rounded-full bg-[#f5f5f5] hover:bg-[#def0e5] text-[#616161] hover:text-[#0f6b52] cursor-pointer"
-                title={`Cerca documenti con tag #${tag}`}
-              >
-                #{tag}
-              </button>
-            ))}
+        <div className="px-7 py-4 bg-white border-t border-[#efefef] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {tags
+              .filter((t) => doc.tagIds.includes(t.id))
+              .map((tag) => (
+                <button
+                  key={tag.id}
+                  type="button"
+                  onClick={() => {
+                    closeDocumentModal();
+                    toggleTagFilter(tag.id);
+                    navigateTo('/library', 'Library', 'library');
+                    showToast(`Filtro applicato: ${tag.name}`, 'info');
+                  }}
+                  className="inline-flex items-center gap-1.5 text-[12px] font-semibold px-2.5 py-1 rounded-full cursor-pointer"
+                  style={{
+                    backgroundColor: `${tag.color}18`,
+                    color: tag.color,
+                  }}
+                  title={`Filtra documenti con tag ${tag.name}`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full"
+                    style={{ backgroundColor: tag.color }}
+                  />
+                  {tag.name}
+                </button>
+              ))}
+            <TagPopover docId={doc.id} assignedTagIds={doc.tagIds} />
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              closeDocumentModal();
-              navigateTo('/chat/capire-contratto', 'Capire il contratto', 'chat');
-            }}
-            className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-[#0f6b52] hover:bg-[#0c5944] text-white text-[14px] font-semibold transition-colors cursor-pointer shrink-0"
-          >
-            <MessageSquare className="w-4 h-4" />
-            Analizza con l’assistente
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleSpeakDoc}
+              className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                isReadingDoc
+                  ? 'bg-[#0f6b52] text-white'
+                  : 'bg-[#f5f5f5] hover:bg-[#def0e5] text-[#141414] hover:text-[#0f6b52]'
+              }`}
+              title={isReadingDoc ? 'Ferma lettura vocale' : 'Ascolta riassunto documento'}
+              aria-label={isReadingDoc ? 'Ferma lettura vocale' : 'Ascolta riassunto documento'}
+            >
+              {isReadingDoc ? (
+                <>
+                  <VolumeX className="w-3.5 h-3.5" />
+                  Ferma
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-3.5 h-3.5" />
+                  Ascolta
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => openShareModal([doc.id])}
+              className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-[#f5f5f5] hover:bg-[#eaeaea] text-[#141414] text-[13.5px] font-semibold cursor-pointer"
+            >
+              <Share2 className="w-4 h-4" />
+              Condividi
+            </button>
+            <button
+              type="button"
+              onClick={() => triggerPrintDocument(doc.id)}
+              className="inline-flex items-center gap-1.5 h-10 px-4 rounded-full bg-[#f5f5f5] hover:bg-[#eaeaea] text-[#141414] text-[13.5px] font-semibold cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              Stampa
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                closeDocumentModal();
+                navigateTo('/chat/capire-contratto', 'Capire il contratto', 'chat');
+              }}
+              className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-[#0f6b52] hover:bg-[#0c5944] text-white text-[14px] font-semibold transition-colors cursor-pointer"
+            >
+              <MessageSquare className="w-4 h-4" />
+              Analizza con l’assistente
+            </button>
+          </div>
         </div>
       </div>
     </div>

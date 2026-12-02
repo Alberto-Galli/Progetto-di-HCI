@@ -1,13 +1,25 @@
 export type DocumentFormat = 'PDF' | 'JPEG' | 'PNG' | 'WEBP' | 'TXT';
 
+export interface TagItem {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export type ArchiveSortBy = 'archivedAt' | 'expirationDate' | 'name';
+export type ArchiveSortOrder = 'asc' | 'desc';
+
 export interface DocumentItem {
   id: string;
   name: string;
   format: DocumentFormat;
   size: string;
-  folderId: string;
+  folderId: string | null;
   property: string;
   updatedAt: string;
+  archivedAt: string; // ISO date YYYY-MM-DD
+  expirationDate?: string | null; // ISO date YYYY-MM-DD or null
+  tagIds: string[];
   isRecent: boolean;
   isFavorite: boolean;
   ocrApplied: boolean;
@@ -29,9 +41,11 @@ export interface DocumentItem {
 export interface FolderItem {
   id: string;
   name: string;
-  color: 'yellow' | 'green' | 'blue';
-  section: 'recents' | 'favorite';
-  itemCount: number;
+  parentId: string | null;
+  color: string;
+  createdAt: string;
+  section?: 'recents' | 'favorite';
+  itemCount?: number;
 }
 
 export type CalendarEventType = 'appuntamento' | 'scadenza';
@@ -204,6 +218,10 @@ export interface AgentContextSnapshot {
     librarySearchQuery: string;
     activeFolderId: string | null;
     activeFolderName: string | null;
+    breadcrumbPath: string[];
+    activeTagFilterIds: string[];
+    archiveSortBy: ArchiveSortBy;
+    archiveSortOrder: ArchiveSortOrder;
     calendarYear: number;
     calendarMonth: number;
     calendarMonthLabel: string;
@@ -215,6 +233,8 @@ export interface AgentContextSnapshot {
     isEventModalOpen: boolean;
     eventModalType: CalendarEventType;
     isFilePickerOpen: boolean;
+    isTagManagerOpen: boolean;
+    shareDocumentIds: string[] | null;
   };
   visibleContent: Record<string, unknown>;
   uploadState: {
@@ -232,15 +252,19 @@ export interface AgentContextSnapshot {
     documents: Array<{
       id: string;
       name: string;
-      folderId: string;
+      folderId: string | null;
       isFavorite: boolean;
       status?: string;
+      archivedAt: string;
+      expirationDate?: string | null;
+      tagNames?: string[];
       category?: string;
       expiryDate?: string | null;
       summary?: string;
       isUserUploaded?: boolean;
     }>;
-    folders: Array<{ id: string; name: string; itemCount: number }>;
+    folders: Array<{ id: string; name: string; parentId: string | null; itemCount: number }>;
+    availableTags: Array<{ id: string; name: string; color: string }>;
     events: Array<{ id: string; title: string; date: string; time?: string; subtitle: string; type: CalendarEventType }>;
     ocrIssues: Array<{ id: string; pageLabel: string; detectedText: string; status: string }>;
   };
@@ -259,9 +283,16 @@ export interface AppStateData {
   activeTabId: string;
   documents: DocumentItem[];
   folders: FolderItem[];
+  tags: TagItem[];
   librarySearchQuery: string;
   activeFolderId: string | null;
+  activeTagFilterIds: string[];
+  archiveSortBy: ArchiveSortBy;
+  archiveSortOrder: ArchiveSortOrder;
+  selectedDocumentIds: string[];
   selectedDocumentId: string | null;
+  shareDocumentIds: string[] | null;
+  isTagManagerOpen: boolean;
   chatThreads: Record<ChatFlowId, ChatMessage[]>;
   sourceDocIds: Record<ChatFlowId, string[]>;
   isChatProcessing: boolean;

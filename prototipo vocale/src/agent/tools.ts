@@ -4,12 +4,16 @@ import type {
   AgentToolDefinition,
   AppStateData,
   AppTab,
+  ArchiveSortBy,
+  ArchiveSortOrder,
   CalendarEvent,
   CalendarEventType,
   ChatFlowId,
   DocumentFormat,
+  FolderItem,
   NewEventInput,
   PendingUploadFile,
+  TagItem,
 } from '../types/app';
 
 export interface AgentToolActionBridge {
@@ -22,6 +26,14 @@ export interface AgentToolActionBridge {
   openDocumentModal: (docId: string) => void;
   closeDocumentModal: () => void;
   toggleFavoriteDocument: (docId: string) => void;
+  createFolder: (name: string, parentId: string | null, color?: string) => FolderItem;
+  moveFolder: (folderId: string, targetParentId: string | null) => boolean;
+  moveDocument: (docId: string, targetFolderId: string | null) => void;
+  createTag: (name: string, color: string) => TagItem;
+  toggleTagOnDocument: (docId: string, tagId: string) => void;
+  setArchiveSort: (sortBy: ArchiveSortBy, order: ArchiveSortOrder) => void;
+  openShareModal: (docIds: string[]) => void;
+  triggerPrintDocument: (docId: string) => void;
   sendChatMessage: (flowId: ChatFlowId, text: string, attachmentName?: string) => void;
   toggleSourceDocument: (flowId: ChatFlowId, docId: string) => void;
   uploadCorrectedSubentroDocument: () => void;
@@ -971,6 +983,350 @@ export function createAgentTools(
         }
         actions.setAgentStatus(status);
         return { ok: true, message: `Stato agente aggiornato a "${status}".`, data: { status } };
+      },
+    },
+    {
+      name: 'create_folder',
+      description:
+        'Crea una nuova cartella nell’Archivio (nella root o dentro una cartella padre) e naviga in /library.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: {
+            type: 'string',
+            description: 'Nome della nuova cartella (es. "Bollette 2026").',
+          },
+          parentId: {
+            type: 'string',
+            description: 'ID o nome opzionale della cartella padre (omesso o null per root).',
+            nullable: true,
+          },
+          color: {
+            type: 'string',
+            description: 'Colore hex opzionale (es. "#0f6b52").',
+          },
+        },
+        required: ['name'],
+      },
+      sampleArgs: { name: 'Bollette 2026', parentId: null, color: '#0f6b52' },
+      execute: (args) => {
+        const name = String(args.name ?? '').trim();
+        if (!name) {
+          return { ok: false, message: 'Il nome della cartella è obbligatorio.' };
+        }
+        const state = getState();
+        let parentId: string | null = null;
+        if (args.parentId !== undefined && args.parentId !== null && String(args.parentId).trim() !== '') {
+          const raw = String(args.parentId).trim().toLowerCase();
+          const parent = state.folders.find(
+            (f) => f.id.toLowerCase() === raw || f.name.toLowerCase().includes(raw)
+          );
+          if (!parent) {
+            return { ok: false, message: `Cartella padre "${args.parentId}" non trovata.` };
+          }
+          parentId = parent.id;
+        } else {
+          parentId = state.activeFolderId;
+        }
+        const color = args.color ? String(args.color) : undefined;
+        const created = actions.createFolder(name, parentId, color);
+        actions.navigateTo('/library');
+        return {
+          ok: true,
+          message: `Cartella "${created.name}" creata nell’Archivio.`,
+          data: created,
+        };
+      },
+    },
+    {
+      name: 'move_archive_item',
+      description:
+        'Sposta un documento o una cartella dentro un’altra cartella di destinazione (o nella root dell’Archivio pasando targetFolderId null/vuoto).',
+      parameters: {
+        type: 'object',
+        properties: {
+          itemType: {
+            type: 'string',
+            description: 'Tipo di elemento da spostare.',
+            enum: ['document', 'folder'],
+          },
+          itemId: {
+            type: 'string',
+            description: 'ID o parte del nome del documento o della cartella da spostare.',
+          },
+          targetFolderId: {
+            type: 'string',
+            description: 'ID o nome della cartella di destinazione, oppure null/"" per la root.',
+            nullable: true,
+          },
+        },
+        required: ['itemType', 'itemId'],
+      },
+      sampleArgs: {
+        itemType: 'document',
+        itemId: 'doc-contratto-matteo',
+        targetFolderId: 'folder-verdi-contratti',
+      },
+      execute: (args) => {
+        const state = getState();
+        const itemType = String(args.itemType ?? '') as 'document' | 'folder';
+        const rawItem = String(args.itemId ?? '').trim().toLowerCase();
+
+        let targetFolderId: string | null = null;
+        if (
+          args.targetFolderId !== undefined &&
+          args.targetFolderId !== null &&
+          String(args.targetFolderId).trim() !== '' &&
+          String(args.targetFolderId).trim().toLowerCase() !== 'root' &&
+          String(args.targetFolderId).trim().toLowerCase() !== 'archivio'
+        ) {
+          const rawTarget = String(args.targetFolderId).trim().toLowerCase();
+          const target = state.folders.find(
+            (f) => f.id.toLowerCase() === rawTarget || f.name.toLowerCase().includes(rawTarget)
+          );
+          if (!target) {
+            return {
+              ok: false,
+              message: `Cartella di destinazione "${args.targetFolderId}" non trovata.`,
+            };
+          }
+          targetFolderId = target.id;
+        }
+
+        if (itemType === 'document') {
+          const doc = state.documents.find(
+            (d) => d.id.toLowerCase() === rawItem || d.name.toLowerCase().includes(rawItem)
+          );
+          if (!doc) {
+            return { ok: false, message: `Documento "${args.itemId}" non trovato.` };
+          }
+          actions.moveDocument(doc.id, targetFolderId);
+          actions.navigateTo('/library');
+          return {
+            ok: true,
+            message: `Documento "${doc.name}" spostato.`,
+            data: { docId: doc.id, targetFolderId },
+          };
+        }
+
+        if (itemType === 'folder') {
+          const folder = state.folders.find(
+            (f) => f.id.toLowerCase() === rawItem || f.name.toLowerCase().includes(rawItem)
+          );
+          if (!folder) {
+            return { ok: false, message: `Cartella "${args.itemId}" non trovata.` };
+          }
+          const moved = actions.moveFolder(folder.id, targetFolderId);
+          if (!moved) {
+            return {
+              ok: false,
+              message: 'Impossibile spostare una cartella dentro sé stessa o una sua sottocartella.',
+            };
+          }
+          actions.navigateTo('/library');
+          return {
+            ok: true,
+            message: `Cartella "${folder.name}" spostata.`,
+            data: { folderId: folder.id, targetFolderId },
+          };
+        }
+
+        return { ok: false, message: `itemType non valido: "${itemType}".` };
+      },
+    },
+    {
+      name: 'create_tag',
+      description: 'Crea un nuovo tag colorato personalizzato per organizzare i documenti in Archivio.',
+      parameters: {
+        type: 'object',
+        properties: {
+          name: {
+            type: 'string',
+            description: 'Nome del tag (es. "Condominio", "Urgente").',
+          },
+          color: {
+            type: 'string',
+            description: 'Colore hex opzionale (es. "#dc2626").',
+          },
+        },
+        required: ['name'],
+      },
+      sampleArgs: { name: 'Condominio', color: '#0284c7' },
+      execute: (args) => {
+        const name = String(args.name ?? '').trim();
+        if (!name) {
+          return { ok: false, message: 'Il nome del tag è obbligatorio.' };
+        }
+        const color = args.color ? String(args.color) : '#0f6b52';
+        const created = actions.createTag(name, color);
+        return {
+          ok: true,
+          message: `Tag "${created.name}" creato.`,
+          data: created,
+        };
+      },
+    },
+    {
+      name: 'assign_tags_to_document',
+      description:
+        'Assegna (o attiva/disattiva) uno o più tag a un documento dell’Archivio tramite ID o nome del tag (se un tag non esiste, viene creato automaticamente).',
+      parameters: {
+        type: 'object',
+        properties: {
+          documentId: {
+            type: 'string',
+            description: 'ID o nome parziale del documento.',
+          },
+          tagIds: {
+            type: 'string',
+            description:
+              'Lista separata da virgole di ID o nomi di tag da assegnare (es. "Urgente, Fiscale").',
+          },
+        },
+        required: ['documentId', 'tagIds'],
+      },
+      sampleArgs: { documentId: 'doc-contratto-matteo', tagIds: 'Urgente, Casa' },
+      execute: (args) => {
+        const state = getState();
+        const rawDoc = String(args.documentId ?? '').trim().toLowerCase();
+        const doc = state.documents.find(
+          (d) => d.id.toLowerCase() === rawDoc || d.name.toLowerCase().includes(rawDoc)
+        );
+        if (!doc) {
+          return { ok: false, message: `Documento "${args.documentId}" non trovato.` };
+        }
+
+        const rawTags = Array.isArray(args.tagIds)
+          ? args.tagIds.map((x) => String(x))
+          : String(args.tagIds ?? '')
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean);
+
+        if (rawTags.length === 0) {
+          return { ok: false, message: 'Specifica almeno un tag da assegnare.' };
+        }
+
+        const assignedNames: string[] = [];
+        for (const token of rawTags) {
+          const lower = token.toLowerCase();
+          let tag = getState().tags.find(
+            (t) => t.id.toLowerCase() === lower || t.name.toLowerCase() === lower
+          );
+          if (!tag) {
+            tag = actions.createTag(token, '#0f6b52');
+          }
+          if (!doc.tagIds.includes(tag.id)) {
+            actions.toggleTagOnDocument(doc.id, tag.id);
+          }
+          assignedNames.push(tag.name);
+        }
+
+        return {
+          ok: true,
+          message: `Tag assegnati a "${doc.name}": ${assignedNames.join(', ')}.`,
+          data: { docId: doc.id, assignedTags: assignedNames },
+        };
+      },
+    },
+    {
+      name: 'sort_archive',
+      description:
+        'Ordina i documenti nell’Archivio per data di archiviazione (archivedAt), data di scadenza (expirationDate) o nome (name) in ordine crescente o decrescente.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sortBy: {
+            type: 'string',
+            description: 'Criterio di ordinamento.',
+            enum: ['archivedAt', 'expirationDate', 'name'],
+          },
+          order: {
+            type: 'string',
+            description: 'Direzione dell’ordinamento (asc o desc).',
+            enum: ['asc', 'desc'],
+          },
+        },
+        required: ['sortBy'],
+      },
+      sampleArgs: { sortBy: 'expirationDate', order: 'asc' },
+      execute: (args) => {
+        const sortBy = String(args.sortBy ?? '') as ArchiveSortBy;
+        if (!['archivedAt', 'expirationDate', 'name'].includes(sortBy)) {
+          return { ok: false, message: `Criterio di ordinamento non valido: "${sortBy}".` };
+        }
+        const order = args.order
+          ? (String(args.order) as ArchiveSortOrder)
+          : sortBy === 'name' || sortBy === 'expirationDate'
+            ? 'asc'
+            : 'desc';
+        actions.setArchiveSort(sortBy, order);
+        actions.navigateTo('/library');
+        return {
+          ok: true,
+          message: `Archivio ordinato per ${sortBy} (${order}).`,
+          data: { sortBy, order },
+        };
+      },
+    },
+    {
+      name: 'share_document',
+      description: 'Apre la modale di condivisione per un documento dell’Archivio.',
+      parameters: {
+        type: 'object',
+        properties: {
+          documentId: {
+            type: 'string',
+            description: 'ID o nome parziale del documento da condividere.',
+          },
+        },
+        required: ['documentId'],
+      },
+      sampleArgs: { documentId: 'doc-contratto-matteo' },
+      execute: (args) => {
+        const raw = String(args.documentId ?? '').trim().toLowerCase();
+        const doc = getState().documents.find(
+          (d) => d.id.toLowerCase() === raw || d.name.toLowerCase().includes(raw)
+        );
+        if (!doc) {
+          return { ok: false, message: `Documento "${args.documentId}" non trovato.` };
+        }
+        actions.openShareModal([doc.id]);
+        return {
+          ok: true,
+          message: `Modale di condivisione aperta per "${doc.name}".`,
+          data: { docId: doc.id, name: doc.name },
+        };
+      },
+    },
+    {
+      name: 'print_document',
+      description: 'Avvia la stampa di un documento dell’Archivio tramite finestra di stampa del browser.',
+      parameters: {
+        type: 'object',
+        properties: {
+          documentId: {
+            type: 'string',
+            description: 'ID o nome parziale del documento da stampare.',
+          },
+        },
+        required: ['documentId'],
+      },
+      sampleArgs: { documentId: 'doc-contratto-matteo' },
+      execute: (args) => {
+        const raw = String(args.documentId ?? '').trim().toLowerCase();
+        const doc = getState().documents.find(
+          (d) => d.id.toLowerCase() === raw || d.name.toLowerCase().includes(raw)
+        );
+        if (!doc) {
+          return { ok: false, message: `Documento "${args.documentId}" non trovato.` };
+        }
+        actions.triggerPrintDocument(doc.id);
+        return {
+          ok: true,
+          message: `Stampa avviata per "${doc.name}".`,
+          data: { docId: doc.id, name: doc.name },
+        };
       },
     },
   ];

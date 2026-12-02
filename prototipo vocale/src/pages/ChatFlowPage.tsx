@@ -11,8 +11,11 @@ import {
   LayoutGrid,
   Upload,
   Download,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
+import { useVoiceAgentContext } from '../context/VoiceAgentContext';
 import { ChatInputBar } from '../components/ChatInputBar';
 import type { ChatFlowId } from '../types/app';
 
@@ -75,6 +78,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
   } = useAppState();
 
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const { isTtsSpeaking, ttsSourceId, speakText, stopSpeaking } = useVoiceAgentContext();
 
   const messages = chatThreads[flowId];
   const activeSources = sourceDocIds[flowId];
@@ -204,8 +208,44 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-4">
+                  <div className="space-y-3">
                     <div className="space-y-1">{renderFormattedText(msg.content)}</div>
+
+                    {/* Discrete "Ascolta" TTS button on every AI response */}
+                    <div className="flex items-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isTtsSpeaking && ttsSourceId === msg.id) {
+                            stopSpeaking();
+                          } else {
+                            speakText(msg.content, msg.id);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[12px] font-semibold transition-colors cursor-pointer ${
+                          isTtsSpeaking && ttsSourceId === msg.id
+                            ? 'bg-[#0f6b52] text-white'
+                            : 'bg-[#f5f5f5] hover:bg-[#def0e5] text-[#616161] hover:text-[#0f6b52]'
+                        }`}
+                        title={
+                          isTtsSpeaking && ttsSourceId === msg.id
+                            ? 'Ferma lettura vocale'
+                            : 'Ascolta questa risposta'
+                        }
+                      >
+                        {isTtsSpeaking && ttsSourceId === msg.id ? (
+                          <>
+                            <VolumeX className="w-3.5 h-3.5" />
+                            Ferma lettura
+                          </>
+                        ) : (
+                          <>
+                            <Volume2 className="w-3.5 h-3.5" />
+                            Ascolta
+                          </>
+                        )}
+                      </button>
+                    </div>
 
                     {/* Highlighted document excerpt card (matching Trovare un'informazione Figma) */}
                     {msg.highlightDocId && msg.highlightExcerpt && (

@@ -62,6 +62,14 @@ function buildVisibleContent(
   if (state.isFilePickerOpen) {
     activeModal.filePicker = true;
   }
+  if (state.isTagManagerOpen) {
+    activeModal.tagManager = true;
+  }
+  if (state.shareDocumentIds && state.shareDocumentIds.length > 0) {
+    activeModal.shareModal = {
+      documentIds: state.shareDocumentIds,
+    };
+  }
 
   const route = state.currentRoute;
   const baseModalField = Object.keys(activeModal).length > 0 ? { activeModal } : {};
@@ -88,16 +96,41 @@ function buildVisibleContent(
 
   if (route === '/library') {
     const activeFolder = state.folders.find((f) => f.id === state.activeFolderId);
+    const breadcrumb: string[] = ['Archivio'];
+    const trail: string[] = [];
+    let cursor = state.activeFolderId;
+    while (cursor) {
+      const f = state.folders.find((item) => item.id === cursor);
+      if (!f) break;
+      trail.unshift(f.name);
+      cursor = f.parentId;
+    }
+    breadcrumb.push(...trail);
+
+    const visibleFolders = state.folders
+      .filter((f) => f.parentId === state.activeFolderId)
+      .map((f) => ({ id: f.id, name: f.name }));
+
     return {
-      section: 'Libreria documenti',
+      section: 'Archivio documenti',
+      breadcrumbPath: breadcrumb,
       searchQuery: state.librarySearchQuery || null,
       activeFolder: activeFolder ? activeFolder.name : null,
+      activeTagFilters: state.tags
+        .filter((t) => state.activeTagFilterIds.includes(t.id))
+        .map((t) => t.name),
+      sortBy: state.archiveSortBy,
+      sortOrder: state.archiveSortOrder,
+      visibleFolders,
       visibleDocumentsCount: visibleDocuments.length,
       visibleDocuments: visibleDocuments.map((d) => ({
         id: d.id,
         name: d.name,
         property: d.property,
         isFavorite: d.isFavorite,
+        archivedAt: d.archivedAt,
+        expirationDate: d.expirationDate ?? null,
+        tagNames: state.tags.filter((t) => d.tagIds.includes(t.id)).map((t) => t.name),
       })),
       ...baseModalField,
     };
@@ -192,15 +225,34 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
   const activeFolder = state.folders.find((f) => f.id === state.activeFolderId);
   const selectedDoc = state.documents.find((d) => d.id === state.selectedDocumentId);
 
+  const breadcrumbPath: string[] = ['Archivio'];
+  const folderTrail: string[] = [];
+  let cursor = state.activeFolderId;
+  while (cursor) {
+    const f = state.folders.find((item) => item.id === cursor);
+    if (!f) break;
+    folderTrail.unshift(f.name);
+    cursor = f.parentId;
+  }
+  breadcrumbPath.push(...folderTrail);
+
   const normalizedQuery = state.librarySearchQuery.trim().toLowerCase();
+  const isGlobalFilter = Boolean(normalizedQuery) || state.activeTagFilterIds.length > 0;
   const visibleDocuments = state.documents.filter((doc) => {
-    const matchesFolder = !state.activeFolderId || doc.folderId === state.activeFolderId;
+    const matchesFolder = isGlobalFilter ? true : doc.folderId === state.activeFolderId;
+    const matchesTags =
+      state.activeTagFilterIds.length === 0 ||
+      state.activeTagFilterIds.every((tid) => doc.tagIds.includes(tid));
+    const docTagNames = state.tags
+      .filter((t) => doc.tagIds.includes(t.id))
+      .map((t) => t.name.toLowerCase());
     const matchesQuery =
       !normalizedQuery ||
       doc.name.toLowerCase().includes(normalizedQuery) ||
       doc.property.toLowerCase().includes(normalizedQuery) ||
+      docTagNames.some((n) => n.includes(normalizedQuery)) ||
       doc.tags.some((t) => t.toLowerCase().includes(normalizedQuery));
-    return matchesFolder && matchesQuery;
+    return matchesFolder && matchesTags && matchesQuery;
   });
 
   const baseTitle = SCREEN_TITLES[state.currentRoute] ?? activeTab?.title ?? 'HomeDoc';
@@ -231,6 +283,10 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
       librarySearchQuery: state.librarySearchQuery,
       activeFolderId: state.activeFolderId,
       activeFolderName: activeFolder?.name ?? null,
+      breadcrumbPath,
+      activeTagFilterIds: state.activeTagFilterIds,
+      archiveSortBy: state.archiveSortBy,
+      archiveSortOrder: state.archiveSortOrder,
       calendarYear: state.calendarYear,
       calendarMonth: state.calendarMonth + 1,
       calendarMonthLabel: `${MONTH_NAMES_IT[state.calendarMonth]} ${state.calendarYear}`,
@@ -242,6 +298,8 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
       isEventModalOpen: state.isEventModalOpen,
       eventModalType: state.eventModalType,
       isFilePickerOpen: state.isFilePickerOpen,
+      isTagManagerOpen: state.isTagManagerOpen,
+      shareDocumentIds: state.shareDocumentIds,
     },
     visibleContent: buildVisibleContent(state, visibleDocuments),
     uploadState: {
@@ -262,6 +320,9 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
         folderId: d.folderId,
         isFavorite: d.isFavorite,
         status: d.status,
+        archivedAt: d.archivedAt,
+        expirationDate: d.expirationDate ?? null,
+        tagNames: state.tags.filter((t) => d.tagIds.includes(t.id)).map((t) => t.name),
         ...(d.category ? { category: d.category } : {}),
         ...(d.expiryDate ? { expiryDate: d.expiryDate } : {}),
         ...(d.summary ? { summary: truncate(d.summary, 140) } : {}),
@@ -270,7 +331,15 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
       folders: state.folders.map((f) => ({
         id: f.id,
         name: f.name,
-        itemCount: f.itemCount,
+        parentId: f.parentId,
+        itemCount:
+          state.folders.filter((sub) => sub.parentId === f.id).length +
+          state.documents.filter((doc) => doc.folderId === f.id).length,
+      })),
+      availableTags: state.tags.map((t) => ({
+        id: t.id,
+        name: t.name,
+        color: t.color,
       })),
       events: state.events.map((e) => ({
         id: e.id,

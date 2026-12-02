@@ -49,8 +49,8 @@ export const AgentStatusBadge: React.FC = () => {
     hasApiKey,
     isVoiceModeEnabled,
     isConnecting,
-    toggleVoiceMode,
-    triggerWakeWordManually,
+    toggleWakeWordMode,
+    startVoiceSession,
   } = useVoiceAgent();
 
   const cfg = STATUS_CONFIG[agentStatus];
@@ -114,7 +114,7 @@ export const AgentStatusBadge: React.FC = () => {
         {isStandby && (
           <button
             type="button"
-            onClick={() => void triggerWakeWordManually()}
+            onClick={() => void startVoiceSession()}
             className="h-8 px-2.5 rounded-full bg-[#def0e5] hover:bg-[#cbe6d6] text-[#0f6b52] text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
             title='Oppure di’ "House" ad alta voce'
           >
@@ -125,7 +125,7 @@ export const AgentStatusBadge: React.FC = () => {
         {/* Primary Toggle: Modalità Vocale ON/OFF */}
         <button
           type="button"
-          onClick={() => void toggleVoiceMode()}
+          onClick={() => void toggleWakeWordMode()}
           disabled={!hasApiKey || isConnecting}
           className={`h-8 px-3 rounded-full flex items-center gap-1.5 text-[12px] font-semibold transition-colors ${
             !hasApiKey

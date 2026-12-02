@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Plus, AudioLines, ArrowUp } from 'lucide-react';
+import { Plus, AudioLines, ArrowUp, Loader2, Square } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
+import { useVoiceAgentContext } from '../context/VoiceAgentContext';
 
 interface ChatInputBarProps {
   placeholder?: string;
@@ -16,7 +17,14 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
   initialValue = '',
 }) => {
   const [value, setValue] = useState(initialValue);
-  const { navigateTo, setVoiceMode } = useAppState();
+  const { navigateTo } = useAppState();
+  const {
+    agentStatus,
+    isSpeaking,
+    micVolume,
+    liveTranscript,
+    toggleVoiceSession,
+  } = useVoiceAgentContext();
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -26,10 +34,17 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
     setValue('');
   };
 
-  const handleVoiceClick = () => {
-    setVoiceMode('listening');
-    navigateTo('/voce', 'Chat vocale', 'voice');
-  };
+  const isListening = agentStatus === 'listening';
+  const isBusy = agentStatus === 'thinking' || agentStatus === 'acting';
+  const barMultipliers = [0.55, 1, 0.8, 0.5];
+
+  const voiceTitle = isListening
+    ? 'In ascolto · clicca per fermare'
+    : isBusy
+      ? liveTranscript.actionLabel || 'Elaborazione in corso...'
+      : isSpeaking
+        ? 'Dì «House» o clicca per fermare'
+        : 'Avvia assistente vocale';
 
   return (
     <form
@@ -51,20 +66,64 @@ export const ChatInputBar: React.FC<ChatInputBarProps> = ({
           type="text"
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          placeholder={placeholder}
+          placeholder={
+            isListening
+              ? 'Parla pure, ti ascolto...'
+              : isBusy
+                ? liveTranscript.actionLabel || 'Elaborazione...'
+                : placeholder
+          }
           className="flex-1 bg-transparent outline-none text-[16px] text-[#191919] placeholder:text-[#191919]/45 px-1 min-w-0"
         />
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
+        {/* Direct Voice Interaction Button with Live HCI Status */}
         <button
           type="button"
-          onClick={handleVoiceClick}
-          className="h-[36px] w-[54px] rounded-[18px] bg-[#28b28d] text-white flex items-center justify-center cursor-pointer"
-          title="Avvia chat vocale"
-          aria-label="Avvia chat vocale"
+          onClick={() => void toggleVoiceSession()}
+          className={`relative h-[36px] min-w-[54px] px-3 rounded-[18px] text-white flex items-center justify-center gap-1 cursor-pointer transition-all ${
+            isListening
+              ? 'bg-[#13a10e] ring-4 ring-[#13a10e]/25'
+              : isBusy
+                ? 'bg-[#e0a800]'
+                : isSpeaking
+                  ? 'bg-[#0f6b52] ring-4 ring-[#28b28d]/25'
+                  : 'bg-[#28b28d]'
+          }`}
+          title={voiceTitle}
+          aria-label={voiceTitle}
         >
-          <AudioLines className="w-[18px] h-[18px]" />
+          {isListening ? (
+            <span className="flex items-center gap-[3px] h-4">
+              {barMultipliers.map((mult, idx) => (
+                <span
+                  key={idx}
+                  className="w-[3px] rounded-full bg-white transition-all duration-75"
+                  style={{
+                    height: `${Math.max(4, Math.round((0.2 + micVolume * 0.8) * mult * 16))}px`,
+                  }}
+                />
+              ))}
+            </span>
+          ) : isBusy ? (
+            <Loader2 className="w-[17px] h-[17px] animate-spin" />
+          ) : isSpeaking ? (
+            <>
+              <span className="flex items-center gap-[2px] h-4">
+                {[7, 13, 10, 14].map((h, i) => (
+                  <span
+                    key={i}
+                    className="w-[2.5px] rounded-full bg-white animate-wave-bar"
+                    style={{ height: `${h}px`, animationDelay: `${i * 0.1}s` }}
+                  />
+                ))}
+              </span>
+              <Square className="w-2.5 h-2.5 fill-current ml-0.5 opacity-90" />
+            </>
+          ) : (
+            <AudioLines className="w-[18px] h-[18px]" />
+          )}
         </button>
 
         <button

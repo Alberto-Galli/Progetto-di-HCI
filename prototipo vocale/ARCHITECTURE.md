@@ -19,29 +19,37 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
     ├── data/
     │   └── mockData.ts               # Dati mock realistici (documenti, cartelle, eventi, chat, OCR)
     ├── context/
-    │   └── AppStateContext.tsx       # Stato mutabile globale centralizzato + bridge verso agent tools
+    │   ├── AppStateContext.tsx       # Stato mutabile globale centralizzato + bridge verso agent tools
+    │   └── VoiceAgentContext.tsx     # Provider globale stato vocale, Live API, TTS, micVolume e Captions
     ├── agent/
-    │   ├── audioManager.ts           # Cattura microfono 16kHz (AudioWorklet) + playback 24kHz gapless
+    │   ├── audioManager.ts           # Cattura 16kHz (AudioWorklet), AnalyserNode micVolume + playback 24kHz
+    │   ├── ttsManager.ts             # Gestore Text-to-Speech italiano (Web Speech API) con mutua esclusione
     │   ├── contextSnapshot.ts        # getAgentContext(state): snapshot JSON compatto per LLM
     │   ├── documentAnalyzer.ts       # Estrazione metadati + analisi opzionale Gemini su file caricati
+    │   ├── printDocument.ts          # Stampa reale PDF/immagini/TXT o layout HTML formattato via iframe
     │   └── tools.ts                  # createAgentTools(): registro centralizzato dei Client Tools
     ├── hooks/
-    │   └── useVoiceAgent.ts          # Client Gemini Live API (gemini-3.8-live), tool calling e sync contesto
+    │   └── useVoiceAgent.ts          # Hook compatibilità verso VoiceAgentContext
     ├── components/
-    │   ├── AppShell.tsx              # Layout principale + modali globali + overlay agente
+    │   ├── AppShell.tsx              # Layout principale + modali globali + VoiceCaptionsOverlay + DebugDrawer
     │   ├── ChromeTabBar.tsx          # Tab bar stile Google Chrome (curve concave, shrink, D&D, Alt+T/W)
-    │   ├── ChatInputBar.tsx          # Barra flottante "Ask anything..." + voce + invio
-    │   ├── DocumentPreviewModal.tsx  # Anteprima documento con clausola evidenziata
+    │   ├── ChatInputBar.tsx          # Barra flottante "Ask anything..." con pulsante voce live collegato a VoiceAgentContext
+    │   ├── VoiceCaptionsOverlay.tsx  # Barra sottotitoli live (Captions), stato HCI e chip suggeriti contestuali
+    │   ├── DocumentPreviewModal.tsx  # Anteprima documento con pulsante Ascolta (TTS), tag colorati, Condividi e Stampa
+    │   ├── FolderModals.tsx          # Modali CRUD cartelle (Crea, Rinomina, Sposta albero, Elimina)
+    │   ├── TagManagerModal.tsx       # Gestione tag personalizzati (crea/modifica/elimina con palette)
+    │   ├── TagPopover.tsx            # Popover inline "+ Tag" con ricerca e creazione rapida
+    │   ├── ShareDocumentModal.tsx    # Condivisione link, invito email e Web Share API
     │   ├── NewEventModal.tsx         # Modale Nuovo appuntamento / Nuova scadenza
     │   ├── FilePickerModal.tsx       # Esplora file dimostrativo + selezione file reale
     │   ├── FileDropZone.tsx          # Dropzone riutilizzabile drag & drop + selettore file (.pdf, img, .txt)
-    │   ├── GlobalDropOverlay.tsx     # Listener dragover/drop globale a livello window con overlay animato
+    │   ├── GlobalDropOverlay.tsx     # Listener dragover/drop globale (isolato dal D&D interno archivio/tab)
     │   ├── ToastContainer.tsx        # Notifiche toast globali per azioni in-page (UI e tool vocali)
-    │   ├── AgentStatusBadge.tsx      # Pillola flottante stato agente + modalità vocale "House"
+    │   ├── AgentStatusBadge.tsx      # Badge flottante legacy (opzionale, sostituito dai pulsanti nativi UI)
     │   └── AgentDebugDrawer.tsx      # Pannello debug (Ctrl+Shift+D): Context JSON, Tools, Log
     └── pages/
         ├── HomePage.tsx              # Dashboard con 4 percorsi, anteprima calendario e chat bar
-        ├── LibraryPage.tsx           # Libreria documenti, ricerca live e filtro cartelle
+        ├── LibraryPage.tsx           # Archivio con cartelle annidate, D&D, tag multipli, multi-selezione, ordinamento
         ├── CalendarPage.tsx          # Calendario mensile + sidebar "In programma"
         ├── ChatFlowPage.tsx          # Percorsi chat AI + sidebar Source
         ├── UploadPage.tsx            # Flusso caricamento + scelta OCR + verifica/correzione manuale
@@ -111,22 +119,24 @@ Ogni tool rispetta il contratto `AgentToolDefinition` (`name`, `description`, `p
 | `ask_voice_assistant` | `question` | Invia una domanda vocale alla vista `/voce` |
 | `toggle_voice_playback` | *(nessuno)* | Avvia o mette in pausa la lettura audio della risposta in `/voce` |
 | `set_agent_status` | `status` (`idle` \| `listening` \| `thinking` \| `acting` \| `speaking`) | Aggiorna lo stato visivo dell’agente |
+| `create_folder` | `name`, `parentId?`, `color?` | Crea una nuova cartella nell’Archivio (root o sottocartella) |
+| `move_archive_item` | `itemType` (`document` \| `folder`), `itemId`, `targetFolderId?` | Sposta un documento o una cartella in un’altra cartella (con protezione anti-ciclo) |
+| `create_tag` | `name`, `color?` | Crea un nuovo tag personalizzato colorato |
+| `assign_tags_to_document` | `documentId`, `tagIds` | Assegna uno o più tag (per ID o nome) a un documento |
+| `sort_archive` | `sortBy` (`archivedAt` \| `expirationDate` \| `name`), `order?` (`asc` \| `desc`) | Ordina l’Archivio mantenendo le cartelle prima dei documenti e scadenze nulle in fondo |
+| `share_document` | `documentId` | Apre la modale di condivisione per un documento |
+| `print_document` | `documentId` | Avvia la stampa di un documento tramite finestra di stampa del browser |
 
 ---
 
-## 4. Integrazione Vocale Gemini Live API (`gemini-3.8-live`)
+## 4. Integrazione Vocale Unificata (`VoiceAgentContext` + `ttsManager`)
 
-### Flusso audio, Wake/Stop-word "House" e WebSocket
-1. **Modalità vocale e Wake-word `"House"`**: cliccando **Modalità vocale** in `AgentStatusBadge`, il listener locale Web Speech API entra in standby (`Di’ «House»...`). Quando viene rilevata la parola `"House"` (incluse varianti fonetiche `/\b(house|haus|aus|hause|how'?s)\b/i`), parte un segnale acustico e `useVoiceAgent()` avvia `AudioManager.startCapture()` (16 kHz PCM base64) e apre la sessione `@google/genai` `ai.live.connect()` su `gemini-3.8-live` con `Modality.AUDIO` e `realtimeInputConfig.activityHandling = NO_INTERRUPTION`.
-2. **Contesto iniziale e sincronizzazione silenziosa**: all’apertura e ad ogni interazione manuale dell’utente sulla UI, `useVoiceAgent` invia lo snapshot `getAgentContext()` tramite `sendClientContent(..., turnComplete: false)` senza forzare una risposta vocale.
-3. **Gating microfono e Stop-word `"House"`**: mentre l’assistente parla (`agentStatus === 'speaking'`), l’invio dei chunk PCM verso Gemini viene messo in pausa (`isMicGated = true`) così rumori ambientali o voci di sottofondo non possono mai interromperlo. Contemporaneamente il listener locale ascolta solo la stop-word `"House"`: se pronunciata, ferma subito la coda audio (`clearPlaybackQueue()`), riabilita il microfono e torna in `'listening'`.
-4. **Auto-stop su silenzio e politica linguistica**: dopo 2,5 s di silenzio al termine della risposta dell’assistente (o 4,5 s senza comando iniziale), la sessione si chiude automaticamente e torna in standby `"House"`. La `systemInstruction` impone una politica rigorosa **solo Italiano** (risponde sempre ed esclusivamente in italiano naturale, anche se interpellata in altre lingue).
-5. **Client Tool Calling**: alla ricezione di `toolCall.functionCalls`, `useVoiceAgent` imposta `agentStatus = 'acting'`, esegue ogni tool tramite `executeAgentTool()` (aggiornando UI e `toolHistory`), e risponde con `sendToolResponse()` includendo sia il risultato `{ ok, message, data }` sia lo snapshot aggiornato `getAgentContext()`.
-
-### Debug & User Testing
-
-- **Badge di stato (`AgentStatusBadge`)**: pillola flottante in basso a destra che mostra `agentStatus`, gestisce l’avvio/arresto della sessione Gemini Live, segnala l’eventuale assenza di `VITE_GEMINI_API_KEY` o errori di permesso microfono, e apre il pannello debug.
-- **Debug Drawer (`AgentDebugDrawer`)**: attivabile in qualsiasi momento con **`Ctrl+Shift+D`** (o dal badge). Mostra lo stato WebSocket (`Disconnesso` / `Connessione...` / `WS Connesso` / `Errore WS`), il log in tempo reale degli eventi Live API (**Live**), i pulsanti rapidi per invocare manualmente ogni tool (**Tools**), lo snapshot `getAgentContext()` (**Context**) e lo storico chiamate (**Log**).
+### Architettura vocale e Text-to-Speech
+1. **`VoiceAgentProvider` (`src/context/VoiceAgentContext.tsx`)**: avvolge l’intera app in `App.tsx` ed espone un unico stato globale: `agentStatus`, `isConnected`, `isSpeaking`, `isTtsSpeaking`, `ttsSourceId`, `micVolume` (`0..1` calcolato in tempo reale con `AnalyserNode` in `AudioManager`), `liveTranscript` (`user`, `assistant`, `actionLabel`), `startVoiceSession()`, `stopVoiceSession()`, `toggleVoiceSession()`, `interruptAgent()`, `speakText()`, `stopSpeaking()` e `sendPromptToVoice()`.
+2. **Text-to-Speech italiano (`src/agent/ttsManager.ts`)**: usa `window.speechSynthesis` selezionando automaticamente la migliore voce `it-IT` (preferendo voci Google/Natural su Chrome). Garantisce **esclusione reciproca** con la coda audio Live API: avviare il TTS ferma subito la Live API e viceversa; dire `"House"` o cliccare Stop cancella entrambi. Funge anche da **fallback automatico** (insieme alla Web Speech Recognition locale) se la Live API non è raggiungibile o manca la API key.
+3. **Feedback HCI (`VoiceCaptionsOverlay.tsx`)**: sostituisce il vecchio badge flottante ridondante con una barra sottotitoli live non invasiva (attivabile/nascondibile), micro-barre animate dal `micVolume` reale, etichette trasparenti di stato/azione (`Sto ordinando l'archivio...`, `Dì «House» o clicca per fermare`) e chip contestuali cliccabili per la schermata corrente.
+4. **Gating microfono, Stop-word `"House"` e politica solo Italiano**: invariati — `ActivityHandling.NO_INTERRUPTION`, gating PCM lato client mentre parla, interruzione solo con `"House"` o clic manuale, risposta sempre ed esclusivamente in italiano.
+5. **Debug Drawer (`AgentDebugDrawer`)**: sempre accessibile tramite **`Ctrl+Shift+D`** per ispezionare eventi Live API, Client Tools, snapshot `getAgentContext()` e log.
 
 ---
 

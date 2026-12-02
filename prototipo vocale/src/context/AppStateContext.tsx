@@ -14,17 +14,21 @@ import {
   INITIAL_FOLDERS,
   INITIAL_OCR_ISSUES,
   INITIAL_SOURCE_DOC_IDS,
+  INITIAL_TAGS,
   INITIAL_VOICE_EXCHANGE,
 } from '../data/mockData';
 import { getAgentContext } from '../agent/contextSnapshot';
 import { createAgentTools } from '../agent/tools';
 import { analyzeUploadedFile, isSupportedUploadFile } from '../agent/documentAnalyzer';
+import { printDocumentItem } from '../agent/printDocument';
 import type {
   AgentContextSnapshot,
   AgentStatus,
   AgentToolDefinition,
   AppStateData,
   AppTab,
+  ArchiveSortBy,
+  ArchiveSortOrder,
   CalendarEvent,
   CalendarEventType,
   ChatFlowId,
@@ -37,6 +41,7 @@ import type {
   NewEventInput,
   OcrIssueItem,
   PendingUploadFile,
+  TagItem,
   ToastItem,
   ToastTone,
   ToolExecutionResult,
@@ -60,12 +65,34 @@ export interface AppStateContextValue extends AppStateData {
   openNewTab: (initialRoute?: string) => AppTab;
   reorderTabs: (fromTabId: string, toTabId: string) => void;
 
-  // Library & Documents
+  // Library, Folders, Tags, Sorting, Share & Print
   setLibrarySearchQuery: (query: string) => void;
   setActiveFolderId: (folderId: string | null) => void;
   openDocumentModal: (docId: string) => void;
   closeDocumentModal: () => void;
   toggleFavoriteDocument: (docId: string) => void;
+  createFolder: (name: string, parentId: string | null, color?: string) => FolderItem;
+  renameFolder: (folderId: string, newName: string) => void;
+  deleteFolder: (folderId: string) => void;
+  moveFolder: (folderId: string, targetParentId: string | null) => boolean;
+  moveDocument: (docId: string, targetFolderId: string | null) => void;
+  createTag: (name: string, color: string) => TagItem;
+  updateTag: (tagId: string, updates: Partial<Pick<TagItem, 'name' | 'color'>>) => void;
+  deleteTag: (tagId: string) => void;
+  toggleTagOnDocument: (docId: string, tagId: string) => void;
+  setArchiveSortBy: (by: ArchiveSortBy) => void;
+  toggleArchiveSortOrder: () => void;
+  setArchiveSort: (by: ArchiveSortBy, order: ArchiveSortOrder) => void;
+  toggleSelectDocument: (docId: string) => void;
+  clearSelectedDocuments: () => void;
+  toggleTagFilter: (tagId: string) => void;
+  clearTagFilters: () => void;
+  openShareModal: (docIds: string[]) => void;
+  closeShareModal: () => void;
+  openTagManager: () => void;
+  closeTagManager: () => void;
+  triggerPrintDocument: (docId: string) => void;
+  getFolderBreadcrumb: (folderId: string | null) => FolderItem[];
 
   // Chat & Document Analysis Flows
   sendChatMessage: (flowId: ChatFlowId, text: string, attachmentName?: string) => void;
@@ -234,12 +261,19 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   ]);
   const [activeTabId, setActiveTabId] = useState<string>('tab-home');
 
-  // Documents & Library
+  // Documents, Folders, Tags & Archive Controls
   const [documents, setDocuments] = useState<DocumentItem[]>(INITIAL_DOCUMENTS);
-  const [folders] = useState<FolderItem[]>(INITIAL_FOLDERS);
+  const [folders, setFolders] = useState<FolderItem[]>(INITIAL_FOLDERS);
+  const [tags, setTags] = useState<TagItem[]>(INITIAL_TAGS);
   const [librarySearchQuery, setLibrarySearchQuery] = useState<string>('');
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
+  const [activeTagFilterIds, setActiveTagFilterIds] = useState<string[]>([]);
+  const [archiveSortBy, setArchiveSortByState] = useState<ArchiveSortBy>('archivedAt');
+  const [archiveSortOrder, setArchiveSortOrderState] = useState<ArchiveSortOrder>('desc');
+  const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
+  const [shareDocumentIds, setShareDocumentIds] = useState<string[] | null>(null);
+  const [isTagManagerOpen, setIsTagManagerOpen] = useState<boolean>(false);
 
   // Chat
   const [chatThreads, setChatThreads] = useState<Record<ChatFlowId, ChatMessage[]>>(
@@ -439,6 +473,252 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [documents, showToast]
   );
 
+  // --- Folder CRUD & Hierarchy ---
+  const createFolder = useCallback(
+    (name: string, parentId: string | null, color = '#0f6b52'): FolderItem => {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const created: FolderItem = {
+        id: `folder-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: name.trim() || 'Nuova cartella',
+        parentId,
+        color,
+        createdAt: todayIso,
+      };
+      setFolders((prev) => [...prev, created]);
+      showToast(`Cartella creata: ${created.name}`, 'success');
+      return created;
+    },
+    [showToast]
+  );
+
+  const renameFolder = useCallback(
+    (folderId: string, newName: string) => {
+      const cleaned = newName.trim();
+      if (!cleaned) return;
+      setFolders((prev) =>
+        prev.map((f) => (f.id === folderId ? { ...f, name: cleaned } : f))
+      );
+      showToast(`Cartella rinominata in "${cleaned}"`, 'success');
+    },
+    [showToast]
+  );
+
+  const deleteFolder = useCallback(
+    (folderId: string) => {
+      const target = folders.find((f) => f.id === folderId);
+      if (!target) return;
+      const fallbackParent = target.parentId ?? null;
+      setFolders((prev) =>
+        prev
+          .filter((f) => f.id !== folderId)
+          .map((f) => (f.parentId === folderId ? { ...f, parentId: fallbackParent } : f))
+      );
+      setDocuments((prev) =>
+        prev.map((d) => (d.folderId === folderId ? { ...d, folderId: fallbackParent } : d))
+      );
+      setActiveFolderId((curr) => (curr === folderId ? fallbackParent : curr));
+      showToast(`Cartella "${target.name}" eliminata`, 'info');
+    },
+    [folders, showToast]
+  );
+
+  const moveFolder = useCallback(
+    (folderId: string, targetParentId: string | null): boolean => {
+      if (folderId === targetParentId) {
+        showToast('Non puoi spostare una cartella dentro sé stessa', 'warning');
+        return false;
+      }
+      let cursor = targetParentId;
+      while (cursor) {
+        if (cursor === folderId) {
+          showToast('Non puoi spostare una cartella dentro una sua sottocartella', 'warning');
+          return false;
+        }
+        const parent = folders.find((f) => f.id === cursor);
+        cursor = parent?.parentId ?? null;
+      }
+      const moving = folders.find((f) => f.id === folderId);
+      const dest = targetParentId ? folders.find((f) => f.id === targetParentId) : null;
+      setFolders((prev) =>
+        prev.map((f) => (f.id === folderId ? { ...f, parentId: targetParentId } : f))
+      );
+      if (moving) {
+        showToast(
+          `Cartella "${moving.name}" spostata in ${dest ? dest.name : 'Archivio'}`,
+          'success'
+        );
+      }
+      return true;
+    },
+    [folders, showToast]
+  );
+
+  const moveDocument = useCallback(
+    (docId: string, targetFolderId: string | null) => {
+      const doc = documents.find((d) => d.id === docId);
+      const dest = targetFolderId ? folders.find((f) => f.id === targetFolderId) : null;
+      setDocuments((prev) =>
+        prev.map((d) => (d.id === docId ? { ...d, folderId: targetFolderId } : d))
+      );
+      if (doc) {
+        showToast(
+          `"${doc.name}" spostato in ${dest ? dest.name : 'Archivio'}`,
+          'success'
+        );
+      }
+    },
+    [documents, folders, showToast]
+  );
+
+  // --- Tag CRUD & Assignment ---
+  const createTag = useCallback(
+    (name: string, color: string): TagItem => {
+      const created: TagItem = {
+        id: `tag-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: name.trim() || 'Nuovo tag',
+        color,
+      };
+      setTags((prev) => [...prev, created]);
+      showToast(`Tag creato: ${created.name}`, 'success');
+      return created;
+    },
+    [showToast]
+  );
+
+  const updateTag = useCallback(
+    (tagId: string, updates: Partial<Pick<TagItem, 'name' | 'color'>>) => {
+      setTags((prev) => prev.map((t) => (t.id === tagId ? { ...t, ...updates } : t)));
+      showToast('Tag aggiornato', 'success');
+    },
+    [showToast]
+  );
+
+  const deleteTag = useCallback(
+    (tagId: string) => {
+      const target = tags.find((t) => t.id === tagId);
+      setTags((prev) => prev.filter((t) => t.id !== tagId));
+      setDocuments((prev) =>
+        prev.map((d) => ({ ...d, tagIds: d.tagIds.filter((id) => id !== tagId) }))
+      );
+      setActiveTagFilterIds((prev) => prev.filter((id) => id !== tagId));
+      if (target) {
+        showToast(`Tag "${target.name}" eliminato`, 'info');
+      }
+    },
+    [showToast, tags]
+  );
+
+  const toggleTagOnDocument = useCallback(
+    (docId: string, tagId: string) => {
+      const doc = documents.find((d) => d.id === docId);
+      const tag = tags.find((t) => t.id === tagId);
+      if (!doc || !tag) return;
+      const hasTag = doc.tagIds.includes(tagId);
+      setDocuments((prev) =>
+        prev.map((d) =>
+          d.id === docId
+            ? {
+                ...d,
+                tagIds: hasTag ? d.tagIds.filter((id) => id !== tagId) : [...d.tagIds, tagId],
+              }
+            : d
+        )
+      );
+      showToast(
+        hasTag ? `Tag "${tag.name}" rimosso` : `Tag "${tag.name}" assegnato`,
+        'success'
+      );
+    },
+    [documents, showToast, tags]
+  );
+
+  // --- Archive Sorting, Multi-Select, Tag Filters, Share & Print ---
+  const setArchiveSortBy = useCallback(
+    (by: ArchiveSortBy) => {
+      setArchiveSortByState(by);
+      const labels: Record<ArchiveSortBy, string> = {
+        archivedAt: 'Data di archiviazione',
+        expirationDate: 'Data di scadenza',
+        name: 'Nome',
+      };
+      showToast(`Ordinamento: ${labels[by]}`, 'info');
+    },
+    [showToast]
+  );
+
+  const toggleArchiveSortOrder = useCallback(() => {
+    setArchiveSortOrderState((prev) => {
+      const next = prev === 'asc' ? 'desc' : 'asc';
+      showToast(`Ordine: ${next === 'asc' ? 'Crescente' : 'Decrescente'}`, 'info');
+      return next;
+    });
+  }, [showToast]);
+
+  const setArchiveSort = useCallback(
+    (by: ArchiveSortBy, order: ArchiveSortOrder) => {
+      setArchiveSortByState(by);
+      setArchiveSortOrderState(order);
+      showToast(
+        `Ordinamento aggiornato (${by}, ${order === 'asc' ? 'crescente' : 'decrescente'})`,
+        'info'
+      );
+    },
+    [showToast]
+  );
+
+  const toggleSelectDocument = useCallback((docId: string) => {
+    setSelectedDocumentIds((prev) =>
+      prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId]
+    );
+  }, []);
+
+  const clearSelectedDocuments = useCallback(() => setSelectedDocumentIds([]), []);
+
+  const toggleTagFilter = useCallback((tagId: string) => {
+    setActiveTagFilterIds((prev) =>
+      prev.includes(tagId) ? prev.filter((id) => id !== tagId) : [...prev, tagId]
+    );
+  }, []);
+
+  const clearTagFilters = useCallback(() => setActiveTagFilterIds([]), []);
+
+  const openShareModal = useCallback((docIds: string[]) => {
+    if (docIds.length > 0) setShareDocumentIds(docIds);
+  }, []);
+
+  const closeShareModal = useCallback(() => setShareDocumentIds(null), []);
+  const openTagManager = useCallback(() => setIsTagManagerOpen(true), []);
+  const closeTagManager = useCallback(() => setIsTagManagerOpen(false), []);
+
+  const triggerPrintDocument = useCallback(
+    (docId: string) => {
+      const doc = documents.find((d) => d.id === docId);
+      if (!doc) return;
+      const folder = doc.folderId ? folders.find((f) => f.id === doc.folderId) : null;
+      const docTags = tags.filter((t) => doc.tagIds.includes(t.id));
+      printDocumentItem(doc, folder?.name ?? 'Archivio', docTags);
+      showToast(`Stampa avviata per "${doc.name}"`, 'info');
+    },
+    [documents, folders, showToast, tags]
+  );
+
+  const getFolderBreadcrumb = useCallback(
+    (folderId: string | null): FolderItem[] => {
+      const chain: FolderItem[] = [];
+      let cursor = folderId;
+      const visited = new Set<string>();
+      while (cursor && !visited.has(cursor)) {
+        visited.add(cursor);
+        const found = folders.find((f) => f.id === cursor);
+        if (!found) break;
+        chain.unshift(found);
+        cursor = found.parentId;
+      }
+      return chain;
+    },
+    [folders]
+  );
+
   // --- Chat Actions ---
   const sendChatMessage = useCallback(
     (flowId: ChatFlowId, text: string, attachmentName?: string) => {
@@ -521,6 +801,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           folderId: 'folder-subentri',
           property: 'Casa in via Verdi',
           updatedAt: '14 Nov 2026',
+          archivedAt: '2026-11-14',
+          expirationDate: '2036-11-12',
+          expiryDate: '2036-11-12',
+          tagIds: ['tag-subentro'],
           isRecent: true,
           isFavorite: false,
           ocrApplied: true,
@@ -701,9 +985,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         name: file.name,
         format: analyzed.format,
         size: analyzed.sizeLabel,
-        folderId: 'folder-verdi',
+        folderId: activeFolderId,
         property: analyzed.category,
         updatedAt: todayFormatted,
+        archivedAt: new Date().toISOString().slice(0, 10),
+        expirationDate: analyzed.expiryDate,
+        tagIds: [],
         isRecent: true,
         isFavorite: false,
         ocrApplied: true,
@@ -749,9 +1036,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         name: file.name,
         format: file.format,
         size: file.size,
-        folderId: 'folder-verdi',
+        folderId: activeFolderId ?? 'folder-verdi',
         property: 'Casa in via Verdi',
         updatedAt: '14 Nov 2026',
+        archivedAt: new Date().toISOString().slice(0, 10),
+        expirationDate: null,
+        tagIds: [],
         isRecent: true,
         isFavorite: false,
         ocrApplied,
@@ -925,9 +1215,16 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       activeTabId,
       documents,
       folders,
+      tags,
       librarySearchQuery,
       activeFolderId,
+      activeTagFilterIds,
+      archiveSortBy,
+      archiveSortOrder,
+      selectedDocumentIds,
       selectedDocumentId,
+      shareDocumentIds,
+      isTagManagerOpen,
       chatThreads,
       sourceDocIds,
       isChatProcessing,
@@ -964,9 +1261,16 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       activeTabId,
       documents,
       folders,
+      tags,
       librarySearchQuery,
       activeFolderId,
+      activeTagFilterIds,
+      archiveSortBy,
+      archiveSortOrder,
+      selectedDocumentIds,
       selectedDocumentId,
+      shareDocumentIds,
+      isTagManagerOpen,
       chatThreads,
       sourceDocIds,
       isChatProcessing,
@@ -1015,6 +1319,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         openDocumentModal,
         closeDocumentModal,
         toggleFavoriteDocument,
+        createFolder,
+        moveFolder,
+        moveDocument,
+        createTag,
+        toggleTagOnDocument,
+        setArchiveSort,
+        openShareModal,
+        triggerPrintDocument,
         sendChatMessage,
         toggleSourceDocument,
         uploadCorrectedSubentroDocument,
@@ -1044,6 +1356,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       openDocumentModal,
       closeDocumentModal,
       toggleFavoriteDocument,
+      createFolder,
+      moveFolder,
+      moveDocument,
+      createTag,
+      toggleTagOnDocument,
+      setArchiveSort,
+      openShareModal,
+      triggerPrintDocument,
       sendChatMessage,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,
@@ -1138,6 +1458,28 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       openDocumentModal,
       closeDocumentModal,
       toggleFavoriteDocument,
+      createFolder,
+      renameFolder,
+      deleteFolder,
+      moveFolder,
+      moveDocument,
+      createTag,
+      updateTag,
+      deleteTag,
+      toggleTagOnDocument,
+      setArchiveSortBy,
+      toggleArchiveSortOrder,
+      setArchiveSort,
+      toggleSelectDocument,
+      clearSelectedDocuments,
+      toggleTagFilter,
+      clearTagFilters,
+      openShareModal,
+      closeShareModal,
+      openTagManager,
+      closeTagManager,
+      triggerPrintDocument,
+      getFolderBreadcrumb,
       sendChatMessage,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,
@@ -1194,6 +1536,28 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       openDocumentModal,
       closeDocumentModal,
       toggleFavoriteDocument,
+      createFolder,
+      renameFolder,
+      deleteFolder,
+      moveFolder,
+      moveDocument,
+      createTag,
+      updateTag,
+      deleteTag,
+      toggleTagOnDocument,
+      setArchiveSortBy,
+      toggleArchiveSortOrder,
+      setArchiveSort,
+      toggleSelectDocument,
+      clearSelectedDocuments,
+      toggleTagFilter,
+      clearTagFilters,
+      openShareModal,
+      closeShareModal,
+      openTagManager,
+      closeTagManager,
+      triggerPrintDocument,
+      getFolderBreadcrumb,
       sendChatMessage,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,

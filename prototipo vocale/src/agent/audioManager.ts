@@ -76,6 +76,8 @@ export class AudioManager {
   private playbackContext: AudioContext | null = null;
   private mediaStream: MediaStream | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
+  private analyserNode: AnalyserNode | null = null;
+  private analyserData: Uint8Array<ArrayBuffer> | null = null;
   private workletNode: AudioWorkletNode | null = null;
   private workletBlobUrl: string | null = null;
 
@@ -112,6 +114,11 @@ export class AudioManager {
     await this.captureContext.audioWorklet.addModule(this.workletBlobUrl);
 
     this.sourceNode = this.captureContext.createMediaStreamSource(this.mediaStream);
+    this.analyserNode = this.captureContext.createAnalyser();
+    this.analyserNode.fftSize = 256;
+    this.analyserNode.smoothingTimeConstant = 0.72;
+    this.analyserData = new Uint8Array(new ArrayBuffer(this.analyserNode.fftSize));
+
     this.workletNode = new AudioWorkletNode(this.captureContext, 'pcm-16k-capture-processor');
 
     this.workletNode.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
@@ -130,6 +137,7 @@ export class AudioManager {
     // Connect through a silent gain node so the worklet stays active without echoing mic audio
     const silentGain = this.captureContext.createGain();
     silentGain.gain.value = 0;
+    this.sourceNode.connect(this.analyserNode);
     this.sourceNode.connect(this.workletNode);
     this.workletNode.connect(silentGain);
     silentGain.connect(this.captureContext.destination);
@@ -178,6 +186,24 @@ export class AudioManager {
     };
 
     source.start(startAt);
+  }
+
+  /**
+   * Reads real-time normalized microphone volume (0..1) from the AnalyserNode.
+   */
+  getMicVolume(): number {
+    if (!this.isCapturing || !this.analyserNode || !this.analyserData) {
+      return 0;
+    }
+    this.analyserNode.getByteTimeDomainData(this.analyserData);
+    let sumSquares = 0;
+    for (let i = 0; i < this.analyserData.length; i++) {
+      const normalized = (this.analyserData[i] - 128) / 128;
+      sumSquares += normalized * normalized;
+    }
+    const rms = Math.sqrt(sumSquares / this.analyserData.length);
+    // Boost slightly for responsive visual feedback, clamped to [0, 1]
+    return Math.min(1, rms * 4.5);
   }
 
   /**
@@ -251,6 +277,12 @@ export class AudioManager {
       this.workletNode.disconnect();
       this.workletNode = null;
     }
+
+    if (this.analyserNode) {
+      this.analyserNode.disconnect();
+      this.analyserNode = null;
+    }
+    this.analyserData = null;
 
     if (this.sourceNode) {
       this.sourceNode.disconnect();
