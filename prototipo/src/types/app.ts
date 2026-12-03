@@ -49,25 +49,54 @@ export interface FolderItem {
 }
 
 export type CalendarEventType = 'appuntamento' | 'scadenza';
+export type CalendarViewMode = 'week' | 'month';
+
+export interface CalendarAttachment {
+  id: string;
+  name: string;
+  documentId?: string;
+  size?: string;
+}
 
 export interface CalendarEvent {
   id: string;
   title: string;
   shortTitle: string;
   subtitle: string;
+  description?: string;
   date: string; // YYYY-MM-DD
-  time?: string;
+  isAllDay: boolean;
+  startTime?: string; // HH:MM (24h internal, formatted as AM-PM in UI)
+  endTime?: string; // HH:MM (24h internal, formatted as AM-PM in UI)
+  time?: string; // Formatted summary e.g. "9:00 AM – 10:00 AM"
+  color: string; // Hex color from curated palette
+  attachments?: CalendarAttachment[];
   location?: string;
   linkedPractice?: string;
   reminder: string;
   type: CalendarEventType;
 }
 
+export interface EventModalPrefill {
+  eventId?: string;
+  date?: string;
+  startTime?: string;
+  endTime?: string;
+  isAllDay?: boolean;
+  type?: CalendarEventType;
+}
+
 export interface NewEventInput {
   title: string;
   date: string; // YYYY-MM-DD
-  type: CalendarEventType;
+  type?: CalendarEventType;
+  description?: string;
+  isAllDay?: boolean;
+  startTime?: string;
+  endTime?: string;
   time?: string;
+  color?: string;
+  attachments?: CalendarAttachment[];
   location?: string;
   linkedPractice?: string;
   reminder?: string;
@@ -242,6 +271,8 @@ export interface AgentContextSnapshot {
     calendarYear: number;
     calendarMonth: number;
     calendarMonthLabel: string;
+    calendarView: CalendarViewMode;
+    calendarCursorDate: string;
     selectedCalendarDay: string | null;
   };
   openModals: {
@@ -316,9 +347,14 @@ export interface AppStateData {
   isChatProcessing: boolean;
   calendarYear: number;
   calendarMonth: number;
+  calendarView: CalendarViewMode;
+  calendarCursorDate: string;
+  todayScrollTick: number;
   events: CalendarEvent[];
   isEventModalOpen: boolean;
   eventModalType: CalendarEventType;
+  editingEventId: string | null;
+  eventModalPrefill: EventModalPrefill | null;
   selectedCalendarDay: string | null;
   uploadStep: UploadStep;
   pendingUploadFile: PendingUploadFile | null;

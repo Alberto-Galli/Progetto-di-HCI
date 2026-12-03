@@ -14,7 +14,16 @@ function formatShortItalianDate(isoDate: string): string {
 export const HomePage: React.FC = () => {
   const { navigateTo, events, sendChatMessage, resetUploadFlow } = useAppState();
 
-  const upcomingTwo = events.slice(0, 2);
+  const today = new Date();
+  const todayWeekday = new Intl.DateTimeFormat('it-IT', { weekday: 'long' })
+    .format(today)
+    .toUpperCase();
+  const todayDayNum = today.getDate();
+  const todayMonthName = new Intl.DateTimeFormat('it-IT', { month: 'long' })
+    .format(today)
+    .toUpperCase();
+  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const upcomingTwo = events.filter((e) => e.date >= todayIso).slice(0, 2);
 
   const handleHomeChatSubmit = (text: string) => {
     navigateTo('/chat/trovare-informazione', 'Trovare un’informazione', 'chat');
@@ -136,9 +145,15 @@ export const HomePage: React.FC = () => {
         >
           {/* Data di oggi */}
           <div className="flex lg:flex-col items-baseline lg:items-start gap-3 lg:gap-0.5">
-            <span className="text-[14px] font-medium tracking-wide text-[#616161]">SABATO</span>
-            <span className="text-[54px] font-medium text-[#141414] leading-none">14</span>
-            <span className="text-[14px] font-medium tracking-wide text-[#616161]">NOVEMBRE</span>
+            <span className="text-[14px] font-medium tracking-wide text-[#616161]">
+              {todayWeekday}
+            </span>
+            <span className="text-[54px] font-medium text-[#141414] leading-none">
+              {todayDayNum}
+            </span>
+            <span className="text-[14px] font-medium tracking-wide text-[#616161]">
+              {todayMonthName}
+            </span>
           </div>
 
           {/* Prossimi impegni */}

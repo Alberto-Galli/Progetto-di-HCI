@@ -1,4 +1,4 @@
-import { MONTH_NAMES_IT } from '../data/mockData';
+import { formatShortMonthYear, getTodayIso, getWeekDays } from './calendarUtils';
 import type { AgentContextSnapshot, AppStateData, ChatFlowId } from '../types/app';
 
 const SCREEN_TITLES: Record<string, string> = {
@@ -137,27 +137,49 @@ function buildVisibleContent(
   }
 
   if (route === '/calendario') {
+    const todayIso = getTodayIso();
+    const weekDays = getWeekDays(state.calendarCursorDate);
+    const weekStart = weekDays[0]?.iso ?? state.calendarCursorDate;
+    const weekEnd = weekDays[6]?.iso ?? state.calendarCursorDate;
     const monthPrefix = `${state.calendarYear}-${String(state.calendarMonth + 1).padStart(2, '0')}`;
-    const eventsInDisplayedMonth = state.events.filter((e) => e.date.startsWith(monthPrefix));
+    const visibleEvents =
+      state.calendarView === 'week'
+        ? state.events.filter((e) => e.date >= weekStart && e.date <= weekEnd)
+        : state.events.filter((e) => e.date.startsWith(monthPrefix));
+
+    const upcomingAgenda = state.events
+      .filter((e) => e.date >= todayIso)
+      .slice(0, 10)
+      .map((e) => ({
+        id: e.id,
+        date: e.date,
+        isAllDay: e.isAllDay,
+        time: e.isAllDay ? 'Tutto il giorno' : (e.time ?? null),
+        title: e.title,
+        location: e.location ?? null,
+      }));
+
     return {
-      section: 'Calendario mensile e agenda "In programma"',
-      displayedMonth: `${MONTH_NAMES_IT[state.calendarMonth]} ${state.calendarYear}`,
+      section:
+        state.calendarView === 'week'
+          ? 'Calendario settimanale (Lun–Dom) e agenda "In programma"'
+          : 'Calendario mensile (Lun–Dom) e agenda "In programma"',
+      viewMode: state.calendarView,
+      periodLabel: formatShortMonthYear(state.calendarYear, state.calendarMonth),
+      ...(state.calendarView === 'week' ? { weekRange: `${weekStart} .. ${weekEnd}` } : {}),
       selectedDay: state.selectedCalendarDay,
-      eventsInDisplayedMonth: eventsInDisplayedMonth.map((e) => ({
+      visibleEvents: visibleEvents.map((e) => ({
         id: e.id,
         date: e.date,
+        isAllDay: e.isAllDay,
+        startTime: e.startTime ?? null,
+        endTime: e.endTime ?? null,
         time: e.time ?? null,
         title: e.title,
-        subtitle: e.subtitle,
-        type: e.type,
+        location: e.location ?? null,
+        color: e.color,
       })),
-      agendaInProgramma: state.events.map((e) => ({
-        id: e.id,
-        date: e.date,
-        time: e.time ?? null,
-        title: e.title,
-        type: e.type,
-      })),
+      agendaInProgramma: upcomingAgenda,
       ...baseModalField,
     };
   }
@@ -259,7 +281,7 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
   const screenTitle = selectedDoc
     ? `${baseTitle} · Dettaglio documento (${selectedDoc.name})`
     : state.isEventModalOpen
-      ? `${baseTitle} · Modale nuovo evento`
+      ? `${baseTitle} · ${state.editingEventId ? 'Modale modifica evento' : 'Modale nuovo evento'}`
       : baseTitle;
 
   const lastUploaded = state.lastUploadedDocumentId
@@ -289,7 +311,9 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
       archiveSortOrder: state.archiveSortOrder,
       calendarYear: state.calendarYear,
       calendarMonth: state.calendarMonth + 1,
-      calendarMonthLabel: `${MONTH_NAMES_IT[state.calendarMonth]} ${state.calendarYear}`,
+      calendarMonthLabel: formatShortMonthYear(state.calendarYear, state.calendarMonth),
+      calendarView: state.calendarView,
+      calendarCursorDate: state.calendarCursorDate,
       selectedCalendarDay: state.selectedCalendarDay,
     },
     openModals: {
@@ -341,11 +365,11 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
         name: t.name,
         color: t.color,
       })),
-      events: state.events.map((e) => ({
+      events: state.events.slice(0, 15).map((e) => ({
         id: e.id,
         title: e.title,
         date: e.date,
-        time: e.time,
+        time: e.isAllDay ? 'Tutto il giorno' : e.time,
         subtitle: e.subtitle,
         type: e.type,
       })),

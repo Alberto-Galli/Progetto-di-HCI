@@ -22,6 +22,14 @@ import { createAgentTools } from '../agent/tools';
 import { analyzeUploadedFile, isSupportedUploadFile } from '../agent/documentAnalyzer';
 import { printDocumentItem } from '../agent/printDocument';
 import { runTextAgent } from '../agent/textAgent';
+import {
+  addDaysIso,
+  addMonthsIso,
+  CALENDAR_COLOR_PALETTE,
+  formatTimeRangeAmPm,
+  getTodayIso,
+  parseIsoDate,
+} from '../agent/calendarUtils';
 import type {
   AgentContextSnapshot,
   AgentStatus,
@@ -32,9 +40,11 @@ import type {
   ArchiveSortOrder,
   CalendarEvent,
   CalendarEventType,
+  CalendarViewMode,
   ChatFlowId,
   ChatMessage,
   DocumentItem,
+  EventModalPrefill,
   FolderItem,
   LiveConnectionState,
   LiveEventKind,
@@ -107,15 +117,24 @@ export interface AppStateContextValue extends AppStateData {
   uploadCorrectedSubentroDocument: () => void;
 
   // Calendar & Event Modal
+  setCalendarView: (view: CalendarViewMode) => void;
+  goToPreviousPeriod: () => void;
+  goToNextPeriod: () => void;
   goToPreviousMonth: () => void;
   goToNextMonth: () => void;
   goToTodayMonth: () => void;
   goToDateMonth: (isoDate: string) => void;
   selectCalendarDay: (isoDate: string | null) => void;
-  openEventModal: (type?: CalendarEventType, prefillDate?: string) => void;
+  openEventModal: (
+    type?: CalendarEventType,
+    prefillDate?: string,
+    extraPrefill?: Omit<EventModalPrefill, 'eventId'>
+  ) => void;
+  openEditEventModal: (eventId: string) => void;
   closeEventModal: () => void;
   setEventModalType: (type: CalendarEventType) => void;
   addCalendarEvent: (input: NewEventInput) => CalendarEvent;
+  updateCalendarEvent: (eventId: string, updates: NewEventInput) => void;
   deleteCalendarEvent: (eventId: string) => void;
 
   // Upload & OCR Flow
@@ -208,13 +227,20 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
   const [isChatProcessing, setIsChatProcessing] = useState<boolean>(false);
 
-  // Calendar (Novembre 2026 default)
-  const [calendarYear, setCalendarYear] = useState<number>(2026);
-  const [calendarMonth, setCalendarMonth] = useState<number>(10);
+  // Calendar (synchronized with today's real date)
+  const initialTodayIso = useMemo(() => getTodayIso(), []);
+  const initialTodayDate = useMemo(() => parseIsoDate(initialTodayIso), [initialTodayIso]);
+  const [calendarYear, setCalendarYear] = useState<number>(() => initialTodayDate.getFullYear());
+  const [calendarMonth, setCalendarMonth] = useState<number>(() => initialTodayDate.getMonth());
+  const [calendarView, setCalendarView] = useState<CalendarViewMode>('week');
+  const [calendarCursorDate, setCalendarCursorDate] = useState<string>(initialTodayIso);
+  const [todayScrollTick, setTodayScrollTick] = useState<number>(0);
   const [events, setEvents] = useState<CalendarEvent[]>(INITIAL_CALENDAR_EVENTS);
   const [isEventModalOpen, setIsEventModalOpen] = useState<boolean>(false);
   const [eventModalType, setEventModalType] = useState<CalendarEventType>('appuntamento');
-  const [selectedCalendarDay, setSelectedCalendarDay] = useState<string | null>('2026-11-14');
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [eventModalPrefill, setEventModalPrefill] = useState<EventModalPrefill | null>(null);
+  const [selectedCalendarDay, setSelectedCalendarDay] = useState<string | null>(initialTodayIso);
 
   // Upload & OCR
   const [uploadStep, setUploadStep] = useState<UploadStep>('select');
@@ -1049,91 +1075,228 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   // --- Calendar Actions ---
-  const goToPreviousMonth = useCallback(() => {
-    setCalendarMonth((m) => {
-      if (m === 0) {
-        setCalendarYear((y) => y - 1);
-        return 11;
-      }
-      return m - 1;
-    });
+  const syncCalendarCursor = useCallback((isoDate: string) => {
+    const dt = parseIsoDate(isoDate);
+    setCalendarCursorDate(isoDate);
+    setCalendarYear(dt.getFullYear());
+    setCalendarMonth(dt.getMonth());
   }, []);
+
+  const goToPreviousMonth = useCallback(() => {
+    const nextIso = addMonthsIso(calendarCursorDate, -1);
+    syncCalendarCursor(nextIso);
+  }, [calendarCursorDate, syncCalendarCursor]);
 
   const goToNextMonth = useCallback(() => {
-    setCalendarMonth((m) => {
-      if (m === 11) {
-        setCalendarYear((y) => y + 1);
-        return 0;
-      }
-      return m + 1;
-    });
-  }, []);
+    const nextIso = addMonthsIso(calendarCursorDate, 1);
+    syncCalendarCursor(nextIso);
+  }, [calendarCursorDate, syncCalendarCursor]);
+
+  const goToPreviousPeriod = useCallback(() => {
+    if (calendarView === 'week') {
+      syncCalendarCursor(addDaysIso(calendarCursorDate, -7));
+    } else {
+      syncCalendarCursor(addMonthsIso(calendarCursorDate, -1));
+    }
+  }, [calendarCursorDate, calendarView, syncCalendarCursor]);
+
+  const goToNextPeriod = useCallback(() => {
+    if (calendarView === 'week') {
+      syncCalendarCursor(addDaysIso(calendarCursorDate, 7));
+    } else {
+      syncCalendarCursor(addMonthsIso(calendarCursorDate, 1));
+    }
+  }, [calendarCursorDate, calendarView, syncCalendarCursor]);
 
   const goToTodayMonth = useCallback(() => {
-    setCalendarYear(2026);
-    setCalendarMonth(10);
-    setSelectedCalendarDay('2026-11-14');
-    showToast('Calendario centrato su Novembre 2026', 'info');
-  }, [showToast]);
+    const todayIso = getTodayIso();
+    syncCalendarCursor(todayIso);
+    setSelectedCalendarDay(todayIso);
+    setTodayScrollTick((t) => t + 1);
+    showToast('Calendario centrato su Oggi', 'info');
+  }, [showToast, syncCalendarCursor]);
 
-  const goToDateMonth = useCallback((isoDate: string) => {
-    const parts = isoDate.split('-');
-    if (parts.length === 3) {
-      const y = parseInt(parts[0], 10);
-      const m = parseInt(parts[1], 10) - 1;
-      if (!Number.isNaN(y) && !Number.isNaN(m)) {
-        setCalendarYear(y);
-        setCalendarMonth(m);
-      }
-    }
-    setSelectedCalendarDay(isoDate);
-  }, []);
+  const goToDateMonth = useCallback(
+    (isoDate: string) => {
+      syncCalendarCursor(isoDate);
+      setSelectedCalendarDay(isoDate);
+    },
+    [syncCalendarCursor]
+  );
 
   const selectCalendarDay = useCallback((isoDate: string | null) => {
     setSelectedCalendarDay(isoDate);
   }, []);
 
   const openEventModal = useCallback(
-    (type: CalendarEventType = 'appuntamento', prefillDate?: string) => {
+    (
+      type: CalendarEventType = 'appuntamento',
+      prefillDate?: string,
+      extraPrefill?: Omit<EventModalPrefill, 'eventId'>
+    ) => {
+      setEditingEventId(null);
       setEventModalType(type);
-      if (prefillDate) setSelectedCalendarDay(prefillDate);
+      const targetDate = prefillDate || extraPrefill?.date || selectedCalendarDay || getTodayIso();
+      if (prefillDate || extraPrefill?.date) {
+        setSelectedCalendarDay(targetDate);
+      }
+      setEventModalPrefill({
+        date: targetDate,
+        type,
+        startTime: extraPrefill?.startTime,
+        endTime: extraPrefill?.endTime,
+        isAllDay: extraPrefill?.isAllDay,
+      });
       setIsEventModalOpen(true);
     },
-    []
+    [selectedCalendarDay]
   );
 
-  const closeEventModal = useCallback(() => setIsEventModalOpen(false), []);
+  const openEditEventModal = useCallback(
+    (eventId: string) => {
+      const target = events.find((e) => e.id === eventId);
+      if (!target) return;
+      setEditingEventId(eventId);
+      setEventModalType(target.type);
+      setSelectedCalendarDay(target.date);
+      setEventModalPrefill({
+        eventId: target.id,
+        date: target.date,
+        startTime: target.startTime,
+        endTime: target.endTime,
+        isAllDay: target.isAllDay,
+        type: target.type,
+      });
+      setIsEventModalOpen(true);
+    },
+    [events]
+  );
 
-  const addCalendarEvent = useCallback((input: NewEventInput): CalendarEvent => {
-    const subtitle =
-      input.subtitle ||
-      (input.type === 'appuntamento'
-        ? [input.location, input.time].filter(Boolean).join(' · ') || 'Appuntamento'
-        : input.linkedPractice || 'Scadenza');
-
-    const created: CalendarEvent = {
-      id: `ev-${Date.now()}`,
-      title: input.title,
-      shortTitle: input.title.length > 22 ? `${input.title.slice(0, 20)}…` : input.title,
-      subtitle,
-      date: input.date,
-      time: input.time,
-      location: input.location,
-      linkedPractice: input.linkedPractice,
-      reminder: input.reminder || '1 giorno prima',
-      type: input.type,
-    };
-
-    setEvents((prev) => [...prev, created].sort((a, b) => a.date.localeCompare(b.date)));
+  const closeEventModal = useCallback(() => {
     setIsEventModalOpen(false);
-    showToast(`Evento salvato: ${created.title}`, 'success');
-    return created;
-  }, [showToast]);
+    setEditingEventId(null);
+    setEventModalPrefill(null);
+  }, []);
+
+  const addCalendarEvent = useCallback(
+    (input: NewEventInput): CalendarEvent => {
+      const safeTitle = input.title.trim().slice(0, 40);
+      const isAllDay = input.isAllDay ?? (!input.startTime && !input.time);
+      const formattedTime = isAllDay
+        ? undefined
+        : input.startTime
+          ? formatTimeRangeAmPm(input.startTime, input.endTime, false)
+          : input.time;
+      const type: CalendarEventType = input.type ?? (isAllDay ? 'scadenza' : 'appuntamento');
+      const color = input.color || CALENDAR_COLOR_PALETTE[0].hex;
+      const subtitle =
+        input.subtitle ||
+        input.location ||
+        input.description?.slice(0, 60) ||
+        input.linkedPractice ||
+        (isAllDay ? 'Tutto il giorno' : formattedTime || 'Impegno');
+
+      const created: CalendarEvent = {
+        id: `ev-${Date.now()}`,
+        title: safeTitle,
+        shortTitle: safeTitle,
+        subtitle,
+        description: input.description,
+        date: input.date,
+        isAllDay,
+        startTime: isAllDay ? undefined : input.startTime,
+        endTime: isAllDay ? undefined : input.endTime,
+        time: formattedTime,
+        color,
+        attachments: input.attachments ?? [],
+        location: input.location,
+        linkedPractice: input.linkedPractice,
+        reminder: input.reminder || '1 giorno prima',
+        type,
+      };
+
+      setEvents((prev) =>
+        [...prev, created].sort((a, b) => {
+          const d = a.date.localeCompare(b.date);
+          if (d !== 0) return d;
+          if (a.isAllDay && !b.isAllDay) return -1;
+          if (!a.isAllDay && b.isAllDay) return 1;
+          return (a.startTime || '').localeCompare(b.startTime || '');
+        })
+      );
+      setIsEventModalOpen(false);
+      setEditingEventId(null);
+      setEventModalPrefill(null);
+      showToast(`Evento salvato: ${created.title}`, 'success');
+      return created;
+    },
+    [showToast]
+  );
+
+  const updateCalendarEvent = useCallback(
+    (eventId: string, input: NewEventInput) => {
+      const safeTitle = input.title.trim().slice(0, 40);
+      const isAllDay = input.isAllDay ?? (!input.startTime && !input.time);
+      const formattedTime = isAllDay
+        ? undefined
+        : input.startTime
+          ? formatTimeRangeAmPm(input.startTime, input.endTime, false)
+          : input.time;
+      const type: CalendarEventType = input.type ?? (isAllDay ? 'scadenza' : 'appuntamento');
+      const subtitle =
+        input.subtitle ||
+        input.location ||
+        input.description?.slice(0, 60) ||
+        input.linkedPractice ||
+        (isAllDay ? 'Tutto il giorno' : formattedTime || 'Impegno');
+
+      setEvents((prev) =>
+        prev
+          .map((ev) =>
+            ev.id === eventId
+              ? {
+                  ...ev,
+                  title: safeTitle,
+                  shortTitle: safeTitle,
+                  subtitle,
+                  description: input.description,
+                  date: input.date,
+                  isAllDay,
+                  startTime: isAllDay ? undefined : input.startTime,
+                  endTime: isAllDay ? undefined : input.endTime,
+                  time: formattedTime,
+                  color: input.color || ev.color,
+                  attachments: input.attachments ?? ev.attachments ?? [],
+                  location: input.location,
+                  linkedPractice: input.linkedPractice,
+                  reminder: input.reminder || 'Nessuno',
+                  type,
+                }
+              : ev
+          )
+          .sort((a, b) => {
+            const d = a.date.localeCompare(b.date);
+            if (d !== 0) return d;
+            if (a.isAllDay && !b.isAllDay) return -1;
+            if (!a.isAllDay && b.isAllDay) return 1;
+            return (a.startTime || '').localeCompare(b.startTime || '');
+          })
+      );
+      setIsEventModalOpen(false);
+      setEditingEventId(null);
+      setEventModalPrefill(null);
+      showToast(`Evento aggiornato: ${input.title}`, 'success');
+    },
+    [showToast]
+  );
 
   const deleteCalendarEvent = useCallback(
     (eventId: string) => {
       const target = events.find((e) => e.id === eventId);
       setEvents((prev) => prev.filter((e) => e.id !== eventId));
+      setIsEventModalOpen(false);
+      setEditingEventId(null);
+      setEventModalPrefill(null);
       if (target) {
         showToast(`Evento eliminato: ${target.title}`, 'info');
       }
@@ -1426,9 +1589,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       isChatProcessing,
       calendarYear,
       calendarMonth,
+      calendarView,
+      calendarCursorDate,
+      todayScrollTick,
       events,
       isEventModalOpen,
       eventModalType,
+      editingEventId,
+      eventModalPrefill,
       selectedCalendarDay,
       uploadStep,
       pendingUploadFile,
@@ -1473,9 +1641,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       isChatProcessing,
       calendarYear,
       calendarMonth,
+      calendarView,
+      calendarCursorDate,
+      todayScrollTick,
       events,
       isEventModalOpen,
       eventModalType,
+      editingEventId,
+      eventModalPrefill,
       selectedCalendarDay,
       uploadStep,
       pendingUploadFile,
@@ -1528,6 +1701,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         sendChatMessage,
         toggleSourceDocument,
         uploadCorrectedSubentroDocument,
+        setCalendarView,
         goToPreviousMonth,
         goToNextMonth,
         goToTodayMonth,
@@ -1693,15 +1867,20 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       appendVoiceTurnToChat,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,
+      setCalendarView,
+      goToPreviousPeriod,
+      goToNextPeriod,
       goToPreviousMonth,
       goToNextMonth,
       goToTodayMonth,
       goToDateMonth,
       selectCalendarDay,
       openEventModal,
+      openEditEventModal,
       closeEventModal,
       setEventModalType,
       addCalendarEvent,
+      updateCalendarEvent,
       deleteCalendarEvent,
       openFilePickerModal,
       closeFilePickerModal,

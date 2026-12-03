@@ -30,6 +30,7 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
     │   ├── contextSnapshot.ts        # getAgentContext(state): snapshot JSON compatto per LLM
     │   ├── documentAnalyzer.ts       # Estrazione metadati + analisi opzionale Gemini su file caricati
     │   ├── printDocument.ts          # Stampa reale PDF/immagini/TXT o layout HTML formattato via iframe
+    │   ├── calendarUtils.ts          # Formattazione AM-PM, palette colori, contrasto automatico, calcoli settimana/mese
     │   └── tools.ts                  # createAgentTools(): registro centralizzato dei Client Tools
     ├── components/
     │   ├── AppShell.tsx              # Layout principale + modali globali + VoiceCaptionsOverlay + DebugDrawer
@@ -41,7 +42,7 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
     │   ├── TagManagerModal.tsx       # Gestione tag personalizzati (crea/modifica/elimina con palette)
     │   ├── TagPopover.tsx            # Popover inline "+ Tag" con ricerca e creazione rapida
     │   ├── ShareDocumentModal.tsx    # Condivisione link, invito email e Web Share API
-    │   ├── NewEventModal.tsx         # Modale Nuovo appuntamento / Nuova scadenza
+    │   ├── NewEventModal.tsx         # Scheda creazione/modifica evento (colori, AM-PM con memoria, allegati, conferma scarto)
     │   ├── FilePickerModal.tsx       # Esplora file dimostrativo + selezione file reale
     │   ├── FileDropZone.tsx          # Dropzone riutilizzabile drag & drop + selettore file (.pdf, img, .txt)
     │   ├── GlobalDropOverlay.tsx     # Listener dragover/drop globale (isolato dal D&D interno archivio/tab)
@@ -50,7 +51,7 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
     └── pages/
         ├── HomePage.tsx              # Dashboard con 4 percorsi, anteprima calendario e chat bar
         ├── LibraryPage.tsx           # Archivio con cartelle annidate, D&D, tag multipli, multi-selezione, ordinamento
-        ├── CalendarPage.tsx          # Calendario mensile + sidebar "In programma"
+        ├── CalendarPage.tsx          # Calendario Settimana (scroll 8 AM) / Mese + sidebar "In programma" virtualizzata
         ├── ChatFlowPage.tsx          # Percorsi chat AI + sidebar Source
         ├── UploadPage.tsx            # Flusso caricamento + scelta OCR + verifica/correzione manuale
         └── VoiceChatPage.tsx         # Chat vocale (ascolto, risposta "In breve", riproduzione)
@@ -107,7 +108,8 @@ Ogni tool rispetta il contratto `AgentToolDefinition` (`name`, `description`, `p
 | `send_chat_message` | `flowId`, `text` | Invia una domanda in un percorso chat AI e apre quella schermata |
 | `toggle_source_document` | `flowId`, `documentId` | Attiva/disattiva un documento nella sidebar `Source` |
 | `upload_corrected_subentro` | *(nessuno)* | Carica `Allegati_Luca_Bianchi_CORRETTI.pdf` e avvia la riverifica |
-| `change_calendar_month` | `direction` (`previous` \| `next` \| `today`) | Cambia mese nel Calendario o torna a Novembre 2026 |
+| `change_calendar_month` | `direction` (`previous` \| `next` \| `today`) | Cambia mese nel Calendario o torna a Oggi |
+| `change_calendar_view` | `view` (`week` \| `month`) | Cambia la vista del Calendario tra Settimana e Mese |
 | `open_new_event_modal` | `type?`, `date?` | Apre la modale Nuovo evento (Appuntamento o Scadenza) |
 | `create_calendar_event` | `title`, `date`, `type`, `time?`, `location?`, `linkedPractice?`, `reminder?` | Crea direttamente un nuovo evento nel Calendario |
 | `delete_calendar_event` | `eventId` | Elimina un evento dal Calendario |

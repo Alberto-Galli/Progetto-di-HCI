@@ -1,87 +1,348 @@
-import React, { useMemo } from 'react';
-import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  Paperclip,
+  MapPin,
+  Loader2,
+} from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
+import {
+  formatHourAmPm,
+  formatShortMonthYear,
+  formatTimeAmPm,
+  getContrastTextColor,
+  getTodayIso,
+  getWeekDays,
+  minutesToTime,
+  MONTH_SHORT_IT,
+  timeToMinutes,
+  toIsoDate,
+  WEEKDAYS_SHORT_IT,
+} from '../agent/calendarUtils';
+import type { CalendarEvent, CalendarViewMode } from '../types/app';
 
-const MONTH_NAMES = [
-  'Gennaio',
-  'Febbraio',
-  'Marzo',
-  'Aprile',
-  'Maggio',
-  'Giugno',
-  'Luglio',
-  'Agosto',
-  'Settembre',
-  'Ottobre',
-  'Novembre',
-  'Dicembre',
-];
+const HOURS_24 = Array.from({ length: 24 }, (_, h) => h);
+const WEEK_HOUR_HEIGHT = 64; // px per hour row so events span their true full duration
+const AGENDA_CHUNK_SIZE = 12;
 
-const SHORT_MONTHS = [
-  'GEN',
-  'FEB',
-  'MAR',
-  'APR',
-  'MAG',
-  'GIU',
-  'LUG',
-  'AGO',
-  'SET',
-  'OTT',
-  'NOV',
-  'DIC',
-];
-
-const WEEKDAYS = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
-
-function toIsoDate(year: number, month: number, day: number): string {
-  const m = String(month + 1).padStart(2, '0');
-  const d = String(day).padStart(2, '0');
-  return `${year}-${m}-${d}`;
+interface PositionedWeekEvent {
+  event: CalendarEvent;
+  topPx: number;
+  heightPx: number;
+  isLongerOnRight: boolean;
+  zIndex: number;
 }
 
-function formatAgendaDate(iso: string, time?: string): string {
-  const parts = iso.split('-');
-  if (parts.length !== 3) return iso;
+/**
+ * Computes full-duration vertical geometry + overlap layout for timed events in a day:
+ * - Each event spans its exact temporal duration (startTime -> endTime).
+ * - If multiple events overlap (or share the same hour), the temporally longer event
+ *   takes half width (50%) on the RIGHT side of the cell and stacks ABOVE the shorter event.
+ */
+function layoutDayTimedEvents(dayEvents: CalendarEvent[]): PositionedWeekEvent[] {
+  const items = dayEvents
+    .filter((e) => !e.isAllDay && e.startTime)
+    .map((event) => {
+      const startMin = timeToMinutes(event.startTime || '09:00');
+      const endMin = event.endTime
+        ? Math.max(startMin + 30, timeToMinutes(event.endTime))
+        : startMin + 60;
+      const duration = endMin - startMin;
+      const startHour = Math.floor(startMin / 60);
+      return { event, startMin, endMin, duration, startHour };
+    })
+    .sort((a, b) => a.startMin - b.startMin || a.duration - b.duration);
+
+  // Build overlap clusters (overlapping time intervals or starting in the same hour)
+  const visited = new Set<number>();
+  const clusters: Array<typeof items> = [];
+
+  const overlaps = (a: (typeof items)[number], b: (typeof items)[number]) =>
+    (a.startMin < b.endMin && b.startMin < a.endMin) || a.startHour === b.startHour;
+
+  for (let i = 0; i < items.length; i++) {
+    if (visited.has(i)) continue;
+    const clusterIndices: number[] = [];
+    const queue = [i];
+    visited.add(i);
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      clusterIndices.push(curr);
+      for (let j = 0; j < items.length; j++) {
+        if (!visited.has(j) && overlaps(items[curr], items[j])) {
+          visited.add(j);
+          queue.push(j);
+        }
+      }
+    }
+    clusters.push(clusterIndices.map((idx) => items[idx]));
+  }
+
+  const positioned: PositionedWeekEvent[] = [];
+
+  for (const cluster of clusters) {
+    if (cluster.length === 1) {
+      const it = cluster[0];
+      positioned.push({
+        event: it.event,
+        topPx: (it.startMin / 60) * WEEK_HOUR_HEIGHT,
+        heightPx: Math.max(30, (it.duration / 60) * WEEK_HOUR_HEIGHT - 2),
+        isLongerOnRight: false,
+        zIndex: 10,
+      });
+      continue;
+    }
+
+    // Sort cluster by duration ascending: shortest first (underneath/full or left),
+    // longest last (half width on the RIGHT side, stacked ABOVE shorter ones)
+    const byDuration = [...cluster].sort(
+      (a, b) => a.duration - b.duration || a.startMin - b.startMin
+    );
+    const maxDuration = byDuration[byDuration.length - 1].duration;
+
+    byDuration.forEach((it, rank) => {
+      const isLongest = rank === byDuration.length - 1 || (it.duration === maxDuration && rank > 0);
+      positioned.push({
+        event: it.event,
+        topPx: (it.startMin / 60) * WEEK_HOUR_HEIGHT,
+        heightPx: Math.max(30, (it.duration / 60) * WEEK_HOUR_HEIGHT - 2),
+        isLongerOnRight: isLongest,
+        zIndex: isLongest ? 20 + rank : 10 + rank,
+      });
+    });
+  }
+
+  return positioned;
+}
+
+/**
+ * Sorts events within a single day strictly by chronological start time
+ * (all-day events at 00:00 first, then ascending by startTime, then endTime).
+ */
+function sortDayEventsChronologically(dayEvents: CalendarEvent[]): CalendarEvent[] {
+  return [...dayEvents].sort((a, b) => {
+    const aMin = a.isAllDay || !a.startTime ? -1 : timeToMinutes(a.startTime);
+    const bMin = b.isAllDay || !b.startTime ? -1 : timeToMinutes(b.startTime);
+    if (aMin !== bMin) return aMin - bMin;
+    const aEnd = a.endTime ? timeToMinutes(a.endTime) : aMin + 60;
+    const bEnd = b.endTime ? timeToMinutes(b.endTime) : bMin + 60;
+    if (aEnd !== bEnd) return aEnd - bEnd;
+    return a.title.localeCompare(b.title, 'it');
+  });
+}
+
+function formatAgendaDateLabel(ev: CalendarEvent): string {
+  const parts = ev.date.split('-');
+  if (parts.length !== 3) return ev.date;
   const day = parseInt(parts[2], 10);
   const monthIdx = parseInt(parts[1], 10) - 1;
-  const base = `${day} ${SHORT_MONTHS[monthIdx] ?? ''}`;
-  return time ? `${base} · ${time.split('–')[0].trim()}` : base;
+  const year = parts[0];
+  const base = `${day} ${MONTH_SHORT_IT[monthIdx] ?? ''} ${year}`;
+  if (ev.isAllDay || !ev.startTime) return `${base} · Tutto il giorno`;
+  return `${base} · ${formatTimeAmPm(ev.startTime)}`;
 }
+
+/**
+ * Independently scrollable "In programma" list with progressive chunk loading
+ * triggered via IntersectionObserver only when the user scrolls to the bottom.
+ */
+const ChunkedAgendaList: React.FC<{
+  events: CalendarEvent[];
+  selectedDay: string | null;
+  onSelectEvent: (ev: CalendarEvent) => void;
+}> = ({ events, selectedDay, onSelectEvent }) => {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const [visibleCount, setVisibleCount] = useState(AGENDA_CHUNK_SIZE);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const loadingLockRef = useRef(false);
+
+  const hasMore = visibleCount < events.length;
+  const visibleEvents = useMemo(
+    () => events.slice(0, visibleCount),
+    [events, visibleCount]
+  );
+
+  // Trigger next chunk load only when sentinel enters the bottom of the scroll container
+  useEffect(() => {
+    const root = scrollContainerRef.current;
+    const sentinel = sentinelRef.current;
+    if (!root || !sentinel || !hasMore) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry?.isIntersecting && !loadingLockRef.current) {
+          loadingLockRef.current = true;
+          setIsLoadingMore(true);
+          window.setTimeout(() => {
+            setVisibleCount((prev) => Math.min(events.length, prev + AGENDA_CHUNK_SIZE));
+            setIsLoadingMore(false);
+            loadingLockRef.current = false;
+          }, 260);
+        }
+      },
+      {
+        root,
+        rootMargin: '0px 0px 24px 0px',
+        threshold: 0.1,
+      }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, events.length, visibleCount]);
+
+  if (events.length === 0) {
+    return (
+      <div className="flex-1 min-h-0 calendar-always-scroll flex items-center justify-center text-center px-4">
+        <p className="text-[14px] text-[#616161]">Nessun evento futuro in programma.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={scrollContainerRef}
+      className="flex-1 min-h-0 calendar-always-scroll pr-1.5 space-y-2.5"
+    >
+      {visibleEvents.map((ev) => {
+        const isHighlighted = ev.date === selectedDay;
+        return (
+          <div
+            key={ev.id}
+            onClick={() => onSelectEvent(ev)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') onSelectEvent(ev);
+            }}
+            className={`flex items-start gap-3 p-3 rounded-[16px] cursor-pointer transition-colors border ${
+              isHighlighted
+                ? 'bg-white border-[#0f6b52]/30 shadow-xs'
+                : 'bg-white/80 hover:bg-white border-transparent hover:border-[#e6e6e6]'
+            }`}
+          >
+            <span
+              className="w-1.5 self-stretch rounded-full shrink-0"
+              style={{ backgroundColor: ev.color }}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-[11.5px] font-semibold uppercase tracking-wide text-[#0f6b52] truncate">
+                {formatAgendaDateLabel(ev)}
+              </p>
+              <p
+                lang="it"
+                className="text-[14px] font-semibold text-[#141414] mt-0.5 leading-snug event-title-wrap"
+              >
+                {ev.title}
+              </p>
+              <div className="flex items-center gap-2 mt-1 text-[12px] text-[#616161] truncate">
+                {ev.location ? (
+                  <span className="inline-flex items-center gap-1 truncate">
+                    <MapPin className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{ev.location}</span>
+                  </span>
+                ) : (
+                  <span className="truncate">{ev.subtitle}</span>
+                )}
+                {ev.attachments && ev.attachments.length > 0 && (
+                  <span className="inline-flex items-center gap-0.5 text-[#0f6b52] shrink-0">
+                    <Paperclip className="w-3 h-3" />
+                    {ev.attachments.length}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+
+      {/* Sentinel for progressive chunk loading */}
+      {hasMore ? (
+        <div
+          ref={sentinelRef}
+          className="py-3 flex items-center justify-center gap-2 text-[12.5px] font-medium text-[#616161]"
+        >
+          {isLoadingMore ? (
+            <>
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0f6b52]" />
+              Caricamento altri eventi...
+            </>
+          ) : (
+            <span>Scorri per caricare altri eventi ({events.length - visibleCount} rimanenti)</span>
+          )}
+        </div>
+      ) : (
+        <p className="py-2 text-center text-[11.5px] text-[#888]">
+          Tutti gli eventi in programma caricati ({events.length})
+        </p>
+      )}
+    </div>
+  );
+};
 
 export const CalendarPage: React.FC = () => {
   const {
     calendarYear,
     calendarMonth,
+    calendarView,
+    calendarCursorDate,
+    todayScrollTick,
     events,
     selectedCalendarDay,
-    goToPreviousMonth,
-    goToNextMonth,
+    setCalendarView,
+    goToPreviousPeriod,
+    goToNextPeriod,
     goToTodayMonth,
-    goToDateMonth,
-    selectCalendarDay,
     openEventModal,
-    deleteCalendarEvent,
-    navigateTo,
+    openEditEventModal,
   } = useAppState();
 
-  const prevMonthName = MONTH_NAMES[(calendarMonth + 11) % 12];
-  const nextMonthName = MONTH_NAMES[(calendarMonth + 1) % 12];
-  const isCurrentMonth = calendarYear === 2026 && calendarMonth === 10;
+  const weekScrollRef = useRef<HTMLDivElement | null>(null);
+  const todayIso = useMemo(() => getTodayIso(), []);
 
-  const calendarCells = useMemo(() => {
+  // Position Week view scroll so 8:00 AM is the first visible row right under the sticky All-Day header
+  useEffect(() => {
+    if (calendarView !== 'week') return;
+    const scrollEl = weekScrollRef.current;
+    if (!scrollEl) return;
+
+    const raf = window.requestAnimationFrame(() => {
+      scrollEl.scrollTop = 8 * WEEK_HOUR_HEIGHT;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [calendarView, todayScrollTick]);
+
+  // Week days (Mon -> Sun)
+  const weekDays = useMemo(() => getWeekDays(calendarCursorDate), [calendarCursorDate]);
+
+  // Month cells (Mon -> Sun grid)
+  const monthCells = useMemo(() => {
     const firstOfMonth = new Date(calendarYear, calendarMonth, 1);
     const startWeekday = (firstOfMonth.getDay() + 6) % 7; // Monday = 0
     const daysInMonth = new Date(calendarYear, calendarMonth + 1, 0).getDate();
     const daysInPrevMonth = new Date(calendarYear, calendarMonth, 0).getDate();
 
-    const cells: { day: number; iso: string; inCurrentMonth: boolean }[] = [];
+    const cells: Array<{
+      day: number;
+      iso: string;
+      inCurrentMonth: boolean;
+      isSunday: boolean;
+    }> = [];
 
     for (let i = startWeekday - 1; i >= 0; i--) {
       const d = daysInPrevMonth - i;
       const prevM = calendarMonth === 0 ? 11 : calendarMonth - 1;
       const prevY = calendarMonth === 0 ? calendarYear - 1 : calendarYear;
-      cells.push({ day: d, iso: toIsoDate(prevY, prevM, d), inCurrentMonth: false });
+      cells.push({
+        day: d,
+        iso: toIsoDate(prevY, prevM, d),
+        inCurrentMonth: false,
+        isSunday: cells.length % 7 === 6,
+      });
     }
 
     for (let d = 1; d <= daysInMonth; d++) {
@@ -89,6 +350,7 @@ export const CalendarPage: React.FC = () => {
         day: d,
         iso: toIsoDate(calendarYear, calendarMonth, d),
         inCurrentMonth: true,
+        isSunday: cells.length % 7 === 6,
       });
     }
 
@@ -101,6 +363,7 @@ export const CalendarPage: React.FC = () => {
         day: nextDay,
         iso: toIsoDate(nextY, nextM, nextDay),
         inCurrentMonth: false,
+        isSunday: cells.length % 7 === 6,
       });
       nextDay++;
     }
@@ -108,217 +371,391 @@ export const CalendarPage: React.FC = () => {
     return cells;
   }, [calendarYear, calendarMonth]);
 
-  return (
-    <div className="flex-1 flex flex-col px-6 sm:px-10 lg:px-14 pt-5 pb-8 overflow-y-auto">
-      {/* Back arrow */}
-      <div className="mb-3">
-        <button
-          type="button"
-          onClick={() => navigateTo('/', 'Home', 'home')}
-          className="w-8 h-7 rounded-full border border-[#616161] flex items-center justify-center text-[#616161] hover:bg-[#f5f5f5] transition-colors cursor-pointer"
-          title="Torna alla Home"
-        >
-          <ArrowLeft className="w-4 h-4" />
-        </button>
-      </div>
+  // Upcoming events chronologically sorted from today onward
+  const upcomingEvents = useMemo(() => {
+    return events
+      .filter((ev) => ev.date >= todayIso)
+      .sort((a, b) => {
+        const d = a.date.localeCompare(b.date);
+        if (d !== 0) return d;
+        if (a.isAllDay && !b.isAllDay) return -1;
+        if (!a.isAllDay && b.isAllDay) return 1;
+        return (a.startTime || '').localeCompare(b.startTime || '');
+      });
+  }, [events, todayIso]);
 
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
-        <div>
-          <h1 className="text-[40px] sm:text-[48px] font-semibold text-[#141414] leading-tight">
+  const monthYearLabel = formatShortMonthYear(calendarYear, calendarMonth);
+
+  const handleWeekCellClick = (dayIso: string, hour: number) => {
+    const start = minutesToTime(hour * 60);
+    const end = minutesToTime(Math.min(23 * 60 + 30, (hour + 1) * 60));
+    openEventModal('appuntamento', dayIso, {
+      date: dayIso,
+      startTime: start,
+      endTime: end,
+      isAllDay: false,
+    });
+  };
+
+  const handleMonthCellClick = (dayIso: string) => {
+    openEventModal('scadenza', dayIso, {
+      date: dayIso,
+      isAllDay: true,
+    });
+  };
+
+  return (
+    <div className="h-[calc(100vh-58px)] flex flex-col px-5 sm:px-7 pt-3 pb-3.5 overflow-hidden">
+      {/* Unified 2x2 Grid: Row 1 = Aligned Headers | Row 2 = Same-Height Containers (Left: In programma, Right: Calendario) */}
+      <div className="grid grid-cols-1 xl:grid-cols-[320px_minmax(0,1fr)] xl:grid-rows-[auto_minmax(0,1fr)] gap-x-5 gap-y-3 flex-1 min-h-0 overflow-hidden">
+        {/* ROW 1, COL 1 (Left Header): Clean "Calendario" Title Only */}
+        <div className="flex items-center">
+          <h1 className="text-[28px] sm:text-[32px] font-semibold text-[#141414] leading-none tracking-[-0.02em]">
             Calendario
           </h1>
-          <p className="text-[18px] text-[#616161]">
-            Appuntamenti e scadenze, in un unico posto.
-          </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={goToTodayMonth}
-            className="h-12 px-7 rounded-full bg-white border border-[#e0e0e0] hover:bg-[#f7f7f7] text-[16px] font-semibold text-[#141414] transition-colors cursor-pointer"
-          >
-            Oggi
-          </button>
-          <button
-            type="button"
-            onClick={() => openEventModal('appuntamento', selectedCalendarDay ?? '2026-11-20')}
-            className="inline-flex items-center gap-2 h-12 px-7 rounded-full bg-[#0f6b52] hover:bg-[#0c5944] text-[16px] font-semibold text-white transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Nuovo evento
-          </button>
-        </div>
-      </div>
-
-      {/* Month Navigation Bar */}
-      <div className="flex items-center justify-between gap-4 mb-6">
-        <button
-          type="button"
-          onClick={goToPreviousMonth}
-          className="h-11 px-6 rounded-full bg-white border border-[#e6e6e6] hover:bg-[#f7f7f7] text-[15px] font-semibold text-[#141414] transition-colors cursor-pointer min-w-[140px]"
-        >
-          ← {prevMonthName}
-        </button>
-
-        <div className="flex items-baseline gap-2.5 text-center">
-          <span className="text-[24px] sm:text-[28px] font-semibold text-[#141414]">
-            {MONTH_NAMES[calendarMonth]} {calendarYear}
-          </span>
-          {isCurrentMonth && (
-            <span className="text-[14px] font-semibold text-[#13a10e]">Mese attuale</span>
-          )}
-        </div>
-
-        <button
-          type="button"
-          onClick={goToNextMonth}
-          className="h-11 px-6 rounded-full bg-white border border-[#e6e6e6] hover:bg-[#f7f7f7] text-[15px] font-semibold text-[#141414] transition-colors cursor-pointer min-w-[140px]"
-        >
-          {nextMonthName} →
-        </button>
-      </div>
-
-      {/* Main Content: Calendar Grid + Agenda Sidebar */}
-      <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-6 flex-1 min-h-0">
-        {/* Monthly Grid */}
-        <div className="border border-[#ebebeb] rounded-[20px] overflow-hidden flex flex-col bg-white">
-          {/* Weekday Headers */}
-          <div className="grid grid-cols-7 bg-[#f5f5f5] border-b border-[#ebebeb]">
-            {WEEKDAYS.map((day) => (
-              <div
-                key={day}
-                className="py-2.5 text-center text-[14px] font-medium text-[#616161]"
+        {/* ROW 1, COL 2 (Right Header): Aligned exactly to Calendar container edges & vertically centered */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Left of Calendar controls: [<] [>] [Dic 2026] */}
+          <div className="flex items-center gap-2">
+            <div className="inline-flex items-center rounded-full border border-[#e0e0e0] bg-white p-0.5 shadow-2xs">
+              <button
+                type="button"
+                onClick={goToPreviousPeriod}
+                className="w-8 h-8 rounded-full hover:bg-[#f3f3f3] flex items-center justify-center text-[#141414] cursor-pointer"
+                title={calendarView === 'week' ? 'Settimana precedente' : 'Mese precedente'}
+                aria-label="Indietro"
               >
-                {day}
-              </div>
-            ))}
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={goToNextPeriod}
+                className="w-8 h-8 rounded-full hover:bg-[#f3f3f3] flex items-center justify-center text-[#141414] cursor-pointer"
+                title={calendarView === 'week' ? 'Settimana successiva' : 'Mese successivo'}
+                aria-label="Avanti"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <span className="text-[19px] font-semibold text-[#141414] pl-1 select-none">
+              {monthYearLabel}
+            </span>
           </div>
 
-          {/* Days Grid */}
-          <div className="grid grid-cols-7 flex-1">
-            {calendarCells.map((cell) => {
-              const isToday = cell.iso === '2026-11-14';
-              const isSelected = cell.iso === selectedCalendarDay;
-              const dayEvents = events.filter((e) => e.date === cell.iso);
+          {/* Right of Calendar controls: [Oggi] [Settimana/Mese] [Nuovo evento] */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={goToTodayMonth}
+              className="h-9 px-4 rounded-full bg-white border border-[#dcdcdc] hover:bg-[#f5f5f5] text-[13.5px] font-semibold text-[#141414] transition-colors cursor-pointer"
+            >
+              Oggi
+            </button>
 
-              return (
-                <div
-                  key={cell.iso}
-                  onClick={() => selectCalendarDay(cell.iso)}
-                  onDoubleClick={() => openEventModal('appuntamento', cell.iso)}
-                  className={`group min-h-[88px] p-2 border-r border-b border-[#f0f0f0] last:border-r-0 cursor-pointer transition-colors ${
-                    isToday
-                      ? 'bg-[#def0e5]/75'
-                      : isSelected
-                        ? 'bg-[#f0f7f4] ring-1 ring-inset ring-[#0f6b52]/30'
-                        : 'hover:bg-[#fafafa]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-1">
-                    <span
-                      className={`text-[14px] font-medium ${
-                        isToday || isSelected
-                          ? 'text-[#0f6b52] font-semibold'
-                          : cell.inCurrentMonth
-                            ? 'text-[#141414]'
-                            : 'text-[#a3a3a3]'
-                      }`}
-                    >
-                      {cell.day}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openEventModal('appuntamento', cell.iso);
-                      }}
-                      className="opacity-0 group-hover:opacity-100 w-5 h-5 rounded-full bg-[#def0e5] hover:bg-[#0f6b52] text-[#0f6b52] hover:text-white flex items-center justify-center transition-all cursor-pointer"
-                      title={`Aggiungi evento il ${cell.iso}`}
-                      aria-label={`Aggiungi evento il ${cell.iso}`}
-                    >
-                      <Plus className="w-3 h-3" />
-                    </button>
-                  </div>
+            <select
+              value={calendarView}
+              onChange={(e) => setCalendarView(e.target.value as CalendarViewMode)}
+              aria-label="Seleziona vista calendario"
+              className="h-9 px-3.5 rounded-full bg-white border border-[#dcdcdc] hover:bg-[#f5f5f5] text-[13.5px] font-semibold text-[#141414] outline-none cursor-pointer"
+            >
+              <option value="week">Settimana</option>
+              <option value="month">Mese</option>
+            </select>
 
-                  <div className="space-y-1">
-                    {dayEvents.map((ev) => (
-                      <div
-                        key={ev.id}
-                        className={`text-[11px] font-medium px-2 py-1 rounded-[6px] leading-tight truncate ${
-                          ev.type === 'scadenza'
-                            ? 'bg-[#fff2c9] text-[#5c4300]'
-                            : 'bg-[#def0e5] text-[#0f6b52]'
-                        }`}
-                        title={ev.title}
-                      >
-                        {ev.shortTitle}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
+            <button
+              type="button"
+              onClick={() =>
+                openEventModal('appuntamento', selectedCalendarDay ?? todayIso, {
+                  date: selectedCalendarDay ?? todayIso,
+                  startTime: '09:00',
+                  endTime: '10:00',
+                  isAllDay: false,
+                })
+              }
+              className="inline-flex items-center gap-1.5 h-9 px-5 rounded-full bg-[#13a10e] hover:bg-[#0f8a0b] text-[14px] font-semibold text-white shadow-sm transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Nuovo evento
+            </button>
           </div>
         </div>
 
-        {/* Right Agenda Sidebar ("In programma") */}
-        <aside className="bg-[#f7f7f7] rounded-[24px] p-6 flex flex-col">
-          <h2 className="text-[22px] font-semibold text-[#141414] mb-5">In programma</h2>
+        {/* ROW 2, COL 1 (Left Container): Independently Scrollable & Chunked "In programma" */}
+        <aside className="h-full min-h-0 bg-[#f7f7f7] border border-[#ebebeb] rounded-[22px] p-4 flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
+            <h2 className="text-[18px] font-semibold text-[#141414]">In programma</h2>
+            <span className="text-[12px] font-semibold px-2.5 py-0.5 rounded-full bg-white text-[#0f6b52] border border-[#e5e5e5]">
+              {upcomingEvents.length} eventi
+            </span>
+          </div>
 
-          <div className="space-y-2.5 overflow-y-auto flex-1 pr-1">
-            {events.map((ev) => {
-              const isHighlighted = ev.date === selectedCalendarDay;
-              return (
-                <div
-                  key={ev.id}
-                  onClick={() => goToDateMonth(ev.date)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') goToDateMonth(ev.date);
-                  }}
-                  className={`group flex items-start justify-between gap-2 p-3 rounded-[14px] cursor-pointer transition-colors ${
-                    isHighlighted
-                      ? 'bg-white shadow-xs ring-1 ring-[#0f6b52]/25'
-                      : 'hover:bg-white/70'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p
-                      className={`text-[12px] font-semibold uppercase tracking-wide ${
-                        ev.type === 'scadenza' ? 'text-[#7c5c00]' : 'text-[#0f6b52]'
+          <ChunkedAgendaList
+            events={upcomingEvents}
+            selectedDay={selectedCalendarDay}
+            onSelectEvent={(ev) => openEditEventModal(ev.id)}
+          />
+        </aside>
+
+        {/* ROW 2, COL 2 (Right Container): Calendar Grid (Week or Month) */}
+        {calendarView === 'week' ? (
+          <div className="h-full min-h-0 border border-[#e6e6e6] rounded-[22px] overflow-hidden flex flex-col bg-white">
+            {/* Single independently scrollable Week container with always-visible scrollbar */}
+            <div ref={weekScrollRef} className="flex-1 min-h-0 calendar-always-scroll relative">
+              {/* STICKY TOP BLOCK: Weekday Headers + Fixed "Tutto il giorno" Row */}
+              <div className="sticky top-0 z-30 bg-white border-b border-[#dcdcdc] shadow-[0_2px_6px_rgba(0,0,0,0.03)]">
+                {/* Weekday Column Headers (Fixed uniform width via minmax(0, 1fr)) */}
+                <div className="grid grid-cols-[64px_repeat(7,minmax(0,1fr))] bg-[#fafafa] border-b border-[#ebebeb]">
+                  <div className="py-2.5 border-r border-[#efefef]" />
+                  {weekDays.map((day) => {
+                    const isToday = day.iso === todayIso;
+                    return (
+                      <div
+                        key={day.iso}
+                        className={`min-w-0 py-2 px-1 text-center border-r border-[#efefef] last:border-r-0 ${
+                          isToday ? 'bg-[#def0e5]/55' : ''
+                        }`}
+                      >
+                        <p
+                          className={`text-[12px] font-semibold uppercase tracking-wide ${
+                            day.isSunday
+                              ? 'text-red-600'
+                              : isToday
+                                ? 'text-[#0f6b52]'
+                                : 'text-[#616161]'
+                          }`}
+                        >
+                          {day.weekdayShort}
+                        </p>
+                        <p
+                          className={`text-[17px] font-semibold mt-0.5 leading-none inline-flex items-center justify-center w-8 h-8 rounded-full ${
+                            isToday
+                              ? 'bg-[#0f6b52] text-white'
+                              : day.isSunday
+                                ? 'text-red-600'
+                                : 'text-[#141414]'
+                          }`}
+                        >
+                          {day.dayNum}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Fixed "Tutto il giorno" Section (does not scroll away) */}
+                <div className="grid grid-cols-[64px_repeat(7,minmax(0,1fr))] bg-[#f9faf9]">
+                  <div className="px-1.5 py-2 text-[10px] font-semibold text-[#757575] text-right border-r border-[#efefef] flex items-center justify-end leading-tight">
+                    Tutto il giorno
+                  </div>
+                  {weekDays.map((day) => {
+                    const allDayEvents = events.filter((e) => e.date === day.iso && e.isAllDay);
+                    return (
+                      <div
+                        key={`allday-${day.iso}`}
+                        onClick={() => handleMonthCellClick(day.iso)}
+                        className="min-w-0 p-1 min-h-[38px] border-r border-[#efefef] last:border-r-0 flex flex-col gap-1 cursor-pointer hover:bg-[#eef4f1]/60"
+                      >
+                        {allDayEvents.map((ev) => {
+                          const textColor = getContrastTextColor(ev.color);
+                          return (
+                            <button
+                              key={ev.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openEditEventModal(ev.id);
+                              }}
+                              style={{ backgroundColor: ev.color, color: textColor }}
+                              className="w-full text-left text-[11px] font-semibold leading-snug px-2 py-1 rounded-[7px] shadow-2xs cursor-pointer hover:brightness-95"
+                              title={ev.title}
+                            >
+                              <span lang="it" className="block event-title-wrap">
+                                {ev.title}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 24-Hour Time Grid: Events span their exact full temporal duration; longer overlapping events take 50% on the right above shorter ones */}
+              <div
+                className="grid grid-cols-[64px_repeat(7,minmax(0,1fr))] relative"
+                style={{ height: `${24 * WEEK_HOUR_HEIGHT}px` }}
+              >
+                {/* Left AM-PM Hour Labels */}
+                <div className="border-r border-[#efefef] bg-[#fafafa]/60 select-none">
+                  {HOURS_24.map((hour) => (
+                    <div
+                      key={`lbl-${hour}`}
+                      style={{ height: `${WEEK_HOUR_HEIGHT}px` }}
+                      className="pr-2 pt-1.5 text-right text-[11px] font-medium text-[#757575] border-b border-[#f0f0f0] box-border"
+                    >
+                      {formatHourAmPm(hour)}
+                    </div>
+                  ))}
+                </div>
+
+                {/* 7 Fixed-Width Day Columns */}
+                {weekDays.map((day) => {
+                  const positionedEvents = layoutDayTimedEvents(
+                    events.filter((e) => e.date === day.iso)
+                  );
+
+                  return (
+                    <div
+                      key={`col-${day.iso}`}
+                      className="relative min-w-0 border-r border-[#efefef] last:border-r-0"
+                    >
+                      {/* Clickable 24-hour background slots */}
+                      {HOURS_24.map((hour) => (
+                        <div
+                          key={`cell-${day.iso}-${hour}`}
+                          style={{ height: `${WEEK_HOUR_HEIGHT}px` }}
+                          onClick={() => handleWeekCellClick(day.iso, hour)}
+                          className="border-b border-[#f0f0f0] hover:bg-[#def0e5]/25 cursor-pointer transition-colors box-border"
+                          title={`Crea evento ${day.weekdayShort} ${day.dayNum} alle ${formatHourAmPm(hour)}`}
+                        />
+                      ))}
+
+                      {/* Full-duration positioned event blocks */}
+                      {positionedEvents.map(({ event: ev, topPx, heightPx, isLongerOnRight, zIndex }) => {
+                        const textColor = getContrastTextColor(ev.color);
+                        return (
+                          <button
+                            key={ev.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditEventModal(ev.id);
+                            }}
+                            style={{
+                              top: `${topPx}px`,
+                              minHeight: `${heightPx}px`,
+                              left: isLongerOnRight ? '50%' : '4px',
+                              width: isLongerOnRight ? 'calc(50% - 4px)' : 'calc(100% - 8px)',
+                              zIndex,
+                              backgroundColor: ev.color,
+                              color: textColor,
+                            }}
+                            className={`absolute rounded-[9px] px-2 py-1 text-left shadow-xs cursor-pointer hover:brightness-95 transition-all overflow-hidden ${
+                              isLongerOnRight ? 'ring-2 ring-white shadow-md' : ''
+                            }`}
+                            title={`${ev.title} (${formatTimeAmPm(ev.startTime)} – ${formatTimeAmPm(ev.endTime)})`}
+                          >
+                            <span
+                              lang="it"
+                              className="block text-[11.5px] font-semibold leading-snug event-title-wrap"
+                            >
+                              {ev.title}
+                            </span>
+                            {heightPx >= 42 && (
+                              <span className="block text-[10px] opacity-85 mt-0.5 leading-tight">
+                                {formatTimeAmPm(ev.startTime)}
+                                {ev.endTime ? ` – ${formatTimeAmPm(ev.endTime)}` : ''}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* MONTH VIEW: Fixed uniform columns minmax(0, 1fr), always-visible scrollbar, multi-line hyphenated titles */
+          <div className="h-full min-h-0 border border-[#e6e6e6] rounded-[22px] overflow-hidden flex flex-col bg-white">
+            <div className="flex-1 min-h-0 calendar-always-scroll relative">
+              {/* Sticky Weekday Headers (Lun -> Dom, red Sunday) */}
+              <div className="sticky top-0 z-20 grid grid-cols-[repeat(7,minmax(0,1fr))] bg-[#fafafa] border-b border-[#e5e5e5]">
+                {WEEKDAYS_SHORT_IT.map((dayLabel, idx) => {
+                  const isSunday = idx === 6;
+                  return (
+                    <div
+                      key={dayLabel}
+                      className={`min-w-0 py-2.5 text-center text-[13.5px] font-semibold ${
+                        isSunday ? 'text-red-600' : 'text-[#616161]'
                       }`}
                     >
-                      {formatAgendaDate(ev.date, ev.time)}
-                    </p>
-                    <p className="text-[16px] font-medium text-[#141414] mt-0.5 leading-snug">
-                      {ev.title}
-                    </p>
-                    <p className="text-[13px] text-[#616161] mt-0.5">{ev.subtitle}</p>
-                  </div>
+                      {dayLabel}
+                    </div>
+                  );
+                })}
+              </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      deleteCalendarEvent(ev.id);
-                    }}
-                    className="opacity-0 group-hover:opacity-100 p-1.5 rounded-full hover:bg-[#e5e5e5] text-[#616161] hover:text-[#c53030] transition-all cursor-pointer shrink-0"
-                    title="Elimina evento"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              );
-            })}
+              {/* Month Grid: Fixed equal column widths, each row expands selectively if needed */}
+              <div className="grid grid-cols-[repeat(7,minmax(0,1fr))]">
+                {monthCells.map((cell) => {
+                  const isToday = cell.iso === todayIso;
+                  const dayEvents = sortDayEventsChronologically(
+                    events.filter((e) => e.date === cell.iso)
+                  );
 
-            {events.length === 0 && (
-              <p className="text-[14px] text-[#616161]">Nessun evento in programma.</p>
-            )}
+                  return (
+                    <div
+                      key={cell.iso}
+                      onClick={() => handleMonthCellClick(cell.iso)}
+                      className={`min-w-0 min-h-[108px] p-2 border-r border-b border-[#f0f0f0] last:border-r-0 cursor-pointer transition-colors flex flex-col ${
+                        isToday ? 'bg-[#def0e5]/55' : 'hover:bg-[#fafafa]'
+                      }`}
+                    >
+                      {/* Top-left day number (red on Sundays) */}
+                      <div className="flex items-start justify-start mb-1.5">
+                        <span
+                          className={`text-[13.5px] leading-none inline-flex items-center justify-center ${
+                            isToday
+                              ? 'w-6 h-6 rounded-full bg-[#0f6b52] text-white font-semibold'
+                              : cell.isSunday
+                                ? cell.inCurrentMonth
+                                  ? 'text-red-600 font-semibold'
+                                  : 'text-red-300 font-medium'
+                                : cell.inCurrentMonth
+                                  ? 'text-[#141414] font-medium'
+                                  : 'text-[#a8a8a8] font-normal'
+                          }`}
+                        >
+                          {cell.day}
+                        </span>
+                      </div>
+
+                      {/* Event blocks with full wrapping & Italian hyphenation (no ellipsis truncation) */}
+                      <div className="flex flex-col gap-1">
+                        {dayEvents.map((ev) => {
+                          const textColor = getContrastTextColor(ev.color);
+                          return (
+                            <button
+                              key={ev.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openEditEventModal(ev.id);
+                              }}
+                              style={{ backgroundColor: ev.color, color: textColor }}
+                              className="w-full text-left text-[11px] font-semibold px-2 py-1 rounded-[7px] leading-snug cursor-pointer block shadow-2xs hover:brightness-95"
+                              title={ev.title}
+                            >
+                              <span lang="it" className="block event-title-wrap">
+                                {ev.title}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
-        </aside>
+        )}
       </div>
     </div>
   );

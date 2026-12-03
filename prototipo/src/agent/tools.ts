@@ -8,6 +8,7 @@ import type {
   ArchiveSortOrder,
   CalendarEvent,
   CalendarEventType,
+  CalendarViewMode,
   ChatFlowId,
   DocumentFormat,
   FolderItem,
@@ -38,6 +39,7 @@ export interface AgentToolActionBridge {
   sendChatMessage: (flowId: ChatFlowId, text: string, attachmentName?: string) => void;
   toggleSourceDocument: (flowId: ChatFlowId, docId: string) => void;
   uploadCorrectedSubentroDocument: () => void;
+  setCalendarView: (view: CalendarViewMode) => void;
   goToPreviousMonth: () => void;
   goToNextMonth: () => void;
   goToTodayMonth: () => void;
@@ -657,9 +659,38 @@ export function createAgentTools(
         }
         if (dir === 'today') {
           actions.goToTodayMonth();
-          return { ok: true, message: 'Tornato al mese attuale (Novembre 2026).' };
+          return { ok: true, message: 'Calendario centrato su Oggi.' };
         }
         return { ok: false, message: `Direzione non valida: "${dir}".` };
+      },
+    },
+    {
+      name: 'change_calendar_view',
+      description: 'Cambia la vista del Calendario tra Settimana (week) e Mese (month).',
+      parameters: {
+        type: 'object',
+        properties: {
+          view: {
+            type: 'string',
+            description: 'Vista da attivare.',
+            enum: ['week', 'month'],
+          },
+        },
+        required: ['view'],
+      },
+      sampleArgs: { view: 'month' },
+      execute: (args) => {
+        const view = String(args.view ?? '') as CalendarViewMode;
+        if (view !== 'week' && view !== 'month') {
+          return { ok: false, message: `Vista non valida: "${view}". Usa "week" o "month".` };
+        }
+        actions.setCalendarView(view);
+        actions.navigateTo('/calendario');
+        return {
+          ok: true,
+          message: `Vista calendario impostata su ${view === 'week' ? 'Settimana' : 'Mese'}.`,
+          data: { view },
+        };
       },
     },
     {
@@ -707,18 +738,24 @@ export function createAgentTools(
             description: 'Tipo di evento.',
             enum: ['appuntamento', 'scadenza'],
           },
-          time: { type: 'string', description: 'Orario opzionale (es. "10:00 – 11:00").' },
-          location: { type: 'string', description: 'Luogo opzionale (per appuntamenti).' },
-          linkedPractice: { type: 'string', description: 'Pratica collegata (per scadenze).' },
+          description: { type: 'string', description: 'Descrizione opzionale dell’evento.' },
+          isAllDay: { type: 'boolean', description: 'True se l’evento dura tutto il giorno.' },
+          startTime: { type: 'string', description: 'Orario di inizio HH:MM (es. "09:00").' },
+          endTime: { type: 'string', description: 'Orario di fine HH:MM (es. "10:00").' },
+          time: { type: 'string', description: 'Orario testuale opzionale (es. "10:00 – 11:00").' },
+          color: { type: 'string', description: 'Colore hex opzionale (es. "#0f6b52").' },
+          location: { type: 'string', description: 'Luogo opzionale.' },
+          linkedPractice: { type: 'string', description: 'Pratica collegata.' },
           reminder: { type: 'string', description: 'Promemoria (es. "1 giorno prima").' },
         },
-        required: ['title', 'date', 'type'],
+        required: ['title', 'date'],
       },
       sampleArgs: {
         title: 'Incontro con l’inquilino',
-        date: '2026-11-20',
+        date: '2026-12-08',
         type: 'appuntamento',
-        time: '10:00 – 11:00',
+        startTime: '10:00',
+        endTime: '11:00',
         location: 'Casa in via Verdi',
         reminder: '1 giorno prima',
       },
@@ -734,7 +771,12 @@ export function createAgentTools(
           title,
           date,
           type,
+          description: args.description ? String(args.description) : undefined,
+          isAllDay: typeof args.isAllDay === 'boolean' ? args.isAllDay : undefined,
+          startTime: args.startTime ? String(args.startTime) : undefined,
+          endTime: args.endTime ? String(args.endTime) : undefined,
           time: args.time ? String(args.time) : undefined,
+          color: args.color ? String(args.color) : undefined,
           location: args.location ? String(args.location) : undefined,
           linkedPractice: args.linkedPractice ? String(args.linkedPractice) : undefined,
           reminder: args.reminder ? String(args.reminder) : '1 giorno prima',
