@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Search,
@@ -24,14 +24,15 @@ import {
 import { useAppState } from '../context/AppStateContext';
 import { FolderModals, type FolderModalState } from '../components/FolderModals';
 import { DocumentTypeIcon } from '../components/DocumentTypeIcon';
+import { FloatingHousePrompt } from '../components/FloatingHousePrompt';
+import { HoldToDeleteButton } from '../components/HoldToDeleteButton';
 import type { ArchiveSortBy, DocumentItem, FolderItem } from '../types/app';
 
 const ARCHIVE_DND_MIME = 'application/x-housedoc-item';
 
-interface DragPayload {
-  type: 'document' | 'folder';
-  id: string;
-}
+type DragPayload =
+  | { type: 'documents'; ids: string[]; clearSelection: boolean }
+  | { type: 'folder'; id: string };
 
 function formatShortItalianDate(iso?: string | null): string | null {
   if (!iso) return null;
@@ -44,33 +45,58 @@ function formatShortItalianDate(iso?: string | null): string | null {
   }).format(parsed);
 }
 
-function readDragPayload(e: React.DragEvent): DragPayload | null {
+function readDragPayload(e: React.DragEvent, fallback: DragPayload | null): DragPayload | null {
   const raw = e.dataTransfer.getData(ARCHIVE_DND_MIME);
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as DragPayload;
-    if ((parsed.type === 'document' || parsed.type === 'folder') && parsed.id) {
-      return parsed;
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as DragPayload;
+      if (parsed.type === 'documents' && Array.isArray(parsed.ids) && parsed.ids.length > 0) {
+        return parsed;
+      }
+      if (parsed.type === 'folder' && parsed.id) {
+        return parsed;
+      }
+    } catch {
+      // fall through to ref fallback
     }
-  } catch {
-    // ignore malformed drag payload
   }
-  return null;
+  return fallback;
 }
 
-function isArchiveDrag(e: React.DragEvent): boolean {
-  return Array.from(e.dataTransfer.types).includes(ARCHIVE_DND_MIME);
+function createMultiDragGhost(label: string): HTMLDivElement {
+  const ghost = document.createElement('div');
+  ghost.textContent = label;
+  ghost.style.position = 'fixed';
+  ghost.style.top = '-9999px';
+  ghost.style.left = '-9999px';
+  ghost.style.padding = '8px 14px';
+  ghost.style.borderRadius = '999px';
+  ghost.style.backgroundColor = '#0f6b52';
+  ghost.style.color = '#ffffff';
+  ghost.style.fontFamily = 'Inter, sans-serif';
+  ghost.style.fontSize = '13px';
+  ghost.style.fontWeight = '600';
+  ghost.style.boxShadow = '0 8px 24px rgba(15, 107, 82, 0.35)';
+  ghost.style.pointerEvents = 'none';
+  ghost.style.whiteSpace = 'nowrap';
+  document.body.appendChild(ghost);
+  return ghost;
 }
 
 interface FolderCardProps {
   folder: FolderItem;
   itemCount: number;
   isDropTarget: boolean;
+  dropBadgeLabel?: string;
+  isMenuOpen: boolean;
+  onToggleMenu: () => void;
+  onCloseMenu: () => void;
   onOpen: () => void;
   onRename: () => void;
   onMove: () => void;
   onDelete: () => void;
   onDragStart: (e: React.DragEvent) => void;
+  onDragEnd: () => void;
   onDragOver: (e: React.DragEvent) => void;
   onDragLeave: () => void;
   onDrop: (e: React.DragEvent) => void;
@@ -80,21 +106,51 @@ const FolderCard: React.FC<FolderCardProps> = ({
   folder,
   itemCount,
   isDropTarget,
+  dropBadgeLabel = 'Rilascia qui',
+  isMenuOpen,
+  onToggleMenu,
+  onCloseMenu,
   onOpen,
   onRename,
   onMove,
   onDelete,
   onDragStart,
+  onDragEnd,
   onDragOver,
   onDragLeave,
   onDrop,
 }) => {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Clean click-outside & Escape handler without any full-screen overlay div
+  useEffect(() => {
+    if (!isMenuOpen) return;
+
+    const handleMouseDown = (e: MouseEvent) => {
+      if (!menuContainerRef.current?.contains(e.target as Node)) {
+        onCloseMenu();
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCloseMenu();
+      }
+    };
+
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isMenuOpen, onCloseMenu]);
 
   return (
     <div
-      draggable
+      draggable={!isMenuOpen}
       onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
@@ -105,6 +161,8 @@ const FolderCard: React.FC<FolderCardProps> = ({
         if (e.key === 'Enter' || e.key === ' ') onOpen();
       }}
       className={`group relative rounded-[18px] px-3.5 py-3 flex items-center gap-3 cursor-pointer transition-all select-none ${
+        isMenuOpen ? 'z-30' : 'z-0'
+      } ${
         isDropTarget
           ? 'ring-2 ring-[#0f6b52] bg-[#def0e5]/75 scale-[1.01] shadow-sm'
           : 'bg-[#f8f9f9] border border-[#eaeded] hover:border-[#cfd8d5] hover:bg-[#f2f6f4]'
@@ -131,74 +189,84 @@ const FolderCard: React.FC<FolderCardProps> = ({
         </p>
       </div>
 
-      {/* Folder options */}
-      <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+      {/* Folder options (no full-screen overlay — uses document click-outside) */}
+      <div
+        ref={menuContainerRef}
+        className="relative shrink-0"
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onDragStart={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+      >
         <button
           type="button"
-          onClick={() => setMenuOpen((v) => !v)}
-          className="w-7 h-7 rounded-full hover:bg-black/8 flex items-center justify-center text-[#737373] hover:text-[#141414] cursor-pointer"
+          onClick={onToggleMenu}
+          className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+            isMenuOpen
+              ? 'bg-black/10 text-[#141414]'
+              : 'hover:bg-black/8 text-[#737373] hover:text-[#141414]'
+          }`}
           aria-label={`Azioni per cartella ${folder.name}`}
+          aria-expanded={isMenuOpen}
         >
           <MoreHorizontal className="w-4 h-4" />
         </button>
 
-        {menuOpen && (
-          <>
-            <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
-            <div className="absolute right-0 top-8 z-40 w-[160px] bg-white rounded-[14px] border border-[#e5e5e5] shadow-[0_12px_32px_rgba(0,0,0,0.14)] p-1.5 space-y-0.5 animate-modal-in">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpen();
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer"
-              >
-                <FolderOpen className="w-3.5 h-3.5 text-[#616161]" />
-                Apri
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onRename();
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer"
-              >
-                <Pencil className="w-3.5 h-3.5 text-[#616161]" />
-                Rinomina
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onMove();
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer"
-              >
-                <FolderInput className="w-3.5 h-3.5 text-[#616161]" />
-                Sposta in...
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onDelete();
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-red-600 hover:bg-red-50 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Elimina
-              </button>
-            </div>
-          </>
+        {isMenuOpen && (
+          <div className="absolute right-0 top-8 z-40 w-[200px] bg-white rounded-[14px] border border-[#e5e5e5] shadow-[0_12px_32px_rgba(0,0,0,0.14)] p-1.5 space-y-0.5 animate-modal-in">
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMenu();
+                onOpen();
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer text-left"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-[#616161]" />
+              Apri
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMenu();
+                onRename();
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer text-left"
+            >
+              <Pencil className="w-3.5 h-3.5 text-[#616161]" />
+              Rinomina
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMenu();
+                onMove();
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer text-left"
+            >
+              <FolderInput className="w-3.5 h-3.5 text-[#616161]" />
+              Sposta in...
+            </button>
+            <div className="my-1 border-t border-[#f0f2f1]" />
+            <HoldToDeleteButton
+              durationMs={3000}
+              idleLabel="Elimina (tieni 3s)"
+              ariaLabel={`Tieni premuto 3 secondi per eliminare la cartella ${folder.name}`}
+              onComplete={() => {
+                onCloseMenu();
+                onDelete();
+              }}
+            />
+          </div>
         )}
       </div>
 
       {isDropTarget && (
         <div className="pointer-events-none absolute inset-0 rounded-[18px] flex items-center justify-center bg-[#0f6b52]/10">
           <span className="px-2.5 py-0.5 rounded-full bg-[#0f6b52] text-white text-[11.5px] font-semibold shadow-sm">
-            Rilascia qui
+            {dropBadgeLabel}
           </span>
         </div>
       )}
@@ -209,37 +277,51 @@ const FolderCard: React.FC<FolderCardProps> = ({
 interface DocumentRowCardProps {
   doc: DocumentItem;
   selected: boolean;
+  isDragging?: boolean;
+  highlighted?: boolean;
+  showInFolderAction?: () => void;
   onToggleSelect: () => void;
   onOpen: () => void;
   onToggleFavorite: () => void;
   onDragStart: (e: React.DragEvent) => void;
+  onDragEnd: () => void;
 }
 
 const DocumentRowCard: React.FC<DocumentRowCardProps> = ({
   doc,
   selected,
+  isDragging = false,
+  highlighted = false,
+  showInFolderAction,
   onToggleSelect,
   onOpen,
   onToggleFavorite,
   onDragStart,
+  onDragEnd,
 }) => {
   const archivedLabel = formatShortItalianDate(doc.archivedAt);
   const expiryLabel = formatShortItalianDate(doc.expirationDate ?? doc.expiryDate);
 
   return (
     <div
-      draggable
+      id={`archive-doc-${doc.id}`}
+      draggable={true}
       onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       onClick={onOpen}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') onOpen();
       }}
-      className={`group relative rounded-[18px] px-4 py-3 flex items-center gap-3.5 cursor-pointer transition-all border ${
-        selected
-          ? 'bg-[#eff8f4] border-[#0f6b52] shadow-[0_2px_10px_rgba(15,107,82,0.08)]'
-          : 'bg-white border-[#eaeded] hover:border-[#cfd9d5] hover:bg-[#fafcfb] hover:shadow-[0_2px_8px_rgba(0,0,0,0.03)]'
+      className={`group relative rounded-[18px] px-4 py-3 flex items-center gap-3.5 cursor-pointer transition-all border select-none ${
+        isDragging ? 'opacity-55 scale-[0.99]' : ''
+      } ${
+        highlighted
+          ? 'bg-[#e3f4ec] border-[#0f6b52] ring-2 ring-[#0f6b52]/40 shadow-[0_4px_18px_rgba(15,107,82,0.16)]'
+          : selected
+            ? 'bg-[#eff8f4] border-[#0f6b52] shadow-[0_2px_10px_rgba(15,107,82,0.08)]'
+            : 'bg-white border-[#eaeded] hover:border-[#cfd9d5] hover:bg-[#fafcfb] hover:shadow-[0_2px_8px_rgba(0,0,0,0.03)]'
       }`}
     >
       {/* 1. Left Selection Checkbox */}
@@ -289,24 +371,42 @@ const DocumentRowCard: React.FC<DocumentRowCardProps> = ({
         </div>
       </div>
 
-      {/* 4. Favorite Star Indicator */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggleFavorite();
-        }}
-        className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-          doc.isFavorite
-            ? 'bg-[#fff5d6] text-[#d98a00]'
-            : 'text-[#a3aba8] hover:bg-[#f1f3f2] hover:text-[#616161]'
-        }`}
-        title={doc.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
-        aria-label={doc.isFavorite ? `Rimuovi ${doc.name} dai preferiti` : `Aggiungi ${doc.name} ai preferiti`}
-        aria-pressed={Boolean(doc.isFavorite)}
-      >
-        <Star className={`w-[18px] h-[18px] ${doc.isFavorite ? 'fill-current' : ''}`} />
-      </button>
+      {/* 4. Optional "Mostra nella cartella" action in global search results + Favorite Star */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        {showInFolderAction && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              showInFolderAction();
+            }}
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full bg-[#edf5f1] hover:bg-[#def0e5] border border-[#cde3d8] text-[#0f6b52] text-[12px] font-semibold cursor-pointer transition-colors"
+            title="Mostra nella cartella"
+            aria-label={`Mostra ${doc.name} nella cartella`}
+          >
+            <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline whitespace-nowrap">Mostra nella cartella</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFavorite();
+          }}
+          className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+            doc.isFavorite
+              ? 'bg-[#fff5d6] text-[#d98a00]'
+              : 'text-[#a3aba8] hover:bg-[#f1f3f2] hover:text-[#616161]'
+          }`}
+          title={doc.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+          aria-label={doc.isFavorite ? `Rimuovi ${doc.name} dai preferiti` : `Aggiungi ${doc.name} ai preferiti`}
+          aria-pressed={Boolean(doc.isFavorite)}
+        >
+          <Star className={`w-[18px] h-[18px] ${doc.isFavorite ? 'fill-current' : ''}`} />
+        </button>
+      </div>
     </div>
   );
 };
@@ -324,6 +424,8 @@ export const LibraryPage: React.FC = () => {
     setActiveFolderId,
     openDocumentModal,
     toggleFavoriteDocument,
+    deleteFolder,
+    deleteDocuments,
     moveFolder,
     moveDocument,
     setArchiveSortBy,
@@ -331,57 +433,92 @@ export const LibraryPage: React.FC = () => {
     toggleSelectDocument,
     clearSelectedDocuments,
     openShareModal,
+    goBack,
     triggerPrintDocument,
     getFolderBreadcrumb,
-    navigateTo,
     addUploadedDocument,
+    showToast,
   } = useAppState();
 
   const [folderModal, setFolderModal] = useState<FolderModalState>(null);
+  const [openMenuFolderId, setOpenMenuFolderId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | 'ROOT' | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [highlightedDocId, setHighlightedDocId] = useState<string | null>(null);
+  const [draggingDocIds, setDraggingDocIds] = useState<string[]>([]);
+  const activeDragPayloadRef = useRef<DragPayload | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
   const normalizedQuery = librarySearchQuery.trim().toLowerCase();
+  const isSearching = Boolean(normalizedQuery);
   const breadcrumb = useMemo(
     () => getFolderBreadcrumb(activeFolderId),
     [getFolderBreadcrumb, activeFolderId]
   );
 
-  // Back arrow navigates up one folder level, or back to Home if at archive root
+  // Back arrow navigates up one folder level, or back to last valid screen if at archive root
   const handleBackNavigation = () => {
     if (activeFolderId) {
       const currentFolder = folders.find((f) => f.id === activeFolderId);
       setActiveFolderId(currentFolder?.parentId ?? null);
     } else {
-      navigateTo('/', 'Home', 'home');
+      goBack();
     }
   };
 
-  // Sub-folders in current folder (filtered by search query if active)
-  const visibleFolders = useMemo(() => {
-    const base = folders.filter((f) => {
-      if (f.parentId !== activeFolderId) return false;
-      if (!normalizedQuery) return true;
-      return f.name.toLowerCase().includes(normalizedQuery);
+  // Navigate directly to a searched document's folder, clear query, and briefly highlight it
+  const handleShowInFolder = (doc: DocumentItem) => {
+    setActiveFolderId(doc.folderId);
+    setLibrarySearchQuery('');
+    setHighlightedDocId(doc.id);
+
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedDocId(null);
+      highlightTimerRef.current = null;
+    }, 1800);
+
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(`archive-doc-${doc.id}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
+  };
+
+  // Sub-folders in current folder, or global folder search when query is active
+  const visibleFolders = useMemo(() => {
+    const base = isSearching
+      ? folders.filter((f) => f.name.toLowerCase().includes(normalizedQuery))
+      : folders.filter((f) => f.parentId === activeFolderId);
 
     return [...base].sort((a, b) => {
       const cmp = a.name.localeCompare(b.name, 'it');
       return archiveSortBy === 'name' && archiveSortOrder === 'desc' ? -cmp : cmp;
     });
-  }, [folders, activeFolderId, normalizedQuery, archiveSortBy, archiveSortOrder]);
+  }, [folders, activeFolderId, isSearching, normalizedQuery, archiveSortBy, archiveSortOrder]);
 
-  // Documents in current folder, filtered in real time by search query + sorted
+  // Global document search across all folders when query is active; otherwise current folder
   const visibleDocs = useMemo(() => {
     const filtered = documents.filter((doc) => {
-      if (doc.folderId !== activeFolderId) return false;
-      if (!normalizedQuery) return true;
+      if (!isSearching) {
+        return doc.folderId === activeFolderId;
+      }
       return (
         doc.name.toLowerCase().includes(normalizedQuery) ||
         doc.property.toLowerCase().includes(normalizedQuery) ||
         (doc.category ?? '').toLowerCase().includes(normalizedQuery) ||
-        doc.format.toLowerCase().includes(normalizedQuery)
+        doc.format.toLowerCase().includes(normalizedQuery) ||
+        doc.excerptTitle.toLowerCase().includes(normalizedQuery)
       );
     });
 
@@ -405,28 +542,87 @@ export const LibraryPage: React.FC = () => {
       const bArch = b.archivedAt || '';
       return aArch.localeCompare(bArch) * dir;
     });
-  }, [documents, activeFolderId, normalizedQuery, archiveSortBy, archiveSortOrder]);
+  }, [documents, activeFolderId, isSearching, normalizedQuery, archiveSortBy, archiveSortOrder]);
 
   const countFolderItems = (folderId: string) =>
     folders.filter((f) => f.parentId === folderId).length +
     documents.filter((d) => d.folderId === folderId).length;
 
-  const handleDragStartItem = (payload: DragPayload) => (e: React.DragEvent) => {
+  const isArchiveDragEvent = (e: React.DragEvent): boolean => {
+    if (activeDragPayloadRef.current) return true;
+    return Array.from(e.dataTransfer.types).some(
+      (t) => t.toLowerCase() === ARCHIVE_DND_MIME
+    );
+  };
+
+  const handleDragStartDocument = (doc: DocumentItem) => (e: React.DragEvent) => {
+    const isPartOfSelection = selectedDocumentIds.includes(doc.id);
+    const idsToDrag = isPartOfSelection ? [...selectedDocumentIds] : [doc.id];
+    const payload: DragPayload = {
+      type: 'documents',
+      ids: idsToDrag,
+      clearSelection: isPartOfSelection,
+    };
+
+    activeDragPayloadRef.current = payload;
+    setDraggingDocIds(idsToDrag);
     e.dataTransfer.setData(ARCHIVE_DND_MIME, JSON.stringify(payload));
+    e.dataTransfer.setData('text/plain', idsToDrag.join(','));
+    e.dataTransfer.effectAllowed = 'move';
+
+    if (idsToDrag.length > 1) {
+      const ghost = createMultiDragGhost(`${idsToDrag.length} documenti`);
+      e.dataTransfer.setDragImage(ghost, 24, 18);
+      window.requestAnimationFrame(() => ghost.remove());
+    }
+  };
+
+  const handleDragStartFolder = (folder: FolderItem) => (e: React.DragEvent) => {
+    const payload: DragPayload = { type: 'folder', id: folder.id };
+    activeDragPayloadRef.current = payload;
+    setDraggingDocIds([]);
+    e.dataTransfer.setData(ARCHIVE_DND_MIME, JSON.stringify(payload));
+    e.dataTransfer.setData('text/plain', folder.id);
     e.dataTransfer.effectAllowed = 'move';
   };
 
+  const handleDragEndItem = () => {
+    activeDragPayloadRef.current = null;
+    setDraggingDocIds([]);
+    setDropTargetId(null);
+  };
+
   const handleDropOnTarget = (targetFolderId: string | null) => (e: React.DragEvent) => {
-    if (!isArchiveDrag(e)) return;
+    if (!isArchiveDragEvent(e)) return;
     e.preventDefault();
     e.stopPropagation();
     setDropTargetId(null);
 
-    const payload = readDragPayload(e);
+    const payload = readDragPayload(e, activeDragPayloadRef.current);
+    activeDragPayloadRef.current = null;
+    setDraggingDocIds([]);
     if (!payload) return;
 
-    if (payload.type === 'document') {
-      moveDocument(payload.id, targetFolderId);
+    if (payload.type === 'documents') {
+      const movableIds = payload.ids.filter((id) => {
+        const doc = documents.find((d) => d.id === id);
+        return doc && doc.folderId !== targetFolderId;
+      });
+
+      if (movableIds.length > 0) {
+        const multi = movableIds.length > 1;
+        movableIds.forEach((id) => moveDocument(id, targetFolderId, { silentToast: multi }));
+        if (multi) {
+          const destName = targetFolderId
+            ? (folders.find((f) => f.id === targetFolderId)?.name ?? 'cartella')
+            : 'Archivio';
+          showToast(`${movableIds.length} documenti spostati in «${destName}»`, 'success');
+        }
+      }
+
+      if (payload.clearSelection) {
+        clearSelectedDocuments();
+      }
     } else if (payload.type === 'folder' && payload.id !== targetFolderId) {
       moveFolder(payload.id, targetFolderId);
     }
@@ -463,79 +659,22 @@ export const LibraryPage: React.FC = () => {
         className="hidden"
       />
 
-      {/* Top Structured Header Area (Levels 1, 2, 3) */}
-      <div className="px-6 sm:px-10 lg:px-14 pt-5 pb-4 border-b border-[#eff2f1] space-y-4 shrink-0 bg-white">
-        {/* LEVEL 1: Back Arrow + Interactive Drop-Target Breadcrumb */}
-        <div className="flex items-center gap-3 min-w-0">
+      {/* Top Single-Row Control Bar: Back Arrow · Sort · Global Search · Nuova cartella · Carica */}
+      <div className="px-6 sm:px-10 lg:px-14 py-3.5 border-b border-[#eff2f1] shrink-0 bg-white">
+        <div className="flex flex-wrap md:flex-nowrap items-center gap-2.5 sm:gap-3">
+          {/* 0. Back Arrow aligned on the exact same horizontal row */}
           <button
             type="button"
             onClick={handleBackNavigation}
-            className="w-8 h-8 rounded-full border border-[#dce2df] flex items-center justify-center text-[#4a524f] hover:bg-[#f4f6f5] transition-colors cursor-pointer shrink-0"
-            title={activeFolderId ? 'Torna alla cartella precedente' : 'Torna alla Home'}
-            aria-label={activeFolderId ? 'Torna alla cartella precedente' : 'Torna alla Home'}
+            className="w-10 h-10 rounded-full border border-[#dce2df] flex items-center justify-center text-[#4a524f] hover:bg-[#f4f6f5] transition-colors cursor-pointer shrink-0"
+            title={activeFolderId ? 'Torna alla cartella precedente' : 'Indietro'}
+            aria-label={activeFolderId ? 'Torna alla cartella precedente' : 'Torna indietro'}
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
 
-          <nav aria-label="Percorso cartelle" className="flex items-center flex-wrap gap-1 min-w-0">
-            <button
-              type="button"
-              onClick={() => setActiveFolderId(null)}
-              onDragOver={(e) => {
-                if (!isArchiveDrag(e)) return;
-                e.preventDefault();
-                setDropTargetId('ROOT');
-              }}
-              onDragLeave={() => setDropTargetId((prev) => (prev === 'ROOT' ? null : prev))}
-              onDrop={handleDropOnTarget(null)}
-              className={`px-2.5 py-1 rounded-full text-[13.5px] font-semibold transition-all cursor-pointer ${
-                dropTargetId === 'ROOT'
-                  ? 'ring-2 ring-[#0f6b52] bg-[#def0e5] text-[#0f6b52]'
-                  : activeFolderId === null
-                    ? 'bg-[#edf5f1] text-[#0f6b52]'
-                    : 'text-[#616161] hover:bg-[#f4f6f5] hover:text-[#141414]'
-              }`}
-            >
-              Archivio
-            </button>
-
-            {breadcrumb.map((crumb, idx) => {
-              const isLast = idx === breadcrumb.length - 1;
-              return (
-                <React.Fragment key={crumb.id}>
-                  <ChevronRight className="w-3.5 h-3.5 text-[#b0b8b5] shrink-0" />
-                  <button
-                    type="button"
-                    onClick={() => setActiveFolderId(crumb.id)}
-                    onDragOver={(e) => {
-                      if (!isArchiveDrag(e)) return;
-                      e.preventDefault();
-                      setDropTargetId(crumb.id);
-                    }}
-                    onDragLeave={() =>
-                      setDropTargetId((prev) => (prev === crumb.id ? null : prev))
-                    }
-                    onDrop={handleDropOnTarget(crumb.id)}
-                    className={`px-2.5 py-1 rounded-full text-[13.5px] font-semibold transition-all cursor-pointer truncate max-w-[200px] ${
-                      dropTargetId === crumb.id
-                        ? 'ring-2 ring-[#0f6b52] bg-[#def0e5] text-[#0f6b52]'
-                        : isLast
-                          ? 'bg-[#edf5f1] text-[#0f6b52]'
-                          : 'text-[#616161] hover:bg-[#f4f6f5] hover:text-[#141414]'
-                    }`}
-                  >
-                    {crumb.name}
-                  </button>
-                </React.Fragment>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* LEVEL 2: Controls & Actions (Left: Sort Dropdown · Right: Upload file & Nuova cartella) */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Left: Sort Dropdown + Direction Toggle */}
-          <div className="flex items-center h-9 rounded-full bg-[#f5f7f6] border border-[#e3e8e6] pl-3.5 pr-1 gap-1.5">
+          {/* 1. Sort Dropdown + Direction Toggle */}
+          <div className="flex items-center h-10 rounded-full bg-[#f5f7f6] border border-[#e3e8e6] pl-3.5 pr-1.5 gap-1.5 shrink-0">
             <select
               value={archiveSortBy}
               onChange={(e) => setArchiveSortBy(e.target.value as ArchiveSortBy)}
@@ -549,7 +688,7 @@ export const LibraryPage: React.FC = () => {
             <button
               type="button"
               onClick={toggleArchiveSortOrder}
-              className="w-7 h-7 rounded-full bg-white hover:bg-[#e9efec] flex items-center justify-center text-[#0f6b52] cursor-pointer shadow-2xs"
+              className="w-7 h-7 rounded-full bg-white hover:bg-[#e9efec] flex items-center justify-center text-[#0f6b52] cursor-pointer shadow-2xs shrink-0"
               title={
                 archiveSortOrder === 'asc'
                   ? 'Ordine crescente (clicca per decrescente)'
@@ -565,61 +704,114 @@ export const LibraryPage: React.FC = () => {
             </button>
           </div>
 
-          {/* Right: Prominent Upload file & Nuova cartella buttons */}
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => uploadInputRef.current?.click()}
-              disabled={isUploading}
-              className="inline-flex items-center gap-2 h-9 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13.5px] font-semibold shadow-xs cursor-pointer disabled:opacity-60"
-            >
-              {isUploading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Upload className="w-4 h-4" />
-              )}
-              <span>{isUploading ? 'Caricamento...' : 'Upload file'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setFolderModal({ kind: 'create', parentId: activeFolderId })}
-              className="inline-flex items-center gap-2 h-9 px-4 rounded-full bg-[#edf5f1] hover:bg-[#def0e5] border border-[#cde3d8] text-[#0f6b52] text-[13.5px] font-semibold cursor-pointer"
-            >
-              <FolderPlus className="w-4 h-4" />
-              <span>Nuova cartella</span>
-            </button>
-          </div>
-        </div>
-
-        {/* LEVEL 3: Horizontally Centered Search Bar */}
-        <div className="w-full flex justify-center pt-1">
-          <div className="w-full max-w-[520px] flex items-center gap-2.5 h-10 rounded-full bg-[#f5f7f6] border border-[#e3e8e6] focus-within:bg-white focus-within:border-[#28b28d]/60 focus-within:shadow-[0_4px_16px_rgba(15,107,82,0.08)] px-4 transition-all">
+          {/* 2. Global Archive Search Bar (flex-1 on the exact same row) */}
+          <div className="flex-1 min-w-[180px] flex items-center gap-2.5 h-10 rounded-full bg-[#f5f7f6] border border-[#e3e8e6] focus-within:bg-white focus-within:border-[#28b28d]/60 focus-within:shadow-[0_4px_16px_rgba(15,107,82,0.08)] px-4 transition-all">
             <Search className="w-4 h-4 text-[#737b78] shrink-0" />
             <input
               type="text"
               value={librarySearchQuery}
               onChange={(e) => setLibrarySearchQuery(e.target.value)}
-              placeholder="Cerca documenti in questa cartella..."
-              aria-label="Cerca documenti nella cartella corrente"
+              placeholder="Cerca in tutto l’archivio..."
+              aria-label="Cerca documenti in tutto l’archivio"
               className="flex-1 bg-transparent outline-none text-[14px] text-[#141414] placeholder:text-[#8c9491] min-w-0"
             />
             {librarySearchQuery && (
               <button
                 type="button"
                 onClick={() => setLibrarySearchQuery('')}
-                className="w-6 h-6 rounded-full hover:bg-[#e5eae8] flex items-center justify-center text-[#616161] hover:text-[#141414] cursor-pointer"
+                className="w-6 h-6 rounded-full hover:bg-[#e5eae8] flex items-center justify-center text-[#616161] hover:text-[#141414] cursor-pointer shrink-0"
                 aria-label="Cancella ricerca"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
+
+          {/* 3. Nuova cartella */}
+          <button
+            type="button"
+            onClick={() => setFolderModal({ kind: 'create', parentId: activeFolderId })}
+            className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-[#edf5f1] hover:bg-[#def0e5] border border-[#cde3d8] text-[#0f6b52] text-[13.5px] font-semibold cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <FolderPlus className="w-4 h-4 shrink-0" />
+            <span>Nuova cartella</span>
+          </button>
+
+          {/* 4. Carica */}
+          <button
+            type="button"
+            onClick={() => uploadInputRef.current?.click()}
+            disabled={isUploading}
+            className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13.5px] font-semibold shadow-xs cursor-pointer disabled:opacity-60 shrink-0 whitespace-nowrap"
+          >
+            {isUploading ? (
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            ) : (
+              <Upload className="w-4 h-4 shrink-0" />
+            )}
+            <span>{isUploading ? 'Caricamento...' : 'Carica'}</span>
+          </button>
         </div>
       </div>
 
-      {/* Scrollable Body (Levels 4 & 5) */}
-      <div className="flex-1 overflow-y-auto px-6 sm:px-10 lg:px-14 pb-28 pt-6 space-y-7">
+      {/* Scrollable Body: Breadcrumb directly below demarcation line + Folders + Documents */}
+      <div className="flex-1 overflow-y-auto px-6 sm:px-10 lg:px-14 pb-36 pt-3.5 space-y-5">
+        {/* Interactive Drop-Target Breadcrumb (Archivio > ...) */}
+        <nav aria-label="Percorso cartelle" className="flex items-center flex-wrap gap-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => setActiveFolderId(null)}
+            onDragOver={(e) => {
+              if (!isArchiveDragEvent(e)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              setDropTargetId('ROOT');
+            }}
+            onDragLeave={() => setDropTargetId((prev) => (prev === 'ROOT' ? null : prev))}
+            onDrop={handleDropOnTarget(null)}
+            className={`px-2.5 py-1 rounded-full text-[13.5px] font-semibold transition-all cursor-pointer ${
+              dropTargetId === 'ROOT'
+                ? 'ring-2 ring-[#0f6b52] bg-[#def0e5] text-[#0f6b52]'
+                : activeFolderId === null
+                  ? 'bg-[#edf5f1] text-[#0f6b52]'
+                  : 'text-[#616161] hover:bg-[#f4f6f5] hover:text-[#141414]'
+            }`}
+          >
+            Archivio
+          </button>
+
+          {breadcrumb.map((crumb, idx) => {
+            const isLast = idx === breadcrumb.length - 1;
+            return (
+              <React.Fragment key={crumb.id}>
+                <ChevronRight className="w-3.5 h-3.5 text-[#b0b8b5] shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => setActiveFolderId(crumb.id)}
+                  onDragOver={(e) => {
+                    if (!isArchiveDragEvent(e)) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    setDropTargetId(crumb.id);
+                  }}
+                  onDragLeave={() =>
+                    setDropTargetId((prev) => (prev === crumb.id ? null : prev))
+                  }
+                  onDrop={handleDropOnTarget(crumb.id)}
+                  className={`px-2.5 py-1 rounded-full text-[13.5px] font-semibold transition-all cursor-pointer truncate max-w-[200px] ${
+                    dropTargetId === crumb.id
+                      ? 'ring-2 ring-[#0f6b52] bg-[#def0e5] text-[#0f6b52]'
+                      : isLast
+                        ? 'bg-[#edf5f1] text-[#0f6b52]'
+                        : 'text-[#616161] hover:bg-[#f4f6f5] hover:text-[#141414]'
+                  }`}
+                >
+                  {crumb.name}
+                </button>
+              </React.Fragment>
+            );
+          })}
+        </nav>
         {/* LEVEL 4: Sub-Folders Grid (Compact Icons, Drag & Drop preserved) */}
         {visibleFolders.length > 0 && (
           <section className="space-y-3">
@@ -638,7 +830,20 @@ export const LibraryPage: React.FC = () => {
                   folder={folder}
                   itemCount={countFolderItems(folder.id)}
                   isDropTarget={dropTargetId === folder.id}
-                  onOpen={() => setActiveFolderId(folder.id)}
+                  dropBadgeLabel={
+                    draggingDocIds.length > 1
+                      ? `Sposta ${draggingDocIds.length} documenti qui`
+                      : 'Rilascia qui'
+                  }
+                  isMenuOpen={openMenuFolderId === folder.id}
+                  onToggleMenu={() =>
+                    setOpenMenuFolderId((curr) => (curr === folder.id ? null : folder.id))
+                  }
+                  onCloseMenu={() => setOpenMenuFolderId(null)}
+                  onOpen={() => {
+                    setOpenMenuFolderId(null);
+                    setActiveFolderId(folder.id);
+                  }}
                   onRename={() => setFolderModal({ kind: 'rename', folder })}
                   onMove={() =>
                     setFolderModal({
@@ -648,10 +853,11 @@ export const LibraryPage: React.FC = () => {
                       itemLabel: folder.name,
                     })
                   }
-                  onDelete={() => setFolderModal({ kind: 'delete', folder })}
-                  onDragStart={handleDragStartItem({ type: 'folder', id: folder.id })}
+                  onDelete={() => deleteFolder(folder.id)}
+                  onDragStart={handleDragStartFolder(folder)}
+                  onDragEnd={handleDragEndItem}
                   onDragOver={(e) => {
-                    if (!isArchiveDrag(e)) return;
+                    if (!isArchiveDragEvent(e)) return;
                     e.preventDefault();
                     e.dataTransfer.dropEffect = 'move';
                     setDropTargetId(folder.id);
@@ -681,31 +887,35 @@ export const LibraryPage: React.FC = () => {
                   key={doc.id}
                   doc={doc}
                   selected={selectedDocumentIds.includes(doc.id)}
+                  isDragging={draggingDocIds.includes(doc.id)}
+                  highlighted={highlightedDocId === doc.id}
+                  showInFolderAction={isSearching ? () => handleShowInFolder(doc) : undefined}
                   onToggleSelect={() => toggleSelectDocument(doc.id)}
                   onOpen={() => openDocumentModal(doc.id)}
                   onToggleFavorite={() => toggleFavoriteDocument(doc.id)}
-                  onDragStart={handleDragStartItem({ type: 'document', id: doc.id })}
+                  onDragStart={handleDragStartDocument(doc)}
+                  onDragEnd={handleDragEndItem}
                 />
               ))}
             </div>
           ) : (
             <div className="rounded-[20px] border border-dashed border-[#dce2df] bg-[#fafcfb] py-12 px-6 text-center space-y-1.5">
               <p className="text-[15px] font-medium text-[#3d4441]">
-                {normalizedQuery
-                  ? 'Nessun documento corrisponde alla ricerca in questa cartella.'
+                {isSearching
+                  ? 'Nessun documento trovato nell’archivio per questa ricerca.'
                   : 'Questa cartella non contiene ancora documenti.'}
               </p>
               <p className="text-[13px] text-[#7a827f]">
-                Carica un file con «Upload file» oppure trascinalo qui dal computer.
+                Carica un file con «Carica» oppure trascinalo qui dal computer.
               </p>
             </div>
           )}
         </section>
       </div>
 
-      {/* Contextual Multi-Select Toolbar (Cohesive light/brand UI palette) */}
+      {/* Contextual Multi-Select Toolbar (Positioned cleanly above the bottom "House" pill) */}
       {selectedDocumentIds.length > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 animate-modal-in">
+        <div className="fixed bottom-[72px] left-1/2 -translate-x-1/2 z-40 animate-modal-in">
           <div className="flex items-center gap-1.5 sm:gap-2 bg-white/95 backdrop-blur-md text-[#141414] border border-[#cde3d8] rounded-full px-3.5 py-2 shadow-[0_14px_38px_rgba(15,107,82,0.16)]">
             <div className="inline-flex items-center gap-2 pl-1.5 pr-2">
               <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-[#edf5f1] text-[#0f6b52] text-[12.5px] font-bold">
@@ -758,6 +968,16 @@ export const LibraryPage: React.FC = () => {
 
             <button
               type="button"
+              onClick={() => deleteDocuments(selectedDocumentIds)}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-red-50 hover:bg-red-100 border border-red-200/80 text-[13px] font-semibold text-red-600 cursor-pointer"
+              title="Elimina documenti selezionati"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Elimina</span>
+            </button>
+
+            <button
+              type="button"
               onClick={clearSelectedDocuments}
               className="w-8 h-8 rounded-full hover:bg-[#f1f3f2] flex items-center justify-center text-[#6b7270] hover:text-[#141414] cursor-pointer ml-0.5"
               title="Deseleziona tutto"
@@ -768,6 +988,9 @@ export const LibraryPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Bottom Centered "House" Pill expanding on hover into shared PromptBar */}
+      <FloatingHousePrompt />
 
       {/* Folder CRUD Modals */}
       <FolderModals modal={folderModal} onClose={() => setFolderModal(null)} />

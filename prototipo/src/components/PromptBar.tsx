@@ -109,7 +109,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
     isChatProcessing,
     isChatStreaming,
     stopChatGeneration,
-    addUploadedDocument,
+    prepareTransientPcAttachment,
     showToast,
   } = useAppState();
   const {
@@ -422,7 +422,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
     try {
       const added: DocumentItem[] = [];
       for (const file of fileList) {
-        const doc = await addUploadedDocument(file, { openPreview: false });
+        const doc = await prepareTransientPcAttachment(file);
         if (doc) added.push(doc);
       }
       if (added.length > 0) {

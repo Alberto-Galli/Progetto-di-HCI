@@ -256,13 +256,15 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
 
   const normalizedQuery = state.librarySearchQuery.trim().toLowerCase();
   const visibleDocuments = state.documents.filter((doc) => {
-    if (doc.folderId !== state.activeFolderId) return false;
-    if (!normalizedQuery) return true;
+    if (!normalizedQuery) {
+      return doc.folderId === state.activeFolderId;
+    }
     return (
       doc.name.toLowerCase().includes(normalizedQuery) ||
       doc.property.toLowerCase().includes(normalizedQuery) ||
       (doc.category ?? '').toLowerCase().includes(normalizedQuery) ||
-      doc.format.toLowerCase().includes(normalizedQuery)
+      doc.format.toLowerCase().includes(normalizedQuery) ||
+      doc.excerptTitle.toLowerCase().includes(normalizedQuery)
     );
   });
 

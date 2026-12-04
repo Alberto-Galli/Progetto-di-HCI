@@ -83,7 +83,7 @@ POLITICA LINGUISTICA ASSOLUTA (PRIORITÀ MASSIMA):
 
 Regole di comportamento vocale:
 - Tono naturale, cordiale e conciso: risposte brevi e dirette (1-3 frasi), pensate per essere ascoltate.
-- Non leggere MAI ad alta voce JSON, parentesi, nomi tecnici di tool o ID interni (come "doc-contratto-matteo" o "ev-1"): usa sempre titoli e nomi leggibili dall'utente.
+- Non leggere MAI ad alta voce JSON, parentesi, nomi tecnici di tool o ID interni (come "doc-contratto-locazione" o "ev-1"): usa sempre titoli e nomi leggibili dall'utente.
 - Consapevolezza della schermata e lettura contenuti: usa sempre lo snapshot del contesto (screenTitle, currentRoute, currentDateTime, visibleContent) e i tool di lettura (get_current_screen_info, get_calendar_events) per rispondere a domande su dove si trova l'utente, che giorno è oggi o cosa c'è a schermo.
 - Lettura del calendario: quando elenchi eventi o scadenze a voce, sii sintetico (data/orario + titolo) e leggi al massimo 3-4 elementi per volta, poi chiedi se l'utente vuole sentire il resto.
 - Regola anti-allucinazione: NON inventare MAI eventi, scadenze, documenti o elementi che non siano presenti nei dati restituiti dallo snapshot o dai tool. Se per una data non ci sono eventi, dillo chiaramente.
@@ -495,13 +495,13 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       } else if (lower.includes('condividi')) {
         const ctx = getContextRef.current();
         const docId =
-          ctx.openModals.selectedDocumentId ?? ctx.visibleItems.documents[0]?.id ?? 'doc-contratto-matteo';
+          ctx.openModals.selectedDocumentId ?? ctx.visibleItems.documents[0]?.id ?? 'doc-contratto-locazione';
         const res = executeToolRef.current('share_document', { documentId: docId });
         reply = res.ok ? 'Ho aperto la finestra di condivisione del documento.' : res.message;
       } else if (lower.includes('stampa')) {
         const ctx = getContextRef.current();
         const docId =
-          ctx.openModals.selectedDocumentId ?? ctx.visibleItems.documents[0]?.id ?? 'doc-contratto-matteo';
+          ctx.openModals.selectedDocumentId ?? ctx.visibleItems.documents[0]?.id ?? 'doc-contratto-locazione';
         const res = executeToolRef.current('print_document', { documentId: docId });
         reply = res.ok ? 'Ho avviato la finestra di stampa del documento.' : res.message;
       } else if (lower.includes('calendario') || lower.includes('impegn') || lower.includes('scadenze')) {
@@ -517,11 +517,15 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 .map((e) => `${e.title} il ${e.date}`)
                 .join(', ')}.`
             : 'Al momento non ci sono eventi salvati nel calendario.';
-      } else if (lower.includes('riassum') || lower.includes('contratto') || lower.includes('polizza')) {
+      } else if (lower.includes('riassum') || lower.includes('contratto') || lower.includes('bollett') || lower.includes('cald')) {
         const ctx = getContextRef.current();
         const targetId =
           ctx.openModals.selectedDocumentId ??
-          (lower.includes('polizza') ? 'doc-polizza-verdi' : 'doc-contratto-matteo');
+          (lower.includes('bollett')
+            ? 'doc-bolletta-luce'
+            : lower.includes('cald')
+              ? 'doc-manutenzione-caldaia'
+              : 'doc-contratto-locazione');
         const res = executeToolRef.current('get_document_summary', { documentId: targetId });
         const data = res.data as { name?: string; summary?: string } | undefined;
         reply = data?.summary

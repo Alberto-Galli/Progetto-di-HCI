@@ -24,6 +24,7 @@ export const UploadPage: React.FC = () => {
     completeOcrUpload,
     resetUploadFlow,
     navigateTo,
+    goBack,
   } = useAppState();
 
   const activeIssue = ocrIssues.find((i) => i.id === activeOcrIssueId) ?? null;
@@ -55,7 +56,7 @@ export const UploadPage: React.FC = () => {
             } else if (uploadStep === 'ocr-review' || uploadStep === 'ocr-choice') {
               resetUploadFlow();
             } else {
-              navigateTo('/', 'Home', 'home');
+              goBack();
             }
           }}
           className="w-8 h-7 rounded-full border border-[#616161] flex items-center justify-center text-[#616161] hover:bg-[#f5f5f5] transition-colors cursor-pointer"

@@ -42,7 +42,9 @@ import type {
   CalendarEventType,
   CalendarViewMode,
   ChatFlowId,
+  ChatHistoryEntry,
   ChatMessage,
+  ChatSourceItem,
   DocumentItem,
   EventModalPrefill,
   FolderItem,
@@ -57,6 +59,8 @@ import type {
   ToastTone,
   ToolExecutionResult,
   ToolLogEntry,
+  UndoActionPayload,
+  UndoToastState,
   UploadStep,
   VoiceExchange,
   VoiceMode,
@@ -71,6 +75,7 @@ export interface AppStateContextValue extends AppStateData {
     icon?: AppTab['icon'],
     params?: Record<string, unknown>
   ) => void;
+  goBack: () => void;
   switchTab: (tabId: string) => void;
   closeTab: (tabId?: string) => void;
   openNewTab: (initialRoute?: string) => AppTab;
@@ -85,8 +90,13 @@ export interface AppStateContextValue extends AppStateData {
   createFolder: (name: string, parentId: string | null, color?: string) => FolderItem;
   renameFolder: (folderId: string, newName: string) => void;
   deleteFolder: (folderId: string) => void;
+  deleteDocuments: (docIds: string[]) => void;
   moveFolder: (folderId: string, targetParentId: string | null) => boolean;
-  moveDocument: (docId: string, targetFolderId: string | null) => void;
+  moveDocument: (
+    docId: string,
+    targetFolderId: string | null,
+    options?: { silentToast?: boolean }
+  ) => void;
   createTag: (name: string, color: string) => TagItem;
   updateTag: (tagId: string, updates: Partial<Pick<TagItem, 'name' | 'color'>>) => void;
   deleteTag: (tagId: string) => void;
@@ -119,6 +129,15 @@ export interface AppStateContextValue extends AppStateData {
   openDocumentChat: (docId: string, options?: { fresh?: boolean }) => void;
   clearChatThread: (flowId: ChatFlowId) => void;
   clearDocumentChat: (docId: string) => void;
+  startNewChat: (flowId: ChatFlowId, docId?: string) => void;
+  openChatFromHistory: (historyId: string) => void;
+  toggleChatSource: (flowId: ChatFlowId, sourceId: string, docId?: string) => void;
+  saveChatSourceToArchive: (
+    source: ChatSourceItem,
+    targetFolderId: string | null,
+    context?: { flowId?: ChatFlowId; docId?: string }
+  ) => DocumentItem | null;
+  prepareTransientPcAttachment: (file: File) => Promise<DocumentItem | null>;
   appendVoiceTurnToChat: (flowId: ChatFlowId, role: 'user' | 'assistant', content: string) => void;
   appendVoiceTurnToDocumentChat: (docId: string, role: 'user' | 'assistant', content: string) => void;
   toggleSourceDocument: (flowId: ChatFlowId, docId: string) => void;
@@ -168,9 +187,12 @@ export interface AppStateContextValue extends AppStateData {
   askVoiceQuestion: (question: string) => void;
   toggleSpeakVoiceAnswer: () => void;
 
-  // Global Toast Notifications
+  // Global Toast & Undo Notifications
   showToast: (message: string, tone?: ToastTone) => void;
   dismissToast: (toastId: string) => void;
+  undoToast: UndoToastState | null;
+  executeUndo: () => void;
+  dismissUndoToast: () => void;
 
   // Agentic Layer & Debug Panel
   setAgentStatus: (status: AgentStatus) => void;
@@ -198,6 +220,7 @@ const ROUTE_META: Record<string, { title: string; icon: AppTab['icon'] }> = {
   '/chat/capire-contratto': { title: 'Capire il contratto', icon: 'chat' },
   '/chat/trovare-informazione': { title: 'Trovare un’informazione', icon: 'chat' },
   '/chat/verificare-documenti': { title: 'Verificare i documenti', icon: 'chat' },
+  '/chat/cronologia': { title: 'Cronologia chat', icon: 'chat' },
   '/voce': { title: 'Chat vocale', icon: 'voice' },
   '/voce-live': { title: 'House · Voce', icon: 'voice' },
 };
@@ -234,6 +257,20 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [sourceDocIds, setSourceDocIds] = useState<Record<ChatFlowId, string[]>>(
     INITIAL_SOURCE_DOC_IDS
   );
+  const [chatSources, setChatSources] = useState<Record<ChatFlowId, ChatSourceItem[]>>({
+    'capire-contratto': [],
+    'trovare-informazione': [],
+    'verificare-documenti': [],
+  });
+  const [documentChatSources, setDocumentChatSources] = useState<Record<string, ChatSourceItem[]>>(
+    {}
+  );
+  const [activeChatSessionId, setActiveChatSessionId] = useState<Record<ChatFlowId, string>>({
+    'capire-contratto': 'session-capire-contratto-init',
+    'trovare-informazione': 'session-trovare-informazione-init',
+    'verificare-documenti': 'session-verificare-documenti-init',
+  });
+  const [chatHistory, setChatHistory] = useState<ChatHistoryEntry[]>([]);
   const [isChatProcessing, setIsChatProcessing] = useState<boolean>(false);
   const [isChatStreaming, setIsChatStreaming] = useState<boolean>(false);
   const chatAbortControllerRef = useRef<AbortController | null>(null);
@@ -279,8 +316,76 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [wakeWordState, setWakeWordState] = useState<WakeWordState>('off');
   const [isMicGated, setMicGated] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+  const undoToastRef = useRef<UndoToastState | null>(null);
+  undoToastRef.current = undoToast;
   const [isAnalyzingUpload, setIsAnalyzingUpload] = useState<boolean>(false);
   const [lastUploadedDocumentId, setLastUploadedDocumentId] = useState<string | null>(null);
+
+  const dismissUndoToast = useCallback(() => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoToast(null);
+  }, []);
+
+  const triggerUndoToast = useCallback((message: string, payload: UndoActionPayload) => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    const next: UndoToastState = {
+      id: `undo-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      message,
+      durationMs: 5000,
+      payload,
+    };
+    setUndoToast(next);
+    undoTimerRef.current = window.setTimeout(() => {
+      undoTimerRef.current = null;
+      setUndoToast(null);
+    }, 5000);
+  }, []);
+
+  const executeUndo = useCallback(() => {
+    const current = undoToastRef.current;
+    if (!current) return;
+    dismissUndoToast();
+
+    const { payload } = current;
+    if (payload.kind === 'documents') {
+      setDocuments((prev) => {
+        const existingIds = new Set(prev.map((d) => d.id));
+        const restored = payload.documents.filter((d) => !existingIds.has(d.id));
+        return [...restored, ...prev];
+      });
+    } else if (payload.kind === 'folder') {
+      setFolders((prev) => {
+        const existingIds = new Set(prev.map((f) => f.id));
+        const restoredFolders = payload.folders.filter((f) => !existingIds.has(f.id));
+        return [...prev, ...restoredFolders];
+      });
+      setDocuments((prev) => {
+        const existingIds = new Set(prev.map((d) => d.id));
+        const restoredDocs = payload.documents.filter((d) => !existingIds.has(d.id));
+        return [...restoredDocs, ...prev];
+      });
+      setActiveFolderId(payload.previousActiveFolderId);
+    } else if (payload.kind === 'calendar-event') {
+      setEvents((prev) => {
+        if (prev.some((e) => e.id === payload.event.id)) return prev;
+        return [...prev, payload.event].sort((a, b) => {
+          const d = a.date.localeCompare(b.date);
+          if (d !== 0) return d;
+          if (a.isAllDay && !b.isAllDay) return -1;
+          if (!a.isAllDay && b.isAllDay) return 1;
+          return (a.startTime || '').localeCompare(b.startTime || '');
+        });
+      });
+    }
+  }, [dismissUndoToast]);
 
   const dismissToast = useCallback((toastId: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== toastId));
@@ -295,6 +400,30 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   // --- Navigation & Chrome Tab Actions ---
+  const tabHistoryRef = useRef<
+    Record<
+      string,
+      Array<{
+        route: string;
+        title: string;
+        icon: AppTab['icon'];
+        params?: Record<string, unknown>;
+      }>
+    >
+  >({});
+
+  const isValidFullScreenRoute = useCallback(
+    (route: string, docs: DocumentItem[]): boolean => {
+      if (route in ROUTE_META) return true;
+      if (route.startsWith('/chat/doc/')) {
+        const docId = route.slice('/chat/doc/'.length);
+        return Boolean(docId) && docs.some((d) => d.id === docId);
+      }
+      return false;
+    },
+    []
+  );
+
   const navigateTo = useCallback(
     (
       route: string,
@@ -318,6 +447,28 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setActiveTabId(fresh.id);
           return [fresh];
         }
+
+        const currentTab = prev.find((t) => t.id === activeTabId);
+        if (
+          currentTab &&
+          currentTab.route !== route &&
+          isValidFullScreenRoute(currentTab.route, stateRef.current.documents)
+        ) {
+          const stack = tabHistoryRef.current[currentTab.id] ?? [];
+          const last = stack[stack.length - 1];
+          if (!last || last.route !== currentTab.route) {
+            tabHistoryRef.current[currentTab.id] = [
+              ...stack.slice(-49),
+              {
+                route: currentTab.route,
+                title: currentTab.title,
+                icon: currentTab.icon,
+                params: currentTab.params,
+              },
+            ];
+          }
+        }
+
         return prev.map((t) =>
           t.id === activeTabId
             ? { ...t, title, route, icon, ...(params ? { params } : { params: undefined }) }
@@ -326,8 +477,57 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
       navigate(route);
     },
-    [activeTabId, navigate]
+    [activeTabId, isValidFullScreenRoute, navigate]
   );
+
+  const goBack = useCallback(() => {
+    const currentTab = stateRef.current.tabs.find((t) => t.id === activeTabId);
+    const currentRoutePath = currentTab?.route ?? location.pathname;
+    const docs = stateRef.current.documents;
+
+    const stack = currentTab ? [...(tabHistoryRef.current[currentTab.id] ?? [])] : [];
+    let target:
+      | {
+          route: string;
+          title: string;
+          icon: AppTab['icon'];
+          params?: Record<string, unknown>;
+        }
+      | undefined;
+
+    while (stack.length > 0) {
+      const candidate = stack.pop()!;
+      if (
+        candidate.route !== currentRoutePath &&
+        isValidFullScreenRoute(candidate.route, docs)
+      ) {
+        target = candidate;
+        break;
+      }
+    }
+
+    if (currentTab) {
+      tabHistoryRef.current[currentTab.id] = stack;
+    }
+
+    const fallback = { route: '/', title: 'Home', icon: 'home' as const };
+    const dest = target ?? fallback;
+
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === activeTabId
+          ? {
+              ...t,
+              title: dest.title,
+              route: dest.route,
+              icon: dest.icon,
+              params: 'params' in dest ? dest.params : undefined,
+            }
+          : t
+      )
+    );
+    navigate(dest.route);
+  }, [activeTabId, isValidFullScreenRoute, location.pathname, navigate]);
 
   const switchTab = useCallback(
     (tabId: string) => {
@@ -359,6 +559,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const closeTab = useCallback(
     (targetTabId?: string) => {
       const idToClose = targetTabId ?? activeTabId;
+      delete tabHistoryRef.current[idToClose];
       setTabs((prev) => {
         const idx = prev.findIndex((t) => t.id === idToClose);
         if (idx === -1) return prev;
@@ -461,19 +662,66 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (folderId: string) => {
       const target = folders.find((f) => f.id === folderId);
       if (!target) return;
+
+      // Recursively collect this folder and every nested descendant folder
+      const deletedFolderIds = new Set<string>([folderId]);
+      const queue: string[] = [folderId];
+      while (queue.length > 0) {
+        const currId = queue.shift()!;
+        for (const f of folders) {
+          if (f.parentId === currId && !deletedFolderIds.has(f.id)) {
+            deletedFolderIds.add(f.id);
+            queue.push(f.id);
+          }
+        }
+      }
+
+      const removedFolders = folders.filter((f) => deletedFolderIds.has(f.id));
+      const removedDocuments = documents.filter(
+        (d) => d.folderId !== null && deletedFolderIds.has(d.folderId)
+      );
+      const removedDocIds = new Set(removedDocuments.map((d) => d.id));
+      const previousActiveFolderId = activeFolderId;
       const fallbackParent = target.parentId ?? null;
-      setFolders((prev) =>
-        prev
-          .filter((f) => f.id !== folderId)
-          .map((f) => (f.parentId === folderId ? { ...f, parentId: fallbackParent } : f))
-      );
-      setDocuments((prev) =>
-        prev.map((d) => (d.folderId === folderId ? { ...d, folderId: fallbackParent } : d))
-      );
-      setActiveFolderId((curr) => (curr === folderId ? fallbackParent : curr));
-      showToast(`Cartella "${target.name}" eliminata`, 'info');
+
+      setFolders((prev) => prev.filter((f) => !deletedFolderIds.has(f.id)));
+      setDocuments((prev) => prev.filter((d) => !removedDocIds.has(d.id)));
+      setSelectedDocumentIds((prev) => prev.filter((id) => !removedDocIds.has(id)));
+      setSelectedDocumentId((curr) => (curr && removedDocIds.has(curr) ? null : curr));
+      setActiveFolderId((curr) => (curr && deletedFolderIds.has(curr) ? fallbackParent : curr));
+
+      triggerUndoToast(`Cartella "${target.name}" eliminata`, {
+        kind: 'folder',
+        folders: removedFolders,
+        documents: removedDocuments,
+        previousActiveFolderId,
+      });
     },
-    [folders, showToast]
+    [activeFolderId, documents, folders, triggerUndoToast]
+  );
+
+  const deleteDocuments = useCallback(
+    (docIds: string[]) => {
+      if (docIds.length === 0) return;
+      const idSet = new Set(docIds);
+      const removed = documents.filter((d) => idSet.has(d.id));
+      if (removed.length === 0) return;
+
+      setDocuments((prev) => prev.filter((d) => !idSet.has(d.id)));
+      setSelectedDocumentIds((prev) => prev.filter((id) => !idSet.has(id)));
+      setSelectedDocumentId((curr) => (curr && idSet.has(curr) ? null : curr));
+
+      triggerUndoToast(
+        removed.length === 1
+          ? `Documento "${removed[0].name}" eliminato`
+          : `${removed.length} documenti eliminati`,
+        {
+          kind: 'documents',
+          documents: removed,
+        }
+      );
+    },
+    [documents, triggerUndoToast]
   );
 
   const moveFolder = useCallback(
@@ -508,13 +756,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const moveDocument = useCallback(
-    (docId: string, targetFolderId: string | null) => {
+    (docId: string, targetFolderId: string | null, options?: { silentToast?: boolean }) => {
       const doc = documents.find((d) => d.id === docId);
+      if (doc && doc.folderId === targetFolderId) return;
       const dest = targetFolderId ? folders.find((f) => f.id === targetFolderId) : null;
       setDocuments((prev) =>
         prev.map((d) => (d.id === docId ? { ...d, folderId: targetFolderId } : d))
       );
-      if (doc) {
+      if (doc && !options?.silentToast) {
         showToast(
           `"${doc.name}" spostato in ${dest ? dest.name : 'Archivio'}`,
           'success'
@@ -791,6 +1040,91 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     addLiveEventRef.current('interrupted', 'Elaborazione risposta AI interrotta dall’utente');
   }, []);
 
+  const buildChatSourceFromDoc = useCallback(
+    (doc: DocumentItem, archiveDocs: DocumentItem[]): ChatSourceItem => {
+      const isInArchive = !doc.isTransient && archiveDocs.some((d) => d.id === doc.id);
+      return {
+        id: doc.id,
+        name: doc.name,
+        size: doc.size,
+        format: doc.format,
+        isInArchive,
+        docId: isInArchive ? doc.id : undefined,
+        isActive: true,
+        transientDoc: isInArchive ? undefined : doc,
+      };
+    },
+    []
+  );
+
+  const mergeChatSources = useCallback(
+    (existing: ChatSourceItem[], incoming: ChatSourceItem[]): ChatSourceItem[] => {
+      if (incoming.length === 0) return existing;
+      const result = [...existing];
+      for (const item of incoming) {
+        const matchIdx = result.findIndex(
+          (s) =>
+            s.id === item.id ||
+            (Boolean(item.docId) && s.docId === item.docId) ||
+            (!s.isInArchive && !item.isInArchive && s.name === item.name && s.size === item.size)
+        );
+        if (matchIdx >= 0) {
+          result[matchIdx] = { ...result[matchIdx], isActive: true };
+        } else {
+          result.push(item);
+        }
+      }
+      return result;
+    },
+    []
+  );
+
+  const upsertChatHistoryEntry = useCallback(
+    (entry: {
+      id: string;
+      flowId: ChatFlowId;
+      docId?: string;
+      messages: ChatMessage[];
+      sources: ChatSourceItem[];
+      titleOverride?: string;
+    }) => {
+      if (entry.messages.length === 0) return;
+      const firstUserMsg = entry.messages.find((m) => m.role === 'user');
+      const rawTitle =
+        entry.titleOverride ||
+        firstUserMsg?.content.trim() ||
+        'Conversazione';
+      const title = rawTitle.length > 44 ? `${rawTitle.slice(0, 44)}…` : rawTitle;
+      const nowDate = new Date();
+      const datePart = new Intl.DateTimeFormat('it-IT', {
+        day: '2-digit',
+        month: 'short',
+      }).format(nowDate);
+      const timePart = nowDate.toLocaleTimeString('it-IT', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const nowLabel = `${datePart} · ${timePart}`;
+
+      setChatHistory((prev) => {
+        const existing = prev.find((h) => h.id === entry.id);
+        const nextItem: ChatHistoryEntry = {
+          id: entry.id,
+          flowId: entry.flowId,
+          docId: entry.docId,
+          title: existing?.title && !entry.titleOverride ? existing.title : title,
+          createdAt: existing?.createdAt ?? nowLabel,
+          updatedAt: nowLabel,
+          messages: entry.messages,
+          sources: entry.sources,
+        };
+        const others = prev.filter((h) => h.id !== entry.id);
+        return [nextItem, ...others];
+      });
+    },
+    []
+  );
+
   // --- Chat Actions (Unified Text Agent powered by Gemini + shared Client Tools) ---
   const sendChatMessage = useCallback(
     (
@@ -825,20 +1159,51 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
 
       const resetThread = Boolean(options?.resetThread);
-      const historyBefore = resetThread ? [] : (stateRef.current.chatThreads[flowId] ?? []);
-      const passedDocs = options?.attachedDocs;
+      const prevMessages = stateRef.current.chatThreads[flowId] ?? [];
+      const prevSources = stateRef.current.chatSources[flowId] ?? [];
+      const prevSessionId = stateRef.current.activeChatSessionId[flowId];
 
-      let attachedDocIds = stateRef.current.sourceDocIds[flowId] ?? [];
-      if (passedDocs !== undefined) {
-        attachedDocIds = passedDocs.map((d) => d.id);
-        setSourceDocIds((prev) => ({
-          ...prev,
-          [flowId]: attachedDocIds,
-        }));
+      let sessionId = prevSessionId;
+      if (resetThread) {
+        if (prevMessages.length > 0) {
+          upsertChatHistoryEntry({
+            id: prevSessionId,
+            flowId,
+            messages: prevMessages,
+            sources: prevSources,
+          });
+        }
+        sessionId = `session-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        setActiveChatSessionId((prev) => ({ ...prev, [flowId]: sessionId }));
       }
 
+      const historyBefore = resetThread ? [] : prevMessages;
+      const passedDocs = options?.attachedDocs ?? [];
+      const baseSources = resetThread ? [] : prevSources;
+      const incomingSources = passedDocs.map((d) =>
+        buildChatSourceFromDoc(d, stateRef.current.documents)
+      );
+      const nextSources = mergeChatSources(baseSources, incomingSources);
+
+      setChatSources((prev) => ({
+        ...prev,
+        [flowId]: nextSources,
+      }));
+
+      const activeSourceIds = nextSources
+        .filter((s) => s.isActive)
+        .map((s) => s.docId ?? s.id);
+      setSourceDocIds((prev) => ({
+        ...prev,
+        [flowId]: activeSourceIds,
+      }));
+
+      const transientExtraDocs = nextSources
+        .filter((s) => s.isActive && s.transientDoc)
+        .map((s) => s.transientDoc!);
+
       const attachments =
-        passedDocs && passedDocs.length > 0
+        passedDocs.length > 0
           ? passedDocs.map((d) => ({
               id: d.id,
               name: d.name,
@@ -858,16 +1223,24 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         modality: 'text',
       };
 
+      const nextMessagesAfterUser = resetThread ? [userMsg] : [...prevMessages, userMsg];
       setChatThreads((prev) => ({
         ...prev,
-        [flowId]: resetThread ? [userMsg] : [...prev[flowId], userMsg],
+        [flowId]: nextMessagesAfterUser,
       }));
+      upsertChatHistoryEntry({
+        id: sessionId,
+        flowId,
+        messages: nextMessagesAfterUser,
+        sources: nextSources,
+      });
       setIsChatProcessing(true);
 
       void runTextAgent({
         prompt: trimmed,
         history: historyBefore,
-        attachedDocIds,
+        attachedDocIds: activeSourceIds,
+        extraDocs: transientExtraDocs,
         getState: () => stateRef.current,
         agentTools: agentToolsRef.current,
         executeTool: (toolName, args) => executeAgentToolRef.current(toolName, args),
@@ -954,6 +1327,25 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               }
               activeStreamFinalizeRef.current = null;
               setIsChatStreaming(false);
+
+              const completedAssistantMsg: ChatMessage = {
+                ...streamingMsg,
+                content: fullText,
+                isStreaming: false,
+                executedActions: reply.executedActions,
+                webCitations: reply.webCitations,
+                searchQueries: reply.searchQueries,
+                highlightDocId: reply.highlightDoc?.id,
+                highlightTitle: reply.highlightDoc?.excerptTitle,
+                highlightExcerpt:
+                  reply.highlightDoc?.highlightedClause || reply.highlightDoc?.excerptBody,
+              };
+              upsertChatHistoryEntry({
+                id: sessionId,
+                flowId,
+                messages: [...nextMessagesAfterUser, completedAssistantMsg],
+                sources: stateRef.current.chatSources[flowId] ?? nextSources,
+              });
             }
           }, 26);
 
@@ -967,7 +1359,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setIsChatStreaming(false);
         });
     },
-    []
+    [buildChatSourceFromDoc, mergeChatSources, upsertChatHistoryEntry]
   );
 
   const clearChatThread = useCallback(
@@ -1027,8 +1419,29 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
 
       const historyBefore = stateRef.current.documentChatThreads[docId] ?? [];
-      const extraIds = (extraAttachedDocs ?? []).map((d) => d.id);
-      const attachedDocIds = Array.from(new Set([docId, ...extraIds]));
+      const primaryDoc = stateRef.current.documents.find((d) => d.id === docId);
+      const existingDocSources = stateRef.current.documentChatSources[docId] ?? [];
+      const initialPrimarySource =
+        primaryDoc && existingDocSources.length === 0
+          ? [buildChatSourceFromDoc(primaryDoc, stateRef.current.documents)]
+          : existingDocSources;
+      const incomingExtraSources = (extraAttachedDocs ?? []).map((d) =>
+        buildChatSourceFromDoc(d, stateRef.current.documents)
+      );
+      const nextDocSources = mergeChatSources(initialPrimarySource, incomingExtraSources);
+
+      setDocumentChatSources((prev) => ({
+        ...prev,
+        [docId]: nextDocSources,
+      }));
+
+      const attachedDocIds = Array.from(
+        new Set([docId, ...nextDocSources.filter((s) => s.isActive).map((s) => s.docId ?? s.id)])
+      );
+      const transientExtraDocs = nextDocSources
+        .filter((s) => s.isActive && s.transientDoc)
+        .map((s) => s.transientDoc!);
+
       const attachments =
         extraAttachedDocs && extraAttachedDocs.length > 0
           ? extraAttachedDocs.map((d) => ({
@@ -1048,16 +1461,26 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         modality: 'text',
       };
 
+      const nextDocMessagesAfterUser = [...historyBefore, userMsg];
       setDocumentChatThreads((prev) => ({
         ...prev,
-        [docId]: [...(prev[docId] ?? []), userMsg],
+        [docId]: nextDocMessagesAfterUser,
       }));
+      upsertChatHistoryEntry({
+        id: `doc-session-${docId}`,
+        flowId: 'capire-contratto',
+        docId,
+        titleOverride: primaryDoc?.name,
+        messages: nextDocMessagesAfterUser,
+        sources: nextDocSources,
+      });
       setIsChatProcessing(true);
 
       void runTextAgent({
         prompt: trimmed,
         history: historyBefore,
         attachedDocIds,
+        extraDocs: transientExtraDocs,
         getState: () => stateRef.current,
         agentTools: agentToolsRef.current,
         executeTool: (toolName, args) => executeAgentToolRef.current(toolName, args),
@@ -1142,6 +1565,27 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               }
               activeStreamFinalizeRef.current = null;
               setIsChatStreaming(false);
+
+              const completedAssistantMsg: ChatMessage = {
+                ...streamingMsg,
+                content: fullText,
+                isStreaming: false,
+                executedActions: reply.executedActions,
+                webCitations: reply.webCitations,
+                searchQueries: reply.searchQueries,
+                highlightDocId: reply.highlightDoc?.id,
+                highlightTitle: reply.highlightDoc?.excerptTitle,
+                highlightExcerpt:
+                  reply.highlightDoc?.highlightedClause || reply.highlightDoc?.excerptBody,
+              };
+              upsertChatHistoryEntry({
+                id: `doc-session-${docId}`,
+                flowId: 'capire-contratto',
+                docId,
+                titleOverride: primaryDoc?.name,
+                messages: [...nextDocMessagesAfterUser, completedAssistantMsg],
+                sources: stateRef.current.documentChatSources[docId] ?? nextDocSources,
+              });
             }
           }, 26);
 
@@ -1155,7 +1599,335 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setIsChatStreaming(false);
         });
     },
+    [buildChatSourceFromDoc, mergeChatSources, upsertChatHistoryEntry]
+  );
+
+  const startNewChat = useCallback(
+    (flowId: ChatFlowId, docId?: string) => {
+      stopChatGeneration();
+
+      if (docId) {
+        const currentDocMessages = stateRef.current.documentChatThreads[docId] ?? [];
+        const currentDocSources = stateRef.current.documentChatSources[docId] ?? [];
+        const primaryDoc = stateRef.current.documents.find((d) => d.id === docId);
+        if (currentDocMessages.length > 0) {
+          upsertChatHistoryEntry({
+            id: `doc-session-${docId}-${Date.now()}`,
+            flowId: 'capire-contratto',
+            docId,
+            titleOverride: primaryDoc?.name,
+            messages: currentDocMessages,
+            sources:
+              currentDocSources.length > 0
+                ? currentDocSources
+                : primaryDoc
+                  ? [buildChatSourceFromDoc(primaryDoc, stateRef.current.documents)]
+                  : [],
+          });
+        }
+        setDocumentChatThreads((prev) => ({ ...prev, [docId]: [] }));
+        setDocumentChatSources((prev) => ({ ...prev, [docId]: [] }));
+
+        // Also open a completely fresh empty general chat
+        const prevGeneralMsgs = stateRef.current.chatThreads['trovare-informazione'] ?? [];
+        const prevGeneralSources = stateRef.current.chatSources['trovare-informazione'] ?? [];
+        if (prevGeneralMsgs.length > 0) {
+          upsertChatHistoryEntry({
+            id: stateRef.current.activeChatSessionId['trovare-informazione'],
+            flowId: 'trovare-informazione',
+            messages: prevGeneralMsgs,
+            sources: prevGeneralSources,
+          });
+        }
+        const freshSessionId = `session-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        setActiveChatSessionId((prev) => ({ ...prev, 'trovare-informazione': freshSessionId }));
+        setChatThreads((prev) => ({ ...prev, 'trovare-informazione': [] }));
+        setChatSources((prev) => ({ ...prev, 'trovare-informazione': [] }));
+        setSourceDocIds((prev) => ({ ...prev, 'trovare-informazione': [] }));
+        navigateTo('/chat/trovare-informazione', 'Nuova chat', 'chat');
+        return;
+      }
+
+      const currentMsgs = stateRef.current.chatThreads[flowId] ?? [];
+      const currentSources = stateRef.current.chatSources[flowId] ?? [];
+      if (currentMsgs.length > 0) {
+        upsertChatHistoryEntry({
+          id: stateRef.current.activeChatSessionId[flowId],
+          flowId,
+          messages: currentMsgs,
+          sources: currentSources,
+        });
+      }
+
+      const freshSessionId = `session-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setActiveChatSessionId((prev) => ({ ...prev, [flowId]: freshSessionId }));
+      setChatThreads((prev) => ({ ...prev, [flowId]: [] }));
+      setChatSources((prev) => ({ ...prev, [flowId]: [] }));
+      setSourceDocIds((prev) => ({ ...prev, [flowId]: [] }));
+      setTabs((prev) =>
+        prev.map((t) => (t.id === activeTabId ? { ...t, title: 'Nuova chat' } : t))
+      );
+    },
+    [activeTabId, buildChatSourceFromDoc, navigateTo, stopChatGeneration, upsertChatHistoryEntry]
+  );
+
+  const openChatFromHistory = useCallback(
+    (historyId: string) => {
+      const target = stateRef.current.chatHistory.find((h) => h.id === historyId);
+      if (!target) return;
+
+      stopChatGeneration();
+
+      // Sync isInArchive with live archive documents
+      const liveDocs = stateRef.current.documents;
+      const syncedSources = target.sources.map((s) => {
+        const archived = liveDocs.find((d) => d.id === (s.docId ?? s.id));
+        if (archived) {
+          return {
+            ...s,
+            id: archived.id,
+            docId: archived.id,
+            isInArchive: true,
+            transientDoc: undefined,
+          };
+        }
+        return s;
+      });
+
+      if (target.docId) {
+        setDocumentChatThreads((prev) => ({ ...prev, [target.docId!]: target.messages }));
+        setDocumentChatSources((prev) => ({ ...prev, [target.docId!]: syncedSources }));
+        navigateTo(`/chat/doc/${target.docId}`, target.title, 'chat');
+        return;
+      }
+
+      const targetFlow = target.flowId;
+      const currentSessionId = stateRef.current.activeChatSessionId[targetFlow];
+      const currentMsgs = stateRef.current.chatThreads[targetFlow] ?? [];
+      if (currentSessionId !== target.id && currentMsgs.length > 0) {
+        upsertChatHistoryEntry({
+          id: currentSessionId,
+          flowId: targetFlow,
+          messages: currentMsgs,
+          sources: stateRef.current.chatSources[targetFlow] ?? [],
+        });
+      }
+
+      setActiveChatSessionId((prev) => ({ ...prev, [targetFlow]: target.id }));
+      setChatThreads((prev) => ({ ...prev, [targetFlow]: target.messages }));
+      setChatSources((prev) => ({ ...prev, [targetFlow]: syncedSources }));
+      setSourceDocIds((prev) => ({
+        ...prev,
+        [targetFlow]: syncedSources.filter((s) => s.isActive).map((s) => s.docId ?? s.id),
+      }));
+      navigateTo(`/chat/${targetFlow}`, target.title, 'chat');
+    },
+    [navigateTo, stopChatGeneration, upsertChatHistoryEntry]
+  );
+
+  const toggleChatSource = useCallback(
+    (flowId: ChatFlowId, sourceId: string, docId?: string) => {
+      if (docId) {
+        setDocumentChatSources((prev) => {
+          const list = prev[docId] ?? [];
+          return {
+            ...prev,
+            [docId]: list.map((s) =>
+              s.id === sourceId ? { ...s, isActive: !s.isActive } : s
+            ),
+          };
+        });
+        return;
+      }
+
+      setChatSources((prev) => {
+        const list = prev[flowId] ?? [];
+        const updated = list.map((s) =>
+          s.id === sourceId ? { ...s, isActive: !s.isActive } : s
+        );
+        setSourceDocIds((prevIds) => ({
+          ...prevIds,
+          [flowId]: updated.filter((s) => s.isActive).map((s) => s.docId ?? s.id),
+        }));
+        return {
+          ...prev,
+          [flowId]: updated,
+        };
+      });
+    },
     []
+  );
+
+  const prepareTransientPcAttachment = useCallback(
+    async (file: File): Promise<DocumentItem | null> => {
+      if (!isSupportedUploadFile(file)) {
+        showToast(
+          `Formato non supportato (${file.name}). Usa PDF, immagini o TXT.`,
+          'warning'
+        );
+        return null;
+      }
+
+      const fileUrl = URL.createObjectURL(file);
+      const analyzed = await analyzeUploadedFile(file);
+      const todayFormatted = new Intl.DateTimeFormat('it-IT', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }).format(new Date());
+
+      return {
+        id: `pc-src-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: file.name,
+        format: analyzed.format,
+        size: analyzed.sizeLabel,
+        folderId: null,
+        property: analyzed.category,
+        updatedAt: todayFormatted,
+        archivedAt: new Date().toISOString().slice(0, 10),
+        expirationDate: analyzed.expiryDate,
+        tagIds: [],
+        isRecent: true,
+        isFavorite: false,
+        ocrApplied: true,
+        excerptTitle: analyzed.cleanTitle,
+        excerptBody: analyzed.extractedText || analyzed.summary,
+        highlightedClause: analyzed.expiryDate
+          ? `Scadenza rilevata: ${analyzed.expiryDate}`
+          : undefined,
+        status: 'ok',
+        tags: ['allegato-pc', analyzed.format.toLowerCase()],
+        fileUrl,
+        mimeType: file.type || undefined,
+        category: analyzed.category,
+        expiryDate: analyzed.expiryDate,
+        summary: analyzed.summary,
+        extractedText: analyzed.extractedText,
+        isUserUploaded: true,
+        isTransient: true,
+        rawFile: file,
+      };
+    },
+    [showToast]
+  );
+
+  const saveChatSourceToArchive = useCallback(
+    (
+      source: ChatSourceItem,
+      targetFolderId: string | null,
+      context?: { flowId?: ChatFlowId; docId?: string }
+    ): DocumentItem | null => {
+      const baseDoc = source.transientDoc;
+      const newDocId = `doc-local-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const todayFormatted = new Intl.DateTimeFormat('it-IT', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }).format(new Date());
+
+      const archivedDoc: DocumentItem = baseDoc
+        ? {
+            ...baseDoc,
+            id: newDocId,
+            folderId: targetFolderId,
+            isTransient: false,
+            rawFile: undefined,
+            updatedAt: todayFormatted,
+            archivedAt: new Date().toISOString().slice(0, 10),
+          }
+        : {
+            id: newDocId,
+            name: source.name,
+            format: source.format,
+            size: source.size,
+            folderId: targetFolderId,
+            property: 'Documento salvato da chat',
+            updatedAt: todayFormatted,
+            archivedAt: new Date().toISOString().slice(0, 10),
+            expirationDate: null,
+            tagIds: [],
+            isRecent: true,
+            isFavorite: false,
+            ocrApplied: true,
+            excerptTitle: source.name.replace(/\.[^.]+$/, ''),
+            excerptBody: `Documento ${source.name} salvato in Archivio dalla chat.`,
+            status: 'ok',
+            tags: ['caricato', source.format.toLowerCase()],
+            isUserUploaded: true,
+          };
+
+      setDocuments((prev) => [archivedDoc, ...prev]);
+      setLastUploadedDocumentId(newDocId);
+
+      const updateSourceList = (list: ChatSourceItem[]) =>
+        list.map((s) =>
+          s.id === source.id
+            ? {
+                ...s,
+                id: newDocId,
+                docId: newDocId,
+                isInArchive: true,
+                transientDoc: undefined,
+              }
+            : s
+        );
+
+      const updateMessageAttachments = (msgs: ChatMessage[]) =>
+        msgs.map((m) =>
+          m.attachments
+            ? {
+                ...m,
+                attachments: m.attachments.map((att) =>
+                  att.id === source.id ? { ...att, id: newDocId } : att
+                ),
+              }
+            : m
+        );
+
+      if (context?.flowId) {
+        const fId = context.flowId;
+        setChatSources((prev) => ({
+          ...prev,
+          [fId]: updateSourceList(prev[fId] ?? []),
+        }));
+        setSourceDocIds((prev) => ({
+          ...prev,
+          [fId]: (prev[fId] ?? []).map((id) => (id === source.id ? newDocId : id)),
+        }));
+        setChatThreads((prev) => ({
+          ...prev,
+          [fId]: updateMessageAttachments(prev[fId] ?? []),
+        }));
+      }
+
+      if (context?.docId) {
+        const dId = context.docId;
+        setDocumentChatSources((prev) => ({
+          ...prev,
+          [dId]: updateSourceList(prev[dId] ?? []),
+        }));
+        setDocumentChatThreads((prev) => ({
+          ...prev,
+          [dId]: updateMessageAttachments(prev[dId] ?? []),
+        }));
+      }
+
+      setChatHistory((prev) =>
+        prev.map((entry) => ({
+          ...entry,
+          sources: updateSourceList(entry.sources),
+          messages: updateMessageAttachments(entry.messages),
+        }))
+      );
+
+      const targetFolder = targetFolderId
+        ? stateRef.current.folders.find((f) => f.id === targetFolderId)
+        : null;
+      const destName = targetFolder ? targetFolder.name : 'Archivio';
+      showToast(`«${archivedDoc.name}» salvato in «${destName}»`, 'success');
+      return archivedDoc;
+    },
+    [showToast]
   );
 
   const toggleSourceDocument = useCallback(
@@ -1192,7 +1964,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           name: 'Allegati_Luca_Bianchi_CORRETTI.pdf',
           format: 'PDF',
           size: '2 MB',
-          folderId: 'folder-subentri',
+          folderId: 'folder-affitto',
           property: 'Casa in via Verdi',
           updatedAt: '14 Nov 2026',
           archivedAt: '2026-11-14',
@@ -1471,10 +2243,13 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setEditingEventId(null);
       setEventModalPrefill(null);
       if (target) {
-        showToast(`Evento eliminato: ${target.title}`, 'info');
+        triggerUndoToast(`Evento "${target.title}" eliminato`, {
+          kind: 'calendar-event',
+          event: target,
+        });
       }
     },
-    [events, showToast]
+    [events, triggerUndoToast]
   );
 
   // --- Upload & OCR Actions ---
@@ -1574,7 +2349,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         name: file.name,
         format: file.format,
         size: file.size,
-        folderId: activeFolderId ?? 'folder-verdi',
+        folderId: activeFolderId ?? 'folder-affitto',
         property: 'Casa in via Verdi',
         updatedAt: '14 Nov 2026',
         archivedAt: new Date().toISOString().slice(0, 10),
@@ -1683,34 +2458,34 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return;
     }
     const lower = trimmed.toLowerCase();
-    if (lower.includes('contratto') || lower.includes('affitto') || lower.includes('scad')) {
+    if (lower.includes('contratto') || lower.includes('affitto') || lower.includes('locaz')) {
       setVoiceExchange({
         question: trimmed,
         answer:
-          'Il contratto della casa in via Verdi scade il 31 dicembre 2027 e prevede un preavviso di almeno 6 mesi per disdetta o rinnovo.',
+          'Il contratto di Via Antonio Gramsci 114 decorre dal 1° gennaio 2027 al 31 dicembre 2030 (4+4), con canone di 1.150 euro più 150 euro di spese condominiali al mese e preavviso di 6 mesi.',
         summary: [
-          { id: 'vs-c1', label: 'Prossima scadenza: 31 dicembre 2027', docId: 'doc-contratto-matteo' },
-          { id: 'vs-c2', label: 'Preavviso richiesto: almeno 6 mesi', docId: 'doc-contratto-matteo' },
+          { id: 'vs-c1', label: 'Scadenza prima durata: 31 dicembre 2030', docId: 'doc-contratto-locazione' },
+          { id: 'vs-c2', label: 'Canone + spese: € 1.300/mese entro il 5', docId: 'doc-contratto-locazione' },
           {
             id: 'vs-c3',
-            label: 'Fonte: contratto, art. 3 – Durata e rinnovo',
-            docId: 'doc-contratto-matteo',
+            label: 'Preavviso disdetta: 6 mesi (entro 30 giugno 2030)',
+            docId: 'doc-contratto-locazione',
           },
         ],
       });
-    } else if (lower.includes('subentr') || lower.includes('luca')) {
+    } else if (lower.includes('cald') || lower.includes('manutenz') || lower.includes('fumi')) {
       setVoiceExchange({
         question: trimmed,
         answer:
-          'Per il subentro di Luca Bianchi risultano 2 problemi: il documento d’identità è scaduto il 10/10/2026 e manca la firma sulla delega.',
+          'La manutenzione della caldaia Vaillant del 4 dicembre 2026 ha avuto esito positivo (rendimento 97,8%). La prossima manutenzione ordinaria è prevista entro il 4 dicembre 2027.',
         summary: [
-          { id: 'vs-s1', label: 'Matteo Rossi: nessuna incongruenza', docId: 'doc-subentro-matteo' },
+          { id: 'vs-m1', label: 'Esito controllo: POSITIVO (97,8%)', docId: 'doc-manutenzione-caldaia' },
           {
-            id: 'vs-s2',
-            label: 'Luca Bianchi: documento scaduto (10/10/2026)',
-            docId: 'doc-allegati-luca',
+            id: 'vs-m2',
+            label: 'Prossima manutenzione: 04/12/2027',
+            docId: 'doc-manutenzione-caldaia',
           },
-          { id: 'vs-s3', label: 'Luca Bianchi: delega senza firma', docId: 'doc-allegati-luca' },
+          { id: 'vs-m3', label: 'Prossimo Bollino Blu: 04/12/2028', docId: 'doc-manutenzione-caldaia' },
         ],
       });
     } else {
@@ -1766,6 +2541,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       chatThreads,
       documentChatThreads,
       sourceDocIds,
+      chatSources,
+      documentChatSources,
+      activeChatSessionId,
+      chatHistory,
       isChatProcessing,
       calendarYear,
       calendarMonth,
@@ -1818,6 +2597,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       chatThreads,
       documentChatThreads,
       sourceDocIds,
+      chatSources,
+      documentChatSources,
+      activeChatSessionId,
+      chatHistory,
       isChatProcessing,
       calendarYear,
       calendarMonth,
@@ -1900,6 +2683,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }),
     [
       navigateTo,
+      goBack,
       switchTab,
       openNewTab,
       closeTab,
@@ -2003,6 +2787,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     () => ({
       ...stateData,
       navigateTo,
+      goBack,
       switchTab,
       closeTab,
       openNewTab,
@@ -2015,6 +2800,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       createFolder,
       renameFolder,
       deleteFolder,
+      deleteDocuments,
       moveFolder,
       moveDocument,
       createTag,
@@ -2042,6 +2828,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       openDocumentChat,
       clearChatThread,
       clearDocumentChat,
+      startNewChat,
+      openChatFromHistory,
+      toggleChatSource,
+      saveChatSourceToArchive,
+      prepareTransientPcAttachment,
       appendVoiceTurnToChat,
       appendVoiceTurnToDocumentChat,
       toggleSourceDocument,
@@ -2079,6 +2870,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       toggleSpeakVoiceAnswer,
       showToast,
       dismissToast,
+      undoToast,
+      executeUndo,
+      dismissUndoToast,
       setAgentStatus,
       toggleDebugDrawer,
       setDebugDrawerOpen: setIsDebugDrawerOpen,
@@ -2096,6 +2890,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [
       stateData,
       navigateTo,
+      goBack,
       switchTab,
       closeTab,
       openNewTab,
@@ -2107,6 +2902,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       createFolder,
       renameFolder,
       deleteFolder,
+      deleteDocuments,
       moveFolder,
       moveDocument,
       createTag,
@@ -2134,6 +2930,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       openDocumentChat,
       clearChatThread,
       clearDocumentChat,
+      startNewChat,
+      openChatFromHistory,
+      toggleChatSource,
+      saveChatSourceToArchive,
+      prepareTransientPcAttachment,
       appendVoiceTurnToChat,
       appendVoiceTurnToDocumentChat,
       toggleSourceDocument,
@@ -2163,6 +2964,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       toggleSpeakVoiceAnswer,
       showToast,
       dismissToast,
+      undoToast,
+      executeUndo,
+      dismissUndoToast,
       toggleDebugDrawer,
       clearToolHistory,
       addLiveEvent,

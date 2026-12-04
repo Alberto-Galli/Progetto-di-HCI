@@ -6,6 +6,7 @@ import { NewEventModal } from './NewEventModal';
 import { FilePickerModal } from './FilePickerModal';
 import { AgentDebugDrawer } from './AgentDebugDrawer';
 import { ToastContainer } from './ToastContainer';
+import { UndoToast } from './UndoToast';
 import { GlobalDropOverlay } from './GlobalDropOverlay';
 import { ShareDocumentModal } from './ShareDocumentModal';
 import { VoiceCaptionsOverlay } from './VoiceCaptionsOverlay';
@@ -34,6 +35,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       <FilePickerModal />
       <ShareDocumentModal />
       <ToastContainer />
+      <UndoToast />
       <GlobalDropOverlay />
       <VoiceCaptionsOverlay />
       <AgentDebugDrawer />

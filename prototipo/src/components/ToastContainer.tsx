@@ -19,13 +19,15 @@ const TONE_STYLES: Record<ToastTone, { container: string; icon: React.ReactNode 
 };
 
 export const ToastContainer: React.FC = () => {
-  const { toasts, dismissToast } = useAppState();
+  const { toasts, dismissToast, undoToast } = useAppState();
 
   if (toasts.length === 0) return null;
 
   return (
     <div
-      className="fixed bottom-4 left-4 z-50 flex flex-col gap-2 max-w-[360px] pointer-events-none"
+      className={`fixed left-4 z-50 flex flex-col gap-2 max-w-[360px] pointer-events-none transition-all ${
+        undoToast ? 'bottom-[78px]' : 'bottom-4'
+      }`}
       aria-live="polite"
     >
       {toasts.map((toast) => {

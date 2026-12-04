@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -13,16 +13,14 @@ import {
   ExternalLink,
   Sparkles,
   Mic,
-  MessageSquarePlus,
-  MessageSquare,
   SquarePen,
-  CalendarDays,
-  FolderOpen,
+  History,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
 import { PromptBar } from '../components/PromptBar';
-import type { ChatFlowId, DocumentItem } from '../types/app';
+import { HomeUploadModal } from '../components/HomeUploadModal';
+import type { ChatFlowId, ChatSourceItem, DocumentItem } from '../types/app';
 
 const FLOW_LABELS: Record<ChatFlowId, string> = {
   'capire-contratto': 'Capire il contratto',
@@ -73,29 +71,61 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
   const {
     chatThreads,
     documentChatThreads,
+    chatSources,
+    documentChatSources,
+    activeChatSessionId,
+    chatHistory,
     documents,
-    sourceDocIds,
     isChatProcessing,
     sendChatMessage,
     sendDocumentChatMessage,
-    openDocumentChat,
-    clearChatThread,
-    clearDocumentChat,
-    toggleSourceDocument,
+    startNewChat,
+    toggleChatSource,
+    saveChatSourceToArchive,
     openDocumentModal,
     navigateTo,
-    resetUploadFlow,
+    goBack,
     showToast,
   } = useAppState();
 
   const { isTtsSpeaking, ttsSourceId, speakText, stopSpeaking, startVoiceSession } =
     useVoiceAgentContext();
 
+  const [sourcePendingArchive, setSourcePendingArchive] = useState<ChatSourceItem | null>(null);
+  const [recentlyArchivedIds, setRecentlyArchivedIds] = useState<string[]>([]);
+
   const activeDoc = docId ? documents.find((d) => d.id === docId) ?? null : null;
   const messages = docId ? (documentChatThreads[docId] ?? []) : chatThreads[flowId];
-  const activeSources = docId ? [docId] : sourceDocIds[flowId];
-  const showSourceSidebar =
-    Boolean(docId) || flowId !== 'trovare-informazione' || activeSources.length > 0;
+
+  const currentSources: ChatSourceItem[] = useMemo(() => {
+    if (docId) {
+      const stored = documentChatSources[docId] ?? [];
+      if (stored.length > 0) return stored;
+      if (activeDoc) {
+        return [
+          {
+            id: activeDoc.id,
+            name: activeDoc.name,
+            size: activeDoc.size,
+            format: activeDoc.format,
+            isInArchive: true,
+            docId: activeDoc.id,
+            isActive: true,
+          },
+        ];
+      }
+      return [];
+    }
+    return chatSources[flowId] ?? [];
+  }, [activeDoc, chatSources, docId, documentChatSources, flowId]);
+
+  const activeSessionKey = docId ? `doc-session-${docId}` : activeChatSessionId[flowId];
+  const activeHistoryEntry = chatHistory.find((h) => h.id === activeSessionKey);
+  const headerTitle = activeDoc
+    ? activeDoc.name
+    : messages.length === 0
+      ? 'Nuova chat'
+      : activeHistoryEntry?.title || FLOW_LABELS[flowId];
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const handleSend = (text: string, attachedDocs: DocumentItem[] = []) => {
@@ -113,9 +143,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
 
   const handleActivateLiveVoice = () => {
     const chatTitle = activeDoc ? activeDoc.name : FLOW_LABELS[flowId];
-    const attachedDocNames = documents
-      .filter((d) => activeSources.includes(d.id))
-      .map((d) => d.name);
+    const attachedDocNames = currentSources.filter((s) => s.isActive).map((s) => s.name);
 
     navigateTo('/voce-live', `Voce · ${chatTitle}`, 'voice');
     void startVoiceSession({
@@ -134,11 +162,30 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
   };
 
   const handleStartFreshChat = () => {
-    if (docId) {
-      clearDocumentChat(docId);
-    } else {
-      clearChatThread(flowId);
+    startNewChat(flowId, docId);
+  };
+
+  const handleOpenChatHistory = () => {
+    navigateTo('/chat/cronologia', 'Cronologia chat', 'chat', {
+      returnRoute: location.pathname,
+      flowId,
+      docId,
+    });
+  };
+
+  const handleConfirmSaveSourceToArchive = (targetFolderId: string | null) => {
+    if (!sourcePendingArchive) return;
+    const saved = saveChatSourceToArchive(sourcePendingArchive, targetFolderId, {
+      flowId: docId ? undefined : flowId,
+      docId,
+    });
+    if (saved) {
+      setRecentlyArchivedIds((prev) => [...prev, saved.id]);
+      window.setTimeout(() => {
+        setRecentlyArchivedIds((prev) => prev.filter((id) => id !== saved.id));
+      }, 2200);
     }
+    setSourcePendingArchive(null);
   };
 
   useEffect(() => {
@@ -154,20 +201,21 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => navigateTo('/', 'Home', 'home')}
+            onClick={goBack}
             className="w-8 h-7 rounded-full border border-[#616161] flex items-center justify-center text-[#616161] hover:bg-[#f5f5f5] transition-colors cursor-pointer"
-            title="Torna alla Home"
+            title="Indietro"
+            aria-label="Torna indietro"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
 
           <div className="h-[34px] px-3.5 rounded-[12px] border-2 border-[#191919]/10 flex items-center gap-2 text-[15px] text-[#191919]/80 font-normal max-w-[320px]">
             {activeDoc && <FileText className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />}
-            <span className="truncate">{activeDoc ? activeDoc.name : FLOW_LABELS[flowId]}</span>
+            <span className="truncate">{headerTitle}</span>
           </div>
         </div>
 
-        {/* Top-Right: 3 Icon-Only Quick Action Buttons (Nuova chat, Calendario, Archivio) */}
+        {/* Top-Right: ONLY 2 Icon-Only Quick Action Buttons (Nuova chat, Cronologia chat) */}
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
@@ -181,22 +229,12 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
 
           <button
             type="button"
-            onClick={() => navigateTo('/calendario', 'Calendario', 'calendar')}
+            onClick={handleOpenChatHistory}
             className="w-9 h-9 rounded-full bg-[#f5f7f6] hover:bg-[#e8eeeb] border border-[#e4e9e7] flex items-center justify-center text-[#0f6b52] cursor-pointer transition-colors"
-            title="Calendario"
-            aria-label="Calendario"
+            title="Cronologia chat"
+            aria-label="Cronologia chat"
           >
-            <CalendarDays className="w-[17px] h-[17px]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigateTo('/library', 'Archivio', 'library')}
-            className="w-9 h-9 rounded-full bg-[#f5f7f6] hover:bg-[#e8eeeb] border border-[#e4e9e7] flex items-center justify-center text-[#0f6b52] cursor-pointer transition-colors"
-            title="Archivio documenti"
-            aria-label="Archivio documenti"
-          >
-            <FolderOpen className="w-[17px] h-[17px]" />
+            <History className="w-[17px] h-[17px]" />
           </button>
         </div>
       </div>
@@ -205,22 +243,22 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
       <div className="flex-1 flex min-h-0 relative">
         <div ref={scrollRef} className="flex-1 overflow-y-auto px-6 pb-28 pt-4">
           <div className="max-w-[750px] mx-auto space-y-7">
-            {/* Clean empty state: start a new chat or resume an existing session chat for any document */}
+            {/* Clean empty state for a brand new chat */}
             {messages.length === 0 && !isChatProcessing && (
-              <div className="py-8 space-y-6">
-                <div className="space-y-1.5">
+              <div className="py-16 flex flex-col items-center text-center space-y-5">
+                <div className="space-y-1.5 max-w-[480px]">
                   <h2 className="text-[26px] font-semibold text-[#141414]">
-                    {activeDoc ? `Chat su ${activeDoc.name}` : FLOW_LABELS[flowId]}
+                    {activeDoc ? `Chat su ${activeDoc.name}` : 'Nuova chat'}
                   </h2>
-                  <p className="text-[15px] text-[#616161]">
+                  <p className="text-[15px] text-[#6b7270]">
                     {activeDoc
                       ? 'Scrivi qui sotto una domanda su questo documento oppure scegli uno spunto rapido.'
-                      : 'Seleziona un documento per aprire una nuova chat dedicata o continuare una conversazione già avviata in questa sessione.'}
+                      : 'Scrivi un messaggio qui sotto o allega documenti dall’Archivio o dal tuo PC per iniziare.'}
                   </p>
                 </div>
 
-                {activeDoc ? (
-                  <div className="flex flex-wrap gap-2">
+                {activeDoc && (
+                  <div className="flex flex-wrap justify-center gap-2">
                     {[
                       'Riassumimi i punti principali di questo documento',
                       'Quali sono le scadenze o gli obblighi indicati?',
@@ -236,68 +274,6 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
                         {promptText}
                       </button>
                     ))}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {documents.map((doc) => {
-                      const existingCount = documentChatThreads[doc.id]?.length ?? 0;
-                      const hasExisting = existingCount > 0;
-                      return (
-                        <div
-                          key={doc.id}
-                          className="rounded-[20px] bg-[#f7f7f7] border border-[#ececec] p-4 flex flex-col justify-between gap-3"
-                        >
-                          <div className="flex items-start gap-2.5 min-w-0">
-                            <div className="w-9 h-9 rounded-[11px] bg-white flex items-center justify-center shrink-0 border border-[#ececec]">
-                              <FileText className="w-4 h-4 text-[#0f6b52]" />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-[14px] font-semibold text-[#141414] truncate">
-                                {doc.name}
-                              </p>
-                              <p className="text-[12px] text-[#616161] truncate">
-                                {doc.property} · {doc.format}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => openDocumentChat(doc.id)}
-                              className={`flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-full text-[12.5px] font-semibold cursor-pointer transition-colors ${
-                                hasExisting
-                                  ? 'bg-[#0f6b52] text-white'
-                                  : 'bg-white border border-[#dcdcdc] hover:bg-[#def0e5] hover:border-[#28b28d]/40 text-[#141414] hover:text-[#0f6b52]'
-                              }`}
-                            >
-                              {hasExisting ? (
-                                <>
-                                  <MessageSquare className="w-3.5 h-3.5" />
-                                  Continua chat ({existingCount})
-                                </>
-                              ) : (
-                                <>
-                                  <MessageSquarePlus className="w-3.5 h-3.5" />
-                                  Nuova chat
-                                </>
-                              )}
-                            </button>
-
-                            {hasExisting && (
-                              <button
-                                type="button"
-                                onClick={() => openDocumentChat(doc.id, { fresh: true })}
-                                className="h-8 px-3 rounded-full bg-white border border-[#dcdcdc] hover:bg-[#f0f0f0] text-[12px] font-semibold text-[#616161] cursor-pointer"
-                                title="Apri una nuova chat vuota su questo documento"
-                              >
-                                + Nuova
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
                   </div>
                 )}
               </div>
@@ -317,8 +293,13 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
                               const found =
                                 (att.id && documents.find((d) => d.id === att.id)) ||
                                 documents.find((d) => d.name === att.name);
+                              const foundSource =
+                                (att.id && currentSources.find((s) => s.id === att.id)) ||
+                                currentSources.find((s) => s.name === att.name);
                               if (found) {
                                 openDocumentModal(found.id);
+                              } else if (foundSource) {
+                                openDocumentModal(foundSource.docId ?? foundSource.id);
                               } else {
                                 showToast(`Anteprima di ${att.name} non disponibile`, 'info');
                               }
@@ -542,66 +523,84 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
           </div>
         </div>
 
-        {/* Right Source Sidebar (matching Figma 27:1019 & 27:1874) */}
-        {showSourceSidebar && (
-          <aside className="hidden lg:block w-[300px] shrink-0 pr-5 pt-4">
-            <div className="bg-[#f7f7f7] rounded-[16px] p-2.5 space-y-2">
+        {/* Right Source Sidebar: accumulates all documents attached in this conversation */}
+        {currentSources.length > 0 && (
+          <aside className="hidden lg:block w-[310px] shrink-0 pr-5 pt-4">
+            <div className="bg-[#f7f7f7] rounded-[16px] p-2.5 space-y-2 border border-[#ecefef]">
               <div className="flex items-center justify-between px-1.5 py-0.5">
-                <span className="text-[15px] font-medium text-black">Source</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetUploadFlow();
-                    navigateTo('/carica', 'Caricare documenti', 'upload');
-                  }}
-                  className="w-7 h-7 rounded-full hover:bg-[#e5e5e5] flex items-center justify-center text-[#191919] cursor-pointer"
-                  title="Aggiungi sorgente"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
+                <span className="text-[14.5px] font-semibold text-[#141414]">
+                  Sources ({currentSources.length})
+                </span>
               </div>
 
               <div className="space-y-1.5">
-                {documents
-                  .filter((d) =>
-                    docId
-                      ? d.id === docId
-                      : flowId === 'capire-contratto'
-                        ? d.id === 'doc-contratto-matteo' || activeSources.includes(d.id)
-                        : flowId === 'verificare-documenti'
-                          ? d.folderId === 'folder-subentri' || activeSources.includes(d.id)
-                          : activeSources.includes(d.id)
-                  )
-                  .map((doc) => {
-                    const isChecked = activeSources.includes(doc.id);
-                    return (
-                      <div
-                        key={doc.id}
-                        className="bg-[#e3e3e3] hover:bg-[#dcdcdc] rounded-[8px] px-2 py-1.5 flex items-center justify-between gap-2 transition-colors"
+                {currentSources.map((source) => {
+                  const targetDocId = source.docId ?? source.id;
+                  const isInArchive =
+                    source.isInArchive || documents.some((d) => d.id === targetDocId);
+                  const justArchived = recentlyArchivedIds.includes(targetDocId);
+
+                  return (
+                    <div
+                      key={source.id}
+                      className="bg-[#e9eceb] hover:bg-[#e1e6e4] rounded-[10px] px-2.5 py-2 flex items-center justify-between gap-2 transition-colors"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openDocumentModal(targetDocId)}
+                        className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                        title={`Apri ${source.name}`}
                       >
+                        <FileText className="w-3.5 h-3.5 text-[#d13b3b] shrink-0" />
+                        <div className="min-w-0">
+                          <span className="block text-[12.5px] font-medium text-[#141414] truncate">
+                            {source.name}
+                          </span>
+                          {!isInArchive && (
+                            <span className="block text-[10.5px] text-[#6b7270]">
+                              Allegato da PC
+                            </span>
+                          )}
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {!isInArchive ? (
+                          <button
+                            type="button"
+                            onClick={() => setSourcePendingArchive(source)}
+                            className="w-6 h-6 rounded-full bg-white hover:bg-[#0f6b52] text-[#0f6b52] hover:text-white border border-[#cde0d7] flex items-center justify-center transition-colors cursor-pointer"
+                            title="Salva in Archivio"
+                            aria-label={`Salva ${source.name} in Archivio`}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        ) : justArchived ? (
+                          <span
+                            className="w-6 h-6 rounded-full bg-[#def0e5] text-[#0f6b52] flex items-center justify-center"
+                            title="Salvato in Archivio"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </span>
+                        ) : null}
+
                         <button
                           type="button"
-                          onClick={() => openDocumentModal(doc.id)}
-                          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                          onClick={() => toggleChatSource(flowId, source.id, docId)}
+                          className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer"
+                          title={source.isActive ? 'Disattiva sorgente' : 'Attiva sorgente'}
+                          aria-label={source.isActive ? 'Disattiva sorgente' : 'Attiva sorgente'}
                         >
-                          <FileText className="w-3.5 h-3.5 text-[#d13b3b] shrink-0" />
-                          <span className="text-[12px] text-black truncate">{doc.name}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => toggleSourceDocument(flowId, doc.id)}
-                          className="shrink-0 cursor-pointer"
-                          title={isChecked ? 'Disattiva sorgente' : 'Attiva sorgente'}
-                        >
-                          {isChecked ? (
+                          {source.isActive ? (
                             <CheckCircle2 className="w-4 h-4 text-[#28b28d]" />
                           ) : (
                             <Circle className="w-4 h-4 text-[#999]" />
                           )}
                         </button>
                       </div>
-                    );
-                  })}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </aside>
@@ -616,6 +615,16 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
           onActivateLiveVoice={handleActivateLiveVoice}
         />
       </div>
+
+      {/* Save PC Source to Archive Modal (reuses exact same destination folder modal as Home upload) */}
+      {sourcePendingArchive && (
+        <HomeUploadModal
+          sourceItem={sourcePendingArchive}
+          onConfirmSourceSave={handleConfirmSaveSourceToArchive}
+          onCancel={() => setSourcePendingArchive(null)}
+          onCompleted={() => setSourcePendingArchive(null)}
+        />
+      )}
     </div>
   );
 };

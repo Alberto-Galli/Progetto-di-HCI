@@ -302,7 +302,7 @@ export const CalendarPage: React.FC = () => {
     goToTodayMonth,
     openEventModal,
     openEditEventModal,
-    navigateTo,
+    goBack,
   } = useAppState();
 
   const weekScrollRef = useRef<HTMLDivElement | null>(null);
@@ -416,9 +416,9 @@ export const CalendarPage: React.FC = () => {
         <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
           <button
             type="button"
-            onClick={() => navigateTo('/', 'Home', 'home')}
+            onClick={goBack}
             className="w-8 h-8 rounded-full border border-[#dce2df] flex items-center justify-center text-[#4a524f] hover:bg-[#f4f6f5] transition-colors cursor-pointer shrink-0"
-            title="Torna alla Home"
+            title="Indietro"
             aria-label="Torna indietro"
           >
             <ArrowLeft className="w-4 h-4" />

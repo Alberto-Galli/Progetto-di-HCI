@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { CalendarDays, FolderOpen, Upload } from 'lucide-react';
+import { CalendarDays, FolderOpen, History, Upload } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
 import { PromptBar } from '../components/PromptBar';
@@ -109,6 +109,17 @@ export const HomePage: React.FC = () => {
               <Upload className="w-4 h-4" />
             </span>
             <span className="text-[14px] font-medium">Upload documenti</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateTo('/chat/cronologia', 'Cronologia chat', 'chat')}
+            className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-[#f7f8f8] hover:bg-[#edf5f1] border border-[#e7eae9] hover:border-[#28b28d]/40 text-[#1c1c1c] shadow-[0_1px_3px_rgba(0,0,0,0.03)] cursor-pointer"
+          >
+            <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">
+              <History className="w-4 h-4" />
+            </span>
+            <span className="text-[14px] font-medium">Cronologia chat</span>
           </button>
         </nav>
       </div>

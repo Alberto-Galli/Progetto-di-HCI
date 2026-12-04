@@ -23,7 +23,7 @@ const QUICK_VOICE_CHIPS = [
 ];
 
 export const VoiceLivePage: React.FC = () => {
-  const { navigateTo, liveError, setLiveError } = useAppState();
+  const { navigateTo, goBack, liveError, setLiveError } = useAppState();
   const {
     agentStatus,
     isSpeaking,
@@ -56,9 +56,9 @@ export const VoiceLivePage: React.FC = () => {
         ? 'Dì «House» oppure premi Ferma per interrompere.'
         : 'Avvia l’ascolto live oppure scegli una richiesta rapida qui sotto.';
 
-  const handleBackHome = () => {
+  const handleBack = () => {
     void stopVoiceSession();
-    navigateTo('/', 'Home', 'home');
+    goBack();
   };
 
   return (
@@ -67,12 +67,13 @@ export const VoiceLivePage: React.FC = () => {
       <div className="flex items-center justify-between shrink-0">
         <button
           type="button"
-          onClick={handleBackHome}
+          onClick={handleBack}
           className="inline-flex items-center gap-2 h-9 px-3.5 rounded-full bg-white border border-[#e3e7e5] hover:bg-[#f4f6f5] text-[13.5px] font-medium text-[#333333] cursor-pointer shadow-xs"
-          title="Torna alla Home"
+          title="Indietro"
+          aria-label="Torna indietro"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Home</span>
+          <span>Indietro</span>
         </button>
 
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/90 border border-[#e3e7e5] text-[12.5px] font-medium text-[#4b5551]">

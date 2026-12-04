@@ -9,6 +9,8 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
 ```text
 ├── index.html                        # Entry HTML + Google Fonts (Inter, Pacifico, Merriweather, Caveat)
 ├── vite.config.ts                    # Vite + React + @tailwindcss/vite
+├── public/
+│   └── documents/                    # PDF reali serviti staticamente (affitto, bolletta luce, manutenzione caldaia)
 ├── api/
 │   └── chat.ts                       # Vercel Serverless Function per agente testuale (usa GEMINI_API_KEY server-side)
 ├── ARCHITECTURE.md                   # Questa documentazione
@@ -37,7 +39,7 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
     │   ├── ChromeTabBar.tsx          # Tab bar stile Google Chrome (curve concave, shrink, D&D, Alt+T/W)
     │   ├── ChatInputBar.tsx          # Barra flottante "Ask anything..." per le schermate chat interne
     │   ├── PromptBar.tsx             # Barra comandi condivisa Home/Chat/Calendario (max 5 righe, popover + verso l'alto, allegati multipli, dettatura STT verde, stop neutro in elaborazione AI)
-    │   ├── FloatingHousePrompt.tsx   # Pillola "House" (Pacifico) in basso nel Calendario che si espande su hover in PromptBar con persistenza durante la scrittura
+    │   ├── FloatingHousePrompt.tsx   # Pillola "House" (Pacifico) in basso in Calendario e Archivio che si espande su hover-intent (300ms) in PromptBar con persistenza durante la scrittura
     │   ├── VoiceCaptionsOverlay.tsx  # Barra sottotitoli live (Captions), stato HCI e chip suggeriti contestuali
     │   ├── DocumentPreviewModal.tsx  # Modale dettaglio documento (Overview + Documento completo, barra superiore Ascolta/Condividi/Stampa)
     │   ├── DocumentTypeIcon.tsx      # Iconografia tipo file (Contratti/Legali con sigillo, Documenti d'Identità, Generici stile Docs)
@@ -49,12 +51,15 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
     │   ├── FileDropZone.tsx          # Dropzone riutilizzabile drag & drop + selettore file (.pdf, img, .txt)
     │   ├── GlobalDropOverlay.tsx     # Listener dragover/drop globale (isolato dal D&D interno archivio/tab)
     │   ├── ToastContainer.tsx        # Notifiche toast globali per azioni in-page (UI e tool vocali)
+    │   ├── UndoToast.tsx             # Toast Undo globale in basso a sinistra (5s con barra decrescente) per documenti, cartelle ricorsive ed eventi calendario
+    │   ├── HoldToDeleteButton.tsx    # Pulsante distruttivo con pressione prolungata 3 secondi e barra di riempimento progressiva
     │   └── AgentDebugDrawer.tsx      # Pannello debug (Ctrl+Shift+D): Context JSON, Tools, Log
     └── pages/
         ├── HomePage.tsx              # Homepage Housedoc centrata (intestazione, 3 pulsanti rapidi, HomePromptBar a ~3/4)
         ├── LibraryPage.tsx           # Archivio a 5 livelli (Breadcrumb, Controlli, Ricerca centrata, Cartelle compatte, Documenti con stella e barra contestuale)
         ├── CalendarPage.tsx          # Calendario Settimana (scroll 8 AM) / Mese + sidebar "In programma" virtualizzata
-        ├── ChatFlowPage.tsx          # Percorsi chat AI con PromptBar unificata, 3 icone rapide in alto a destra (Nuova chat, Calendario, Archivio) e sidebar Source
+        ├── ChatFlowPage.tsx          # Percorsi chat AI con PromptBar unificata, 2 icone in alto a destra (Nuova chat, Cronologia chat) e sidebar Sources con accumulo e salvataggio + da PC
+        ├── ChatHistoryPage.tsx       # Schermata dedicata Cronologia chat (/chat/cronologia) con container centrale scorrevole su più righe
         ├── UploadPage.tsx            # Flusso caricamento + scelta OCR + verifica/correzione manuale
         ├── VoiceChatPage.tsx         # Chat vocale (ascolto, risposta "In breve", riproduzione)
         └── VoiceLivePage.tsx         # Schermata dedicata modalità vocale espansa (/voce-live) reattiva a micVolume
@@ -73,6 +78,7 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
 | `/chat/capire-contratto` | `ChatFlowPage` | Analisi clausole contratto con sidebar `Source` |
 | `/chat/trovare-informazione` | `ChatFlowPage` | Domande sui documenti con card estratto evidenziato e pulsante `Open file` |
 | `/chat/verificare-documenti` | `ChatFlowPage` | Verifica incrociata documenti subentro (Matteo Rossi / Luca Bianchi) + riverifica |
+| `/chat/cronologia` | `ChatHistoryPage` | Schermata dedicata alla cronologia delle chat con container centrale scorrevole e riapertura conversazioni con relative sources |
 | `/voce` | `VoiceChatPage` | Interfaccia vocale (`Parla, ti ascolto`, risposta con card `In breve`, riproduzione) |
 | `/voce-live` | `VoiceLivePage` | Modalità vocale live espansa centrata con visualizzatore reattivo al `micVolume` e trascrizione live |
 

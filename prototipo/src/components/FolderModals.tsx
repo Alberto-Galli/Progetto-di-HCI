@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Folder, FolderPlus, FolderInput, Trash2 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { COLOR_PRESETS } from '../data/mockData';
+import { HoldToDeleteButton } from './HoldToDeleteButton';
 import type { FolderItem } from '../types/app';
 
 export type FolderModalState =
@@ -282,9 +283,9 @@ export const FolderModals: React.FC<FolderModalsProps> = ({ modal, onClose }) =>
               <h3 className="text-[20px] font-semibold">Elimina cartella</h3>
             </div>
             <p className="text-[14.5px] text-[#444] leading-relaxed">
-              Vuoi eliminare la cartella <strong>{modal.folder.name}</strong>? I documenti e le
-              sottocartelle al suo interno non andranno persi: verranno spostati nella cartella
-              superiore.
+              Eliminando la cartella <strong>{modal.folder.name}</strong> verranno eliminati anche
+              tutti i documenti e le sottocartelle al suo interno. Potrai comunque annullare
+              l’operazione entro 5 secondi.
             </p>
             <div className="flex justify-end gap-2.5 pt-2">
               <button
@@ -294,16 +295,15 @@ export const FolderModals: React.FC<FolderModalsProps> = ({ modal, onClose }) =>
               >
                 Annulla
               </button>
-              <button
-                type="button"
-                onClick={() => {
+              <HoldToDeleteButton
+                variant="modal"
+                durationMs={3000}
+                idleLabel="Elimina (tieni 3s)"
+                onComplete={() => {
                   deleteFolder(modal.folder.id);
                   onClose();
                 }}
-                className="h-10 px-6 rounded-full bg-red-600 text-white text-[14px] font-semibold cursor-pointer"
-              >
-                Elimina
-              </button>
+              />
             </div>
           </div>
         )}

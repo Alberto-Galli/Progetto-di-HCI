@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { COLOR_PRESETS } from '../data/mockData';
+import type { ChatSourceItem, DocumentFormat } from '../types/app';
 
 function formatFileSize(bytes: number): string {
   if (bytes >= 1024 * 1024) {
@@ -21,34 +22,47 @@ function formatFileSize(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-function renderFileIcon(file: File) {
-  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-  if (file.type === 'application/pdf' || ext === 'pdf') {
+function renderFormatIcon(format?: DocumentFormat, name?: string, mimeType?: string) {
+  const ext = name?.split('.').pop()?.toLowerCase() ?? '';
+  if (format === 'PDF' || mimeType === 'application/pdf' || ext === 'pdf') {
     return <FileText className="w-4 h-4 text-[#d13b3b] shrink-0" />;
   }
-  if (file.type.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)) {
+  if (
+    format === 'JPEG' ||
+    format === 'PNG' ||
+    format === 'WEBP' ||
+    mimeType?.startsWith('image/') ||
+    ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)
+  ) {
     return <ImageIcon className="w-4 h-4 text-[#2563eb] shrink-0" />;
   }
-  if (file.type === 'text/plain' || ext === 'txt' || ext === 'md') {
+  if (format === 'TXT' || mimeType === 'text/plain' || ext === 'txt' || ext === 'md') {
     return <FileType className="w-4 h-4 text-[#0f6b52] shrink-0" />;
   }
   return <FileIcon className="w-4 h-4 text-[#616161] shrink-0" />;
 }
 
 interface HomeUploadModalProps {
-  files: File[];
-  onRemoveFile: (index: number) => void;
+  files?: File[];
+  onRemoveFile?: (index: number) => void;
+  sourceItem?: ChatSourceItem | null;
+  onConfirmSourceSave?: (folderId: string | null) => void;
   onCancel: () => void;
   onCompleted: () => void;
 }
 
 export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
-  files,
+  files = [],
   onRemoveFile,
+  sourceItem = null,
+  onConfirmSourceSave,
   onCancel,
   onCompleted,
 }) => {
   const { folders, createFolder, addUploadedDocument, showToast } = useAppState();
+
+  const isSourceSaveMode = Boolean(sourceItem);
+  const hasItems = isSourceSaveMode || files.length > 0;
 
   // Default destination is always Archivio root (null)
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
@@ -59,7 +73,7 @@ export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
 
   // Close cleanly on Escape
   useEffect(() => {
-    if (files.length === 0) return;
+    if (!hasItems) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isSaving) {
         onCancel();
@@ -67,9 +81,9 @@ export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [files.length, isSaving, onCancel]);
+  }, [hasItems, isSaving, onCancel]);
 
-  if (files.length === 0) return null;
+  if (!hasItems) return null;
 
   const selectedFolder = selectedFolderId
     ? folders.find((f) => f.id === selectedFolderId) ?? null
@@ -87,7 +101,15 @@ export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
   };
 
   const handleConfirmUpload = async () => {
-    if (files.length === 0 || isSaving) return;
+    if (isSaving) return;
+
+    if (isSourceSaveMode) {
+      onConfirmSourceSave?.(selectedFolderId);
+      onCompleted();
+      return;
+    }
+
+    if (files.length === 0) return;
     setIsSaving(true);
     let uploadedCount = 0;
 
@@ -163,12 +185,14 @@ export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-[19px] font-semibold text-[#141414] leading-tight">
-                Carica documenti
+                {isSourceSaveMode ? 'Salva in Archivio' : 'Carica documenti'}
               </h2>
               <p className="text-[13px] text-[#6b7270]">
-                {files.length === 1
-                  ? '1 file pronto per il caricamento'
-                  : `${files.length} file pronti per il caricamento`}
+                {isSourceSaveMode
+                  ? 'Scegli la cartella di destinazione per questo allegato'
+                  : files.length === 1
+                    ? '1 file pronto per il caricamento'
+                    : `${files.length} file pronti per il caricamento`}
               </p>
             </div>
           </div>
@@ -189,38 +213,65 @@ export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
           {/* 1. Selected Documents Summary */}
           <section className="space-y-2">
             <p className="text-[12px] font-semibold uppercase tracking-wider text-[#7a8380]">
-              Documenti selezionati ({files.length})
+              {isSourceSaveMode
+                ? 'Documento da salvare'
+                : `Documenti selezionati (${files.length})`}
             </p>
             <div className="max-h-[156px] overflow-y-auto space-y-1.5 pr-1">
-              {files.map((file, idx) => (
-                <div
-                  key={`${file.name}-${file.size}-${idx}`}
-                  className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[#f7f9f8] border border-[#e7ecea]"
-                >
+              {isSourceSaveMode && sourceItem ? (
+                <div className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[#f7f9f8] border border-[#e7ecea]">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    {renderFileIcon(file)}
+                    {renderFormatIcon(
+                      sourceItem.format,
+                      sourceItem.name,
+                      sourceItem.transientDoc?.mimeType
+                    )}
                     <div className="min-w-0">
                       <p
                         className="text-[13.5px] font-medium text-[#141414] truncate"
-                        title={file.name}
+                        title={sourceItem.name}
                       >
-                        {file.name}
+                        {sourceItem.name}
                       </p>
-                      <p className="text-[11.5px] text-[#737b78]">{formatFileSize(file.size)}</p>
+                      <p className="text-[11.5px] text-[#737b78]">
+                        {sourceItem.format} · {sourceItem.size}
+                      </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled={isSaving}
-                    onClick={() => onRemoveFile(idx)}
-                    className="w-7 h-7 rounded-full hover:bg-[#e7ecea] flex items-center justify-center text-[#737b78] hover:text-[#141414] cursor-pointer shrink-0 disabled:opacity-40"
-                    title={`Rimuovi ${file.name}`}
-                    aria-label={`Rimuovi ${file.name}`}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
                 </div>
-              ))}
+              ) : (
+                files.map((file, idx) => (
+                  <div
+                    key={`${file.name}-${file.size}-${idx}`}
+                    className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[#f7f9f8] border border-[#e7ecea]"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {renderFormatIcon(undefined, file.name, file.type)}
+                      <div className="min-w-0">
+                        <p
+                          className="text-[13.5px] font-medium text-[#141414] truncate"
+                          title={file.name}
+                        >
+                          {file.name}
+                        </p>
+                        <p className="text-[11.5px] text-[#737b78]">{formatFileSize(file.size)}</p>
+                      </div>
+                    </div>
+                    {onRemoveFile && (
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => onRemoveFile(idx)}
+                        className="w-7 h-7 rounded-full hover:bg-[#e7ecea] flex items-center justify-center text-[#737b78] hover:text-[#141414] cursor-pointer shrink-0 disabled:opacity-40"
+                        title={`Rimuovi ${file.name}`}
+                        aria-label={`Rimuovi ${file.name}`}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </section>
 
@@ -330,7 +381,7 @@ export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={isSaving || files.length === 0}
+              disabled={isSaving || (!isSourceSaveMode && files.length === 0)}
               onClick={() => void handleConfirmUpload()}
               className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13.5px] font-semibold shadow-xs cursor-pointer disabled:opacity-55"
             >
@@ -342,7 +393,7 @@ export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
               ) : (
                 <>
                   <Upload className="w-4 h-4" />
-                  <span>Carica</span>
+                  <span>{isSourceSaveMode ? 'Salva in Archivio' : 'Carica'}</span>
                 </>
               )}
             </button>

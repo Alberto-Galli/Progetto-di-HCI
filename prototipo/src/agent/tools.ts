@@ -437,13 +437,13 @@ export function createAgentTools(
           folderId: {
             type: 'string',
             description:
-              'ID cartella ("folder-verdi", "folder-subentri", "folder-polizze") oppure "" per mostrare tutti.',
+              'ID cartella ("folder-affitto", "folder-bollette", "folder-manutenzione") oppure "" per mostrare tutti.',
             nullable: true,
           },
         },
         required: ['folderId'],
       },
-      sampleArgs: { folderId: 'folder-subentri' },
+      sampleArgs: { folderId: 'folder-affitto' },
       execute: (args) => {
         const raw = args.folderId;
         const folderId = raw === null || raw === undefined || String(raw).trim() === '' ? null : String(raw);
@@ -468,12 +468,12 @@ export function createAgentTools(
         properties: {
           documentId: {
             type: 'string',
-            description: 'ID del documento (es. "doc-contratto-matteo") oppure nome parziale.',
+            description: 'ID del documento (es. "doc-contratto-locazione") oppure nome parziale.',
           },
         },
         required: ['documentId'],
       },
-      sampleArgs: { documentId: 'doc-contratto-matteo' },
+      sampleArgs: { documentId: 'doc-contratto-locazione' },
       execute: (args) => {
         const key = String(args.documentId ?? '').trim().toLowerCase();
         const doc = getState().documents.find(
@@ -516,7 +516,7 @@ export function createAgentTools(
         },
         required: ['documentId'],
       },
-      sampleArgs: { documentId: 'doc-subentro-matteo' },
+      sampleArgs: { documentId: 'doc-bolletta-luce' },
       execute: (args) => {
         const docId = String(args.documentId ?? '');
         const doc = getState().documents.find((d) => d.id === docId);
@@ -593,7 +593,7 @@ export function createAgentTools(
         },
         required: ['flowId', 'documentId'],
       },
-      sampleArgs: { flowId: 'verificare-documenti', documentId: 'doc-allegati-luca' },
+      sampleArgs: { flowId: 'verificare-documenti', documentId: 'doc-manutenzione-caldaia' },
       execute: (args) => {
         const flowId = String(args.flowId ?? '') as ChatFlowId;
         const docId = String(args.documentId ?? '');
@@ -1105,8 +1105,8 @@ export function createAgentTools(
       },
       sampleArgs: {
         itemType: 'document',
-        itemId: 'doc-contratto-matteo',
-        targetFolderId: 'folder-verdi-contratti',
+        itemId: 'doc-contratto-locazione',
+        targetFolderId: 'folder-affitto',
       },
       execute: (args) => {
         const state = getState();
@@ -1228,7 +1228,7 @@ export function createAgentTools(
         },
         required: ['documentId'],
       },
-      sampleArgs: { documentId: 'doc-contratto-matteo' },
+      sampleArgs: { documentId: 'doc-contratto-locazione' },
       execute: (args) => {
         const raw = String(args.documentId ?? '').trim().toLowerCase();
         const doc = getState().documents.find(
@@ -1258,7 +1258,7 @@ export function createAgentTools(
         },
         required: ['documentId'],
       },
-      sampleArgs: { documentId: 'doc-contratto-matteo' },
+      sampleArgs: { documentId: 'doc-contratto-locazione' },
       execute: (args) => {
         const raw = String(args.documentId ?? '').trim().toLowerCase();
         const doc = getState().documents.find(

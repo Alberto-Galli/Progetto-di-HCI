@@ -248,14 +248,20 @@ function buildTextSystemInstruction(
   state: AppStateData,
   attachedIds: string[],
   scopeInfo: PromptScopeInfo,
-  isFirstTurn: boolean
+  isFirstTurn: boolean,
+  extraDocs: DocumentItem[] = []
 ): string {
   const snapshot = getAgentContext(state);
 
+  const allAvailableDocs = [
+    ...state.documents,
+    ...extraDocs.filter((ed) => !state.documents.some((d) => d.id === ed.id)),
+  ];
+
   const selectedDocs =
     attachedIds.length > 0
-      ? state.documents.filter((d) => attachedIds.includes(d.id))
-      : state.documents;
+      ? allAvailableDocs.filter((d) => attachedIds.includes(d.id))
+      : allAvailableDocs;
 
   const docsBlock = selectedDocs
     .map((d) => {
@@ -339,11 +345,14 @@ function mapToolToActionPill(toolName: string, result: ToolExecutionResult): Exe
 
 function findRelevantDoc(prompt: string, documents: DocumentItem[], attachedIds: string[]): DocumentItem | null {
   const q = prompt.toLowerCase();
-  if (q.includes('polizza') || q.includes('assicuraz') || q.includes('sinistr') || q.includes('danni')) {
-    return documents.find((d) => d.id === 'doc-polizza-verdi') ?? null;
+  if (q.includes('bollett') || q.includes('luce') || q.includes('energi') || q.includes('elettr') || q.includes('pagopa') || q.includes('kwh')) {
+    return documents.find((d) => d.id === 'doc-bolletta-luce') ?? null;
   }
-  if (q.includes('verdi') || q.includes('scad') || q.includes('rinnov') || q.includes('preavvis') || q.includes('clausol') || q.includes('spese')) {
-    return documents.find((d) => d.id === 'doc-contratto-matteo') ?? null;
+  if (q.includes('cald') || q.includes('manutenz') || q.includes('fumi') || q.includes('bollino') || q.includes('vaillant')) {
+    return documents.find((d) => d.id === 'doc-manutenzione-caldaia') ?? null;
+  }
+  if (q.includes('contratt') || q.includes('affitt') || q.includes('locaz') || q.includes('gramsci') || q.includes('rinnov') || q.includes('preavvis') || q.includes('clausol') || q.includes('cauzion')) {
+    return documents.find((d) => d.id === 'doc-contratto-locazione') ?? null;
   }
   if (attachedIds.length === 1) {
     return documents.find((d) => d.id === attachedIds[0]) ?? null;
@@ -596,6 +605,7 @@ export async function runTextAgent(params: {
   prompt: string;
   history: ChatMessage[];
   attachedDocIds: string[];
+  extraDocs?: DocumentItem[];
   getState: () => AppStateData;
   agentTools: AgentToolDefinition[];
   executeTool: (toolName: string, args: Record<string, unknown>) => ToolExecutionResult;
@@ -608,10 +618,15 @@ export async function runTextAgent(params: {
     }
 
     const state = params.getState();
+    const extraDocs = params.extraDocs ?? [];
+    const mergedDocs = [
+      ...state.documents,
+      ...extraDocs.filter((ed) => !state.documents.some((d) => d.id === ed.id)),
+    ];
     const isFirstTurn = params.history.length === 0;
     const scopeInfo = classifyPromptScope(
       params.prompt,
-      state.documents,
+      mergedDocs,
       params.attachedDocIds,
       !isFirstTurn
     );
@@ -654,7 +669,8 @@ export async function runTextAgent(params: {
       state,
       params.attachedDocIds,
       scopeInfo,
-      isFirstTurn
+      isFirstTurn,
+      extraDocs
     );
 
     const historyTurns = params.history.slice(-8).map((m) => ({
@@ -681,7 +697,7 @@ export async function runTextAgent(params: {
       if (!llmRes) {
         return buildSimulatedReply(
           params.prompt,
-          state,
+          { ...state, documents: mergedDocs },
           params.attachedDocIds,
           scopeInfo,
           isFirstTurn

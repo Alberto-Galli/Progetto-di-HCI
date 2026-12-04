@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   X,
   Star,
   MessageSquare,
   MessageSquarePlus,
-  CheckCircle2,
   AlertTriangle,
   Eye,
   FileText,
@@ -15,13 +14,13 @@ import {
   Printer,
   Volume2,
   VolumeX,
-  Maximize2,
-  Minimize2,
   Building2,
+  MoreVertical,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
 import { DocumentTypeIcon } from './DocumentTypeIcon';
+import { HoldToDeleteButton } from './HoldToDeleteButton';
 
 function formatItalianDate(iso?: string | null): string | null {
   if (!iso) return null;
@@ -37,28 +36,43 @@ function formatItalianDate(iso?: string | null): string | null {
 export const DocumentPreviewModal: React.FC = () => {
   const {
     documents,
+    chatSources,
+    documentChatSources,
+    chatHistory,
     documentChatThreads,
     selectedDocumentId,
     closeDocumentModal,
     toggleFavoriteDocument,
+    deleteDocuments,
     openShareModal,
     openDocumentChat,
     triggerPrintDocument,
   } = useAppState();
 
-  const doc = documents.find((d) => d.id === selectedDocumentId);
+  const doc =
+    documents.find((d) => d.id === selectedDocumentId) ??
+    Object.values(chatSources)
+      .flat()
+      .find((s) => s.id === selectedDocumentId)?.transientDoc ??
+    Object.values(documentChatSources)
+      .flat()
+      .find((s) => s.id === selectedDocumentId)?.transientDoc ??
+    chatHistory
+      .flatMap((h) => h.sources)
+      .find((s) => s.id === selectedDocumentId)?.transientDoc;
   const { isTtsSpeaking, ttsSourceId, speakText, stopSpeaking } = useVoiceAgentContext();
 
   const [viewMode, setViewMode] = useState<'overview' | 'full'>('overview');
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   const docTtsId = doc ? `doc-preview-${doc.id}` : '';
   const isReadingDoc = Boolean(doc) && isTtsSpeaking && ttsSourceId === docTtsId;
 
-  // Reset view mode & fullscreen when opening a different document
+  // Reset view mode & menu when opening a different document
   useEffect(() => {
     setViewMode('overview');
-    setIsFullscreen(false);
+    setMoreMenuOpen(false);
   }, [doc?.id]);
 
   // Stop TTS automatically whenever the modal closes or switches document
@@ -71,21 +85,40 @@ export const DocumentPreviewModal: React.FC = () => {
   }, [isReadingDoc, stopSpeaking]);
 
   const handleClose = useCallback(() => {
+    setMoreMenuOpen(false);
     if (isReadingDoc) {
       stopSpeaking();
     }
     closeDocumentModal();
   }, [closeDocumentModal, isReadingDoc, stopSpeaking]);
 
-  // Close on Escape
+  // Close "..." popover on outside click (no full-screen overlay)
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (!moreMenuRef.current?.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleMouseDown);
+    return () => document.removeEventListener('mousedown', handleMouseDown);
+  }, [moreMenuOpen]);
+
+  // Close menu first, then modal on Escape
   useEffect(() => {
     if (!doc) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
+      if (e.key === 'Escape') {
+        if (moreMenuOpen) {
+          setMoreMenuOpen(false);
+        } else {
+          handleClose();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [doc, handleClose]);
+  }, [doc, moreMenuOpen, handleClose]);
 
   if (!doc) return null;
 
@@ -120,20 +153,14 @@ export const DocumentPreviewModal: React.FC = () => {
 
   return (
     <div
-      className={`fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center animate-backdrop-in ${
-        isFullscreen ? 'p-2 sm:p-3' : 'p-4'
-      }`}
+      className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4 animate-backdrop-in"
       onClick={handleClose}
     >
       <div
-        className={`bg-white border border-[#e3e8e6] shadow-[0px_20px_72px_0px_rgba(0,0,0,0.18)] overflow-hidden animate-modal-in flex flex-col transition-all duration-200 ${
-          isFullscreen
-            ? 'w-full h-full max-w-none max-h-none rounded-[20px]'
-            : 'w-full max-w-[880px] max-h-[90vh] rounded-[28px]'
-        }`}
+        className="w-full max-w-[880px] min-h-[min(76vh,700px)] max-h-[92vh] bg-white border border-[#e3e8e6] rounded-[28px] shadow-[0px_20px_72px_0px_rgba(0,0,0,0.18)] overflow-hidden animate-modal-in flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Bar (Always visible in both Overview and Full Document modes) */}
+        {/* Top Bar */}
         <div className="px-6 py-4 border-b border-[#edf0ef] shrink-0 space-y-3 bg-white">
           <div className="flex flex-wrap items-center justify-between gap-3">
             {/* Left: File-type Icon + Title */}
@@ -149,9 +176,9 @@ export const DocumentPreviewModal: React.FC = () => {
               </div>
             </div>
 
-            {/* Right: 3 Primary Commands (Ascolta, Condividi, Stampa) + Favorite + Fullscreen + Close */}
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              {/* 1. Ascolta (TTS via VoiceAgentContext) */}
+            {/* Right: Ascolta + Favorite + "..." Dropdown (Condividi, Stampa) + Close */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {/* Ascolta (TTS via VoiceAgentContext) */}
               <button
                 type="button"
                 onClick={handleToggleSpeakDoc}
@@ -177,32 +204,6 @@ export const DocumentPreviewModal: React.FC = () => {
                 )}
               </button>
 
-              {/* 2. Condividi */}
-              <button
-                type="button"
-                onClick={() => openShareModal([doc.id])}
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#f4f6f5] hover:bg-[#e8eeeb] text-[#1c1c1c] text-[13px] font-semibold cursor-pointer"
-                title="Condividi documento"
-                aria-label="Condividi documento"
-              >
-                <Share2 className="w-4 h-4 text-[#0f6b52]" />
-                <span>Condividi</span>
-              </button>
-
-              {/* 3. Stampa */}
-              <button
-                type="button"
-                onClick={() => triggerPrintDocument(doc.id)}
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#f4f6f5] hover:bg-[#e8eeeb] text-[#1c1c1c] text-[13px] font-semibold cursor-pointer"
-                title="Stampa documento"
-                aria-label="Stampa documento"
-              >
-                <Printer className="w-4 h-4 text-[#0f6b52]" />
-                <span>Stampa</span>
-              </button>
-
-              <div className="w-px h-5 bg-[#e5eae8] mx-0.5 hidden sm:block" />
-
               {/* Favorite Star */}
               <button
                 type="button"
@@ -218,20 +219,50 @@ export const DocumentPreviewModal: React.FC = () => {
                 <Star className={`w-4 h-4 ${doc.isFavorite ? 'fill-current' : ''}`} />
               </button>
 
-              {/* Fullscreen Toggle */}
-              <button
-                type="button"
-                onClick={() => setIsFullscreen((v) => !v)}
-                className="w-9 h-9 rounded-full bg-[#f4f6f5] hover:bg-[#e8eeeb] flex items-center justify-center text-[#4a524f] cursor-pointer"
-                title={isFullscreen ? 'Riduci finestra' : 'Espandi a schermo intero'}
-                aria-label={isFullscreen ? 'Riduci finestra' : 'Espandi a schermo intero'}
-              >
-                {isFullscreen ? (
-                  <Minimize2 className="w-4 h-4" />
-                ) : (
-                  <Maximize2 className="w-4 h-4" />
+              {/* "..." Dropdown Menu (Condividi, Stampa) */}
+              <div ref={moreMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                    moreMenuOpen
+                      ? 'bg-[#e3e9e6] text-[#141414]'
+                      : 'bg-[#f4f6f5] hover:bg-[#e8eeeb] text-[#4a524f]'
+                  }`}
+                  title="Altre opzioni"
+                  aria-label="Altre opzioni"
+                  aria-expanded={moreMenuOpen}
+                >
+                  <MoreVertical className="w-4 h-4" />
+                </button>
+
+                {moreMenuOpen && (
+                  <div className="absolute right-0 top-11 z-40 w-[176px] bg-white rounded-[16px] border border-[#e3e8e6] shadow-[0_14px_38px_rgba(0,0,0,0.14)] p-1.5 space-y-0.5 animate-modal-in">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        openShareModal([doc.id]);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] text-[13.5px] font-medium text-[#1c1c1c] hover:bg-[#f4f7f6] cursor-pointer text-left"
+                    >
+                      <Share2 className="w-4 h-4 text-[#0f6b52] shrink-0" />
+                      <span>Condividi</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        triggerPrintDocument(doc.id);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] text-[13.5px] font-medium text-[#1c1c1c] hover:bg-[#f4f7f6] cursor-pointer text-left"
+                    >
+                      <Printer className="w-4 h-4 text-[#0f6b52] shrink-0" />
+                      <span>Stampa</span>
+                    </button>
+                  </div>
                 )}
-              </button>
+              </div>
 
               {/* Close */}
               <button
@@ -300,7 +331,7 @@ export const DocumentPreviewModal: React.FC = () => {
         <div className="p-6 bg-[#f6f8f7] flex-1 overflow-y-auto">
           {viewMode === 'overview' ? (
             /* OVERVIEW MODE: Metadata, Expiry, Summary & Key Highlights */
-            <div className="space-y-4 max-w-[780px] mx-auto">
+            <div className="space-y-4 max-w-[780px] mx-auto min-h-full flex flex-col">
               {/* Essential Metadata Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="bg-white rounded-[18px] border border-[#e7ecea] p-3.5 flex items-center gap-3">
@@ -350,25 +381,16 @@ export const DocumentPreviewModal: React.FC = () => {
                 </div>
               </div>
 
-              {/* Summary & Key Points Card */}
-              <div className="bg-white rounded-[22px] border border-[#e7ecea] p-6 shadow-2xs space-y-4">
+              {/* Summary & Key Points Card (No OCR badge, no "Apri documento completo" link) */}
+              <div className="bg-white rounded-[22px] border border-[#e7ecea] p-6 shadow-2xs space-y-4 flex-1">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#f0f3f2]">
                   <span className="text-[12px] font-semibold tracking-wider uppercase text-[#6b7270]">
                     Panoramica e punti chiave
                   </span>
-                  {doc.status === 'issue' ? (
+                  {doc.status === 'issue' && (
                     <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold px-3 py-1 rounded-full bg-[#fff2c9] text-[#8a5b00]">
                       <AlertTriangle className="w-3.5 h-3.5" />
                       Anomalie rilevate
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold px-3 py-1 rounded-full bg-[#def0e5] text-[#0f6b52]">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      {doc.isUserUploaded
-                        ? 'File locale caricato'
-                        : doc.ocrApplied
-                          ? 'Testo OCR verificato'
-                          : 'Documento archiviato'}
                     </span>
                   )}
                 </div>
@@ -389,17 +411,6 @@ export const DocumentPreviewModal: React.FC = () => {
                     </p>
                   </div>
                 )}
-
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('full')}
-                    className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#0f6b52] hover:underline cursor-pointer"
-                  >
-                    <Eye className="w-4 h-4" />
-                    Apri visualizzazione documento completo →
-                  </button>
-                </div>
               </div>
             </div>
           ) : (
@@ -409,16 +420,14 @@ export const DocumentPreviewModal: React.FC = () => {
                 <iframe
                   src={doc.fileUrl}
                   title={doc.name}
-                  className={`w-full border-0 flex-1 ${isFullscreen ? 'min-h-[75vh]' : 'h-[58vh] min-h-[420px]'}`}
+                  className="w-full border-0 flex-1 h-[58vh] min-h-[420px]"
                 />
               ) : hasLocalFile && isImage ? (
                 <div className="p-6 flex items-center justify-center bg-[#fafafa] flex-1">
                   <img
                     src={doc.fileUrl}
                     alt={doc.name}
-                    className={`max-w-full object-contain rounded-[12px] ${
-                      isFullscreen ? 'max-h-[75vh]' : 'max-h-[58vh]'
-                    }`}
+                    className="max-w-full max-h-[58vh] object-contain rounded-[12px]"
                   />
                 </div>
               ) : hasLocalFile && isTxt ? (
@@ -426,7 +435,7 @@ export const DocumentPreviewModal: React.FC = () => {
                   {doc.extractedText || doc.excerptBody}
                 </pre>
               ) : (
-                /* Full formatted document sheet for archived mock/OCR documents */
+                /* Full formatted document sheet */
                 <div className="p-7 sm:p-10 max-w-[740px] mx-auto w-full space-y-6">
                   <div className="border-b border-[#ecefef] pb-4 flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -467,13 +476,19 @@ export const DocumentPreviewModal: React.FC = () => {
           )}
         </div>
 
-        {/* Clean Footer: Chat with Document CTA */}
+        {/* Footer: Left Hold-to-Delete (3s) · Right Chat CTA */}
         <div className="px-6 py-3.5 bg-white border-t border-[#edf0ef] flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <span className="text-[12.5px] text-[#6b7270]">
-            {isReadingDoc
-              ? 'Lettura vocale in corso...'
-              : 'Puoi fare domande su questo documento aprendo una chat dedicata.'}
-          </span>
+          <HoldToDeleteButton
+            variant="modal"
+            durationMs={3000}
+            idleLabel="Elimina documento (tieni 3s)"
+            ariaLabel={`Tieni premuto 3 secondi per eliminare ${doc.name}`}
+            onComplete={() => {
+              if (isReadingDoc) stopSpeaking();
+              deleteDocuments([doc.id]);
+              closeDocumentModal();
+            }}
+          />
 
           <div className="flex items-center gap-2 shrink-0">
             {existingDocChatCount > 0 && (

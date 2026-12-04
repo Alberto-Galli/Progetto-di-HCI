@@ -12,7 +12,7 @@ export const VoiceChatPage: React.FC = () => {
     voiceExchange,
     setVoiceMode,
     openDocumentModal,
-    navigateTo,
+    goBack,
   } = useAppState();
 
   const {
@@ -49,9 +49,10 @@ export const VoiceChatPage: React.FC = () => {
       <div>
         <button
           type="button"
-          onClick={() => navigateTo('/', 'Home', 'home')}
+          onClick={goBack}
           className="w-8 h-7 rounded-full border border-[#616161] flex items-center justify-center text-[#616161] hover:bg-[#f5f5f5] transition-colors cursor-pointer"
-          title="Torna alla Home"
+          title="Indietro"
+          aria-label="Torna indietro"
         >
           <ArrowLeft className="w-4 h-4" />
         </button>

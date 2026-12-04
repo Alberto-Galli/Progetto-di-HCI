@@ -7,6 +7,7 @@ import { HomePage } from './pages/HomePage';
 import { LibraryPage } from './pages/LibraryPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { ChatFlowPage } from './pages/ChatFlowPage';
+import { ChatHistoryPage } from './pages/ChatHistoryPage';
 import { UploadPage } from './pages/UploadPage';
 import { VoiceChatPage } from './pages/VoiceChatPage';
 import { VoiceLivePage } from './pages/VoiceLivePage';
@@ -34,6 +35,7 @@ export const App: React.FC = () => {
                 path="/chat/verificare-documenti"
                 element={<ChatFlowPage flowId="verificare-documenti" />}
               />
+              <Route path="/chat/cronologia" element={<ChatHistoryPage />} />
               <Route
                 path="/chat/doc/:docId"
                 element={<ChatFlowPage flowId="capire-contratto" />}

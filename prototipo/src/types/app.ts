@@ -36,6 +36,10 @@ export interface DocumentItem {
   summary?: string;
   extractedText?: string;
   isUserUploaded?: boolean;
+  /** True when attached directly from PC in chat and not yet saved into Archive */
+  isTransient?: boolean;
+  /** Optional browser File reference for transient PC attachments */
+  rawFile?: File;
 }
 
 export interface FolderItem {
@@ -113,6 +117,28 @@ export interface ChatAttachment {
   name: string;
   size: string;
   format?: DocumentFormat;
+}
+
+export interface ChatSourceItem {
+  id: string;
+  name: string;
+  size: string;
+  format: DocumentFormat;
+  isInArchive: boolean;
+  docId?: string;
+  isActive: boolean;
+  transientDoc?: DocumentItem;
+}
+
+export interface ChatHistoryEntry {
+  id: string;
+  flowId: ChatFlowId;
+  docId?: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+  sources: ChatSourceItem[];
 }
 
 export interface ExecutedActionPill {
@@ -208,6 +234,29 @@ export interface ToastItem {
   id: string;
   message: string;
   tone: ToastTone;
+}
+
+export type UndoActionPayload =
+  | {
+      kind: 'documents';
+      documents: DocumentItem[];
+    }
+  | {
+      kind: 'folder';
+      folders: FolderItem[];
+      documents: DocumentItem[];
+      previousActiveFolderId: string | null;
+    }
+  | {
+      kind: 'calendar-event';
+      event: CalendarEvent;
+    };
+
+export interface UndoToastState {
+  id: string;
+  message: string;
+  durationMs: number;
+  payload: UndoActionPayload;
 }
 
 export type LiveEventKind = 'connection' | 'audio' | 'context' | 'tool' | 'interrupted' | 'error' | 'text';
@@ -344,6 +393,10 @@ export interface AppStateData {
   chatThreads: Record<ChatFlowId, ChatMessage[]>;
   documentChatThreads: Record<string, ChatMessage[]>;
   sourceDocIds: Record<ChatFlowId, string[]>;
+  chatSources: Record<ChatFlowId, ChatSourceItem[]>;
+  documentChatSources: Record<string, ChatSourceItem[]>;
+  activeChatSessionId: Record<ChatFlowId, string>;
+  chatHistory: ChatHistoryEntry[];
   isChatProcessing: boolean;
   calendarYear: number;
   calendarMonth: number;

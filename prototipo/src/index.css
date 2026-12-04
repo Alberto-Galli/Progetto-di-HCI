@@ -167,6 +167,20 @@
   animation: voiceExpandIn 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes undoCountdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.animate-undo-countdown {
+  transform-origin: left center;
+  animation: undoCountdown 5000ms linear forwards;
+}
+
 .animate-voice-pulse {
   animation: voicePulse 2.2s ease-in-out infinite;
 }
