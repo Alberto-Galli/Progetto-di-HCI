@@ -99,17 +99,69 @@ export async function analyzeUploadedFile(file: File): Promise<AnalyzedFileMetad
     extractedText: rawText ? rawText.slice(0, 1200) : undefined,
   };
 
-  const apiKey = (import.meta.env.VITE_GEMINI_API_KEY as string | undefined)?.trim() ?? '';
-  if (!apiKey) {
-    return fallback;
-  }
-
-  // Skip remote upload for very large files (> 8 MB) to keep UX instant
-  if (file.size > 8 * 1024 * 1024) {
+  // Skip remote upload for very large files (> 3 MB for serverless payload limits) to keep UX instant
+  if (file.size > 3 * 1024 * 1024) {
     return fallback;
   }
 
   try {
+    const mimeType =
+      file.type ||
+      (format === 'PDF'
+        ? 'application/pdf'
+        : format === 'PNG'
+          ? 'image/png'
+          : format === 'WEBP'
+            ? 'image/webp'
+            : 'image/jpeg');
+
+    const base64Data = format === 'TXT' && rawText ? undefined : await fileToBase64(file);
+
+    // 1. Try Vercel Serverless Function /api/analyze-document first (production-safe)
+    try {
+      const res = await withTimeout(
+        fetch('/api/analyze-document', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: file.name,
+            format,
+            mimeType,
+            rawText: format === 'TXT' ? rawText?.slice(0, 4000) : undefined,
+            base64Data,
+          }),
+        }),
+        8000
+      );
+
+      if (res.ok) {
+        const parsed = (await res.json()) as {
+          title?: string;
+          category?: string;
+          summary?: string;
+          expiryDate?: string | null;
+        };
+        return {
+          cleanTitle: parsed.title?.trim() || fallback.cleanTitle,
+          format,
+          sizeLabel,
+          category: parsed.category?.trim() || fallback.category,
+          summary: parsed.summary?.trim() || fallback.summary,
+          expiryDate:
+            parsed.expiryDate && parsed.expiryDate !== 'null' ? String(parsed.expiryDate) : null,
+          extractedText: fallback.extractedText,
+        };
+      }
+    } catch {
+      // Fall through to local key if running `vite dev` without Vercel CLI
+    }
+
+    // 2. Localhost fallback using VITE_GEMINI_API_KEY
+    const apiKey = (import.meta.env.VITE_GEMINI_API_KEY as string | undefined)?.trim() ?? '';
+    if (!apiKey) {
+      return fallback;
+    }
+
     const ai = new GoogleGenAI({ apiKey });
     const prompt = `Analizza questo documento e rispondi ESCLUSIVAMENTE con un JSON valido (senza markdown o backtick) con questa struttura:
 {"title": "titolo leggibile breve in italiano", "category": "una categoria breve es. Contratto, Polizza, Fattura, Identità, Documento", "summary": "riassunto conciso in italiano di 1-2 frasi sui contenuti chiave", "expiryDate": "YYYY-MM-DD oppure null se assente"}`;
@@ -120,18 +172,8 @@ export async function analyzeUploadedFile(file: File): Promise<AnalyzedFileMetad
 
     if (format === 'TXT' && rawText) {
       parts.push({ text: `Contenuto del file (${file.name}):\n${rawText.slice(0, 4000)}` });
-    } else {
-      const base64 = await fileToBase64(file);
-      const mimeType =
-        file.type ||
-        (format === 'PDF'
-          ? 'application/pdf'
-          : format === 'PNG'
-            ? 'image/png'
-            : format === 'WEBP'
-              ? 'image/webp'
-              : 'image/jpeg');
-      parts.push({ inlineData: { data: base64, mimeType } });
+    } else if (base64Data) {
+      parts.push({ inlineData: { data: base64Data, mimeType } });
     }
 
     const response = await withTimeout(

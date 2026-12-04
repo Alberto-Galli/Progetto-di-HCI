@@ -234,8 +234,9 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     tags,
   } = useAppState();
 
-  const apiKey = (import.meta.env.VITE_GEMINI_API_KEY as string | undefined)?.trim() ?? '';
-  const hasApiKey = apiKey.length > 0;
+  const localApiKey = (import.meta.env.VITE_GEMINI_API_KEY as string | undefined)?.trim() ?? '';
+  const [serverTokenAvailable, setServerTokenAvailable] = useState(true);
+  const hasApiKey = localApiKey.length > 0 || serverTokenAvailable;
   const supportsWakeWord = getSpeechRecognitionCtor() !== null;
 
   const [micVolume, setMicVolume] = useState(0);
@@ -979,8 +980,32 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }
       });
 
+      // 1. Try Vercel Serverless Function /api/live-token first (production-safe ephemeral token)
+      let sessionAuthToken = '';
+      try {
+        const tokenRes = await fetch('/api/live-token', { method: 'POST' });
+        if (tokenRes.ok) {
+          const data = (await tokenRes.json()) as { token?: string };
+          if (data.token) {
+            sessionAuthToken = data.token;
+          }
+        }
+      } catch {
+        // Network/dev-server fallthrough
+      }
+
+      // 2. Localhost fallback using VITE_GEMINI_API_KEY when running `vite dev` without Vercel CLI
+      if (!sessionAuthToken && localApiKey) {
+        sessionAuthToken = localApiKey;
+      }
+
+      if (!sessionAuthToken) {
+        setServerTokenAvailable(false);
+        throw new Error('Token vocale server-side non disponibile e VITE_GEMINI_API_KEY assente.');
+      }
+
       const ai = new GoogleGenAI({
-        apiKey,
+        apiKey: sessionAuthToken,
         httpOptions: { apiVersion: 'v1beta' },
       });
       const functionDeclarations = convertToolsToFunctionDeclarations(agentTools);
@@ -1103,10 +1128,10 @@ CONTINUAZIONE CONVERSAZIONE TESTUALE ATTIVA ("${cont.title}"):
   }, [
     addLiveEvent,
     agentTools,
-    apiKey,
     handleServerMessage,
     hasApiKey,
     liveConnectionState,
+    localApiKey,
     sendSilentContextUpdate,
     setAgentStatus,
     setLiveConnectionState,
