@@ -488,11 +488,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const stack = currentTab ? [...(tabHistoryRef.current[currentTab.id] ?? [])] : [];
     let target:
       | {
-          route: string;
-          title: string;
-          icon: AppTab['icon'];
-          params?: Record<string, unknown>;
-        }
+        route: string;
+        title: string;
+        icon: AppTab['icon'];
+        params?: Record<string, unknown>;
+      }
       | undefined;
 
     while (stack.length > 0) {
@@ -517,12 +517,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       prev.map((t) =>
         t.id === activeTabId
           ? {
-              ...t,
-              title: dest.title,
-              route: dest.route,
-              icon: dest.icon,
-              params: 'params' in dest ? dest.params : undefined,
-            }
+            ...t,
+            title: dest.title,
+            route: dest.route,
+            icon: dest.icon,
+            params: 'params' in dest ? dest.params : undefined,
+          }
           : t
       )
     );
@@ -821,9 +821,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         prev.map((d) =>
           d.id === docId
             ? {
-                ...d,
-                tagIds: hasTag ? d.tagIds.filter((id) => id !== tagId) : [...d.tagIds, tagId],
-              }
+              ...d,
+              tagIds: hasTag ? d.tagIds.filter((id) => id !== tagId) : [...d.tagIds, tagId],
+            }
             : d
         )
       );
@@ -968,7 +968,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   >(() => ({ ok: false, message: 'Tool registry non ancora pronto.' }));
   const addLiveEventRef = useRef<
     (kind: LiveEventKind, summary: string, detail?: string) => void
-  >(() => {});
+  >(() => { });
 
   const appendVoiceTurnToChat = useCallback(
     (flowId: ChatFlowId, role: 'user' | 'assistant', content: string) => {
@@ -1205,11 +1205,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const attachments =
         passedDocs.length > 0
           ? passedDocs.map((d) => ({
-              id: d.id,
-              name: d.name,
-              size: d.size,
-              format: d.format,
-            }))
+            id: d.id,
+            name: d.name,
+            size: d.size,
+            format: d.format,
+          }))
           : undefined;
 
       const userMsg: ChatMessage = {
@@ -1300,22 +1300,22 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               [flowId]: prev[flowId].map((m) =>
                 m.id === msgId
                   ? {
-                      ...m,
-                      content: isDone ? fullText : partialText,
-                      isStreaming: !isDone,
-                      ...(isDone
-                        ? {
-                            executedActions: reply.executedActions,
-                            webCitations: reply.webCitations,
-                            searchQueries: reply.searchQueries,
-                            highlightDocId: reply.highlightDoc?.id,
-                            highlightTitle: reply.highlightDoc?.excerptTitle,
-                            highlightExcerpt:
-                              reply.highlightDoc?.highlightedClause ||
-                              reply.highlightDoc?.excerptBody,
-                          }
-                        : {}),
-                    }
+                    ...m,
+                    content: isDone ? fullText : partialText,
+                    isStreaming: !isDone,
+                    ...(isDone
+                      ? {
+                        executedActions: reply.executedActions,
+                        webCitations: reply.webCitations,
+                        searchQueries: reply.searchQueries,
+                        highlightDocId: reply.highlightDoc?.id,
+                        highlightTitle: reply.highlightDoc?.excerptTitle,
+                        highlightExcerpt:
+                          reply.highlightDoc?.highlightedClause ||
+                          reply.highlightDoc?.excerptBody,
+                      }
+                      : {}),
+                  }
                   : m
               ),
             }));
@@ -1445,11 +1445,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const attachments =
         extraAttachedDocs && extraAttachedDocs.length > 0
           ? extraAttachedDocs.map((d) => ({
-              id: d.id,
-              name: d.name,
-              size: d.size,
-              format: d.format,
-            }))
+            id: d.id,
+            name: d.name,
+            size: d.size,
+            format: d.format,
+          }))
           : undefined;
 
       const userMsg: ChatMessage = {
@@ -1538,22 +1538,22 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               [docId]: (prev[docId] ?? []).map((m) =>
                 m.id === msgId
                   ? {
-                      ...m,
-                      content: isDone ? fullText : partialText,
-                      isStreaming: !isDone,
-                      ...(isDone
-                        ? {
-                            executedActions: reply.executedActions,
-                            webCitations: reply.webCitations,
-                            searchQueries: reply.searchQueries,
-                            highlightDocId: reply.highlightDoc?.id,
-                            highlightTitle: reply.highlightDoc?.excerptTitle,
-                            highlightExcerpt:
-                              reply.highlightDoc?.highlightedClause ||
-                              reply.highlightDoc?.excerptBody,
-                          }
-                        : {}),
-                    }
+                    ...m,
+                    content: isDone ? fullText : partialText,
+                    isStreaming: !isDone,
+                    ...(isDone
+                      ? {
+                        executedActions: reply.executedActions,
+                        webCitations: reply.webCitations,
+                        searchQueries: reply.searchQueries,
+                        highlightDocId: reply.highlightDoc?.id,
+                        highlightTitle: reply.highlightDoc?.excerptTitle,
+                        highlightExcerpt:
+                          reply.highlightDoc?.highlightedClause ||
+                          reply.highlightDoc?.excerptBody,
+                      }
+                      : {}),
+                  }
                   : m
               ),
             }));
@@ -1827,34 +1827,34 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const archivedDoc: DocumentItem = baseDoc
         ? {
-            ...baseDoc,
-            id: newDocId,
-            folderId: targetFolderId,
-            isTransient: false,
-            rawFile: undefined,
-            updatedAt: todayFormatted,
-            archivedAt: new Date().toISOString().slice(0, 10),
-          }
+          ...baseDoc,
+          id: newDocId,
+          folderId: targetFolderId,
+          isTransient: false,
+          rawFile: undefined,
+          updatedAt: todayFormatted,
+          archivedAt: new Date().toISOString().slice(0, 10),
+        }
         : {
-            id: newDocId,
-            name: source.name,
-            format: source.format,
-            size: source.size,
-            folderId: targetFolderId,
-            property: 'Documento salvato da chat',
-            updatedAt: todayFormatted,
-            archivedAt: new Date().toISOString().slice(0, 10),
-            expirationDate: null,
-            tagIds: [],
-            isRecent: true,
-            isFavorite: false,
-            ocrApplied: true,
-            excerptTitle: source.name.replace(/\.[^.]+$/, ''),
-            excerptBody: `Documento ${source.name} salvato in Archivio dalla chat.`,
-            status: 'ok',
-            tags: ['caricato', source.format.toLowerCase()],
-            isUserUploaded: true,
-          };
+          id: newDocId,
+          name: source.name,
+          format: source.format,
+          size: source.size,
+          folderId: targetFolderId,
+          property: 'Documento salvato da chat',
+          updatedAt: todayFormatted,
+          archivedAt: new Date().toISOString().slice(0, 10),
+          expirationDate: null,
+          tagIds: [],
+          isRecent: true,
+          isFavorite: false,
+          ocrApplied: true,
+          excerptTitle: source.name.replace(/\.[^.]+$/, ''),
+          excerptBody: `Documento ${source.name} salvato in Archivio dalla chat.`,
+          status: 'ok',
+          tags: ['caricato', source.format.toLowerCase()],
+          isUserUploaded: true,
+        };
 
       setDocuments((prev) => [archivedDoc, ...prev]);
       setLastUploadedDocumentId(newDocId);
@@ -1863,12 +1863,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         list.map((s) =>
           s.id === source.id
             ? {
-                ...s,
-                id: newDocId,
-                docId: newDocId,
-                isInArchive: true,
-                transientDoc: undefined,
-              }
+              ...s,
+              id: newDocId,
+              docId: newDocId,
+              isInArchive: true,
+              transientDoc: undefined,
+            }
             : s
         );
 
@@ -1876,11 +1876,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         msgs.map((m) =>
           m.attachments
             ? {
-                ...m,
-                attachments: m.attachments.map((att) =>
-                  att.id === source.id ? { ...att, id: newDocId } : att
-                ),
-              }
+              ...m,
+              attachments: m.attachments.map((att) =>
+                att.id === source.id ? { ...att, id: newDocId } : att
+              ),
+            }
             : m
         );
 
@@ -2200,23 +2200,23 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           .map((ev) =>
             ev.id === eventId
               ? {
-                  ...ev,
-                  title: safeTitle,
-                  shortTitle: safeTitle,
-                  subtitle,
-                  description: input.description,
-                  date: input.date,
-                  isAllDay,
-                  startTime: isAllDay ? undefined : input.startTime,
-                  endTime: isAllDay ? undefined : input.endTime,
-                  time: formattedTime,
-                  color: input.color || ev.color,
-                  attachments: input.attachments ?? ev.attachments ?? [],
-                  location: input.location,
-                  linkedPractice: input.linkedPractice,
-                  reminder: input.reminder || 'Nessuno',
-                  type,
-                }
+                ...ev,
+                title: safeTitle,
+                shortTitle: safeTitle,
+                subtitle,
+                description: input.description,
+                date: input.date,
+                isAllDay,
+                startTime: isAllDay ? undefined : input.startTime,
+                endTime: isAllDay ? undefined : input.endTime,
+                time: formattedTime,
+                color: input.color || ev.color,
+                attachments: input.attachments ?? ev.attachments ?? [],
+                location: input.location,
+                linkedPractice: input.linkedPractice,
+                reminder: input.reminder || 'Nessuno',
+                type,
+              }
               : ev
           )
           .sort((a, b) => {
@@ -2415,10 +2415,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         prev.map((item) =>
           item.id === issueId
             ? {
-                ...item,
-                correctedValue: cleaned || item.detectedText,
-                status: 'corrected',
-              }
+              ...item,
+              correctedValue: cleaned || item.detectedText,
+              status: 'corrected',
+            }
             : item
         )
       );
