@@ -57,6 +57,7 @@ export const NewEventModal: React.FC = () => {
   const [reminder, setReminder] = useState<string>('1 giorno prima');
   const [savedFlash, setSavedFlash] = useState(false);
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   // Remembers the user's last manual time pair when toggling "Tutto il giorno"
   const savedTimePairRef = useRef<{ start: string; end: string }>({
@@ -82,11 +83,13 @@ export const NewEventModal: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cancelDiscardBtnRef = useRef<HTMLButtonElement | null>(null);
+  const cancelDeleteBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!isEventModalOpen) {
       setSavedFlash(false);
       setShowDiscardConfirm(false);
+      setShowDeleteConfirm(false);
       setColorPickerOpen(false);
       setArchivePickerOpen(false);
       return;
@@ -149,6 +152,95 @@ export const NewEventModal: React.FC = () => {
       window.setTimeout(() => cancelDiscardBtnRef.current?.focus(), 20);
     }
   }, [showDiscardConfirm]);
+
+  useEffect(() => {
+    if (showDeleteConfirm) {
+      window.setTimeout(() => cancelDeleteBtnRef.current?.focus(), 20);
+    }
+  }, [showDeleteConfirm]);
+
+  // Keyboard shortcut: Canc (Delete) triggers Delete Event (with confirmation) in Edit mode,
+  // or Cancel (with discard confirmation if dirty) in Create mode.
+  useEffect(() => {
+    if (!isEventModalOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (showDeleteConfirm) {
+          e.preventDefault();
+          setShowDeleteConfirm(false);
+          return;
+        }
+        if (showDiscardConfirm) {
+          e.preventDefault();
+          setShowDiscardConfirm(false);
+          return;
+        }
+        return;
+      }
+
+      if (e.key !== 'Delete' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (showDiscardConfirm || showDeleteConfirm) return;
+
+      const active = document.activeElement;
+      if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+        const isTextual =
+          active instanceof HTMLTextAreaElement ||
+          ['text', 'search', 'email', 'url', 'tel', 'password'].includes(active.type);
+        if (isTextual) {
+          const selStart = active.selectionStart ?? active.value.length;
+          const selEnd = active.selectionEnd ?? active.value.length;
+          const hasSelection = selStart !== selEnd;
+          const hasCharAfterCaret = selEnd < active.value.length;
+          // Allow normal forward-delete when user is editing text mid-string or has a selection
+          if (hasSelection || hasCharAfterCaret) return;
+        }
+      }
+
+      e.preventDefault();
+      if (isEditMode && editingEvent) {
+        setShowDeleteConfirm(true);
+      } else {
+        const hasTitle = title.trim().length > 0;
+        const snap = initialSnapshotRef.current;
+        const hasOtherField =
+          description.trim().length > 0 ||
+          location.trim().length > 0 ||
+          attachments.length > 0 ||
+          reminder !== snap.reminder ||
+          color !== snap.color ||
+          date !== snap.date ||
+          isAllDay !== snap.isAllDay ||
+          (!isAllDay && (startTime !== snap.startTime || endTime !== snap.endTime));
+
+        if (hasTitle && hasOtherField) {
+          setShowDiscardConfirm(true);
+        } else {
+          closeEventModal();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    isEventModalOpen,
+    isEditMode,
+    editingEvent,
+    showDiscardConfirm,
+    showDeleteConfirm,
+    title,
+    description,
+    location,
+    attachments.length,
+    reminder,
+    color,
+    date,
+    isAllDay,
+    startTime,
+    endTime,
+    closeEventModal,
+  ]);
 
   if (!isEventModalOpen) return null;
 
@@ -610,11 +702,15 @@ export const NewEventModal: React.FC = () => {
               {isEditMode && editingEvent && (
                 <button
                   type="button"
-                  onClick={() => deleteCalendarEvent(editingEvent.id)}
+                  onClick={() => setShowDeleteConfirm(true)}
                   className="inline-flex items-center gap-1.5 h-11 px-4 rounded-full bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 text-[14px] font-semibold transition-colors cursor-pointer"
+                  title="Elimina evento (Canc)"
                 >
                   <Trash2 className="w-4 h-4" />
-                  Elimina evento
+                  <span>Elimina evento</span>
+                  <kbd className="hidden sm:inline-block ml-1 px-1.5 py-0.5 text-[10.5px] font-semibold rounded bg-red-100/80 text-red-700/85 border border-red-200/80">
+                    Canc
+                  </kbd>
                 </button>
               )}
             </div>
@@ -623,9 +719,15 @@ export const NewEventModal: React.FC = () => {
               <button
                 type="button"
                 onClick={handleBackdropClick}
-                className="h-11 px-6 rounded-full border border-[#e0e0e0] bg-white text-[14.5px] font-semibold text-[#1a1a1a] hover:bg-[#f7f7f7] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-11 px-6 rounded-full border border-[#e0e0e0] bg-white text-[14.5px] font-semibold text-[#1a1a1a] hover:bg-[#f7f7f7] transition-colors cursor-pointer"
+                title={isEditMode ? 'Annulla modifiche' : 'Annulla creazione (Canc)'}
               >
-                Annulla
+                <span>Annulla</span>
+                {!isEditMode && (
+                  <kbd className="hidden sm:inline-block ml-0.5 px-1.5 py-0.5 text-[10.5px] font-semibold rounded bg-[#f3f4f4] text-[#616161] border border-[#e0e0e0]">
+                    Canc
+                  </kbd>
+                )}
               </button>
               <button
                 type="submit"
@@ -646,6 +748,46 @@ export const NewEventModal: React.FC = () => {
             </div>
           </div>
         </form>
+
+        {/* Delete Event Confirmation Dialog (Edit Mode) */}
+        {showDeleteConfirm && editingEvent && (
+          <div
+            className="absolute inset-0 z-40 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-5 animate-backdrop-in"
+            onClick={() => setShowDeleteConfirm(false)}
+          >
+            <div
+              className="w-full max-w-[400px] bg-white rounded-[24px] border border-[#e6e6e6] shadow-[0_18px_56px_rgba(0,0,0,0.22)] p-6 space-y-4 animate-modal-in"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 className="text-[18px] font-semibold text-[#141414] leading-snug">
+                Vuoi eliminare definitivamente «{editingEvent.title}»?
+              </h3>
+              <p className="text-[13.5px] text-[#616161]">
+                L’evento verrà rimosso dal tuo calendario.
+              </p>
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDeleteConfirm(false);
+                    deleteCalendarEvent(editingEvent.id);
+                  }}
+                  className="h-10 px-4 rounded-full bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 text-[13.5px] font-semibold cursor-pointer"
+                >
+                  Sì, elimina
+                </button>
+                <button
+                  ref={cancelDeleteBtnRef}
+                  type="button"
+                  onClick={() => setShowDeleteConfirm(false)}
+                  className="h-10 px-6 rounded-full bg-[#0f6b52] hover:bg-[#0c5944] text-white text-[13.5px] font-semibold ring-2 ring-offset-2 ring-[#0f6b52]/40 cursor-pointer"
+                >
+                  No
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Unsaved Creation Discard Confirmation Dialog */}
         {showDiscardConfirm && (

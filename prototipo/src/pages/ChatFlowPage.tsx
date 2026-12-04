@@ -1,16 +1,12 @@
-import React, { useRef, useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import React, { useRef, useEffect } from 'react';
+import { useLocation, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
-  MoreHorizontal,
   Plus,
   FileText,
   CheckCircle2,
   Circle,
   Loader2,
-  LayoutGrid,
-  Upload,
-  Download,
   Volume2,
   VolumeX,
   Check,
@@ -19,11 +15,14 @@ import {
   Mic,
   MessageSquarePlus,
   MessageSquare,
+  SquarePen,
+  CalendarDays,
+  FolderOpen,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
-import { ChatInputBar } from '../components/ChatInputBar';
-import type { ChatFlowId } from '../types/app';
+import { PromptBar } from '../components/PromptBar';
+import type { ChatFlowId, DocumentItem } from '../types/app';
 
 const FLOW_LABELS: Record<ChatFlowId, string> = {
   'capire-contratto': 'Capire il contratto',
@@ -70,6 +69,7 @@ function renderFormattedText(text: string) {
 
 export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
   const { docId } = useParams<{ docId?: string }>();
+  const location = useLocation();
   const {
     chatThreads,
     documentChatThreads,
@@ -88,21 +88,49 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
     showToast,
   } = useAppState();
 
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const { isTtsSpeaking, ttsSourceId, speakText, stopSpeaking } = useVoiceAgentContext();
+  const { isTtsSpeaking, ttsSourceId, speakText, stopSpeaking, startVoiceSession } =
+    useVoiceAgentContext();
 
   const activeDoc = docId ? documents.find((d) => d.id === docId) ?? null : null;
   const messages = docId ? (documentChatThreads[docId] ?? []) : chatThreads[flowId];
   const activeSources = docId ? [docId] : sourceDocIds[flowId];
-  const showSourceSidebar = Boolean(docId) || flowId !== 'trovare-informazione';
+  const showSourceSidebar =
+    Boolean(docId) || flowId !== 'trovare-informazione' || activeSources.length > 0;
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  const handleSend = (text: string) => {
+  const handleSend = (text: string, attachedDocs: DocumentItem[] = []) => {
     if (docId) {
-      sendDocumentChatMessage(docId, text);
+      sendDocumentChatMessage(docId, text, attachedDocs);
     } else {
-      sendChatMessage(flowId, text);
+      sendChatMessage(
+        flowId,
+        text,
+        undefined,
+        attachedDocs.length > 0 ? { attachedDocs } : undefined
+      );
     }
+  };
+
+  const handleActivateLiveVoice = () => {
+    const chatTitle = activeDoc ? activeDoc.name : FLOW_LABELS[flowId];
+    const attachedDocNames = documents
+      .filter((d) => activeSources.includes(d.id))
+      .map((d) => d.name);
+
+    navigateTo('/voce-live', `Voce · ${chatTitle}`, 'voice');
+    void startVoiceSession({
+      continuation:
+        messages.length > 0
+          ? {
+              flowId: docId ? undefined : flowId,
+              docId,
+              title: chatTitle,
+              returnRoute: location.pathname,
+              messages,
+              attachedDocNames,
+            }
+          : undefined,
+    });
   };
 
   const handleStartFreshChat = () => {
@@ -139,72 +167,38 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        {/* Top-Right: 3 Icon-Only Quick Action Buttons (Nuova chat, Calendario, Archivio) */}
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={handleStartFreshChat}
-            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-white border border-[#dcdcdc] hover:bg-[#f5f5f5] text-[13px] font-semibold text-[#141414] cursor-pointer"
-            title="Inizia una nuova conversazione pulita"
+            className="w-9 h-9 rounded-full bg-[#f5f7f6] hover:bg-[#e8eeeb] border border-[#e4e9e7] flex items-center justify-center text-[#0f6b52] cursor-pointer transition-colors"
+            title="Nuova chat"
+            aria-label="Nuova chat"
           >
-            <MessageSquarePlus className="w-3.5 h-3.5 text-[#0f6b52]" />
-            Nuova chat
+            <SquarePen className="w-[17px] h-[17px]" />
           </button>
 
-          <div className="relative">
           <button
             type="button"
-            onClick={() => setIsMenuOpen((v) => !v)}
-            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-              isMenuOpen ? 'bg-[#eaeaea] text-black' : 'hover:bg-[#f5f5f5] text-[#616161]'
-            }`}
-            title="Opzioni conversazione"
-            aria-label="Opzioni conversazione"
+            onClick={() => navigateTo('/calendario', 'Calendario', 'calendar')}
+            className="w-9 h-9 rounded-full bg-[#f5f7f6] hover:bg-[#e8eeeb] border border-[#e4e9e7] flex items-center justify-center text-[#0f6b52] cursor-pointer transition-colors"
+            title="Calendario"
+            aria-label="Calendario"
           >
-            <MoreHorizontal className="w-5 h-5" />
+            <CalendarDays className="w-[17px] h-[17px]" />
           </button>
 
-          {isMenuOpen && (
-            <div className="absolute right-0 mt-2 w-56 bg-white rounded-[16px] border border-[#e6e6e6] shadow-[0_12px_36px_rgba(0,0,0,0.12)] p-1.5 z-30 animate-modal-in">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMenuOpen(false);
-                  navigateTo('/library', 'Library', 'library');
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] hover:bg-[#f5f5f5] text-[13.5px] text-[#141414] cursor-pointer text-left"
-              >
-                <LayoutGrid className="w-4 h-4 text-[#0f6b52]" />
-                Apri la Libreria
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMenuOpen(false);
-                  resetUploadFlow();
-                  navigateTo('/carica', 'Caricare documenti', 'upload');
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] hover:bg-[#f5f5f5] text-[13.5px] text-[#141414] cursor-pointer text-left"
-              >
-                <Upload className="w-4 h-4 text-[#0f6b52]" />
-                Carica un documento
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMenuOpen(false);
-                  showToast('Esportazione conversazione non ancora attiva nel prototipo', 'info');
-                }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[10px] hover:bg-[#f5f5f5] text-[13.5px] text-[#616161] cursor-pointer text-left"
-              >
-                <Download className="w-4 h-4" />
-                Esporta conversazione
-              </button>
-            </div>
-          )}
-          </div>
+          <button
+            type="button"
+            onClick={() => navigateTo('/library', 'Archivio', 'library')}
+            className="w-9 h-9 rounded-full bg-[#f5f7f6] hover:bg-[#e8eeeb] border border-[#e4e9e7] flex items-center justify-center text-[#0f6b52] cursor-pointer transition-colors"
+            title="Archivio documenti"
+            aria-label="Archivio documenti"
+          >
+            <FolderOpen className="w-[17px] h-[17px]" />
+          </button>
         </div>
-
-        <div className="w-24 hidden sm:block" />
       </div>
 
       {/* Center Conversation + Optional Right Source Sidebar */}
@@ -313,6 +307,38 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
               <div key={msg.id} className="space-y-3">
                 {msg.role === 'user' ? (
                   <div className="flex flex-col items-end gap-2">
+                    {msg.attachments && msg.attachments.length > 0 && (
+                      <div className="flex flex-wrap justify-end gap-2 max-w-[580px]">
+                        {msg.attachments.map((att, attIdx) => (
+                          <button
+                            key={att.id ?? `${att.name}-${attIdx}`}
+                            type="button"
+                            onClick={() => {
+                              const found =
+                                (att.id && documents.find((d) => d.id === att.id)) ||
+                                documents.find((d) => d.name === att.name);
+                              if (found) {
+                                openDocumentModal(found.id);
+                              } else {
+                                showToast(`Anteprima di ${att.name} non disponibile`, 'info');
+                              }
+                            }}
+                            className="bg-[#f7f7f7] hover:bg-[#eeeeee] rounded-[16px] p-1.5 pr-3.5 flex items-center gap-2 max-w-[260px] cursor-pointer text-left border border-[#ececec]"
+                            title={`Apri ${att.name}`}
+                          >
+                            <div className="w-8 h-8 rounded-[10px] bg-[#e7e7e7] flex items-center justify-center shrink-0">
+                              <FileText className="w-4 h-4 text-[#d13b3b]" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-[13px] font-medium text-black truncate">
+                                {att.name}
+                              </p>
+                              <p className="text-[11px] text-[#717171]">{att.size}</p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     {msg.attachment && (
                       <button
                         type="button"
@@ -542,7 +568,9 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
                       ? d.id === docId
                       : flowId === 'capire-contratto'
                         ? d.id === 'doc-contratto-matteo' || activeSources.includes(d.id)
-                        : d.folderId === 'folder-subentri' || activeSources.includes(d.id)
+                        : flowId === 'verificare-documenti'
+                          ? d.folderId === 'folder-subentri' || activeSources.includes(d.id)
+                          : activeSources.includes(d.id)
                   )
                   .map((doc) => {
                     const isChecked = activeSources.includes(doc.id);
@@ -580,14 +608,12 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
         )}
       </div>
 
-      {/* Bottom Floating Chat Input */}
-      <div className="absolute inset-x-0 bottom-5 px-6">
-        <ChatInputBar
-          onSubmit={handleSend}
-          onAttachClick={() => {
-            resetUploadFlow();
-            navigateTo('/carica', 'Caricare documenti', 'upload');
-          }}
+      {/* Bottom Floating Unified PromptBar (identical to Home) */}
+      <div className="absolute inset-x-0 bottom-5 px-6 z-30">
+        <PromptBar
+          maxLines={5}
+          onSubmitPrompt={handleSend}
+          onActivateLiveVoice={handleActivateLiveVoice}
         />
       </div>
     </div>

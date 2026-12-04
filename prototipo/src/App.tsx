@@ -9,6 +9,7 @@ import { CalendarPage } from './pages/CalendarPage';
 import { ChatFlowPage } from './pages/ChatFlowPage';
 import { UploadPage } from './pages/UploadPage';
 import { VoiceChatPage } from './pages/VoiceChatPage';
+import { VoiceLivePage } from './pages/VoiceLivePage';
 
 export const App: React.FC = () => {
   return (
@@ -38,6 +39,7 @@ export const App: React.FC = () => {
                 element={<ChatFlowPage flowId="capire-contratto" />}
               />
               <Route path="/voce" element={<VoiceChatPage />} />
+              <Route path="/voce-live" element={<VoiceLivePage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </AppShell>

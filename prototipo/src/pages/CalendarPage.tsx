@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  CalendarDays,
   ChevronLeft,
   ChevronRight,
   Plus,
@@ -8,6 +10,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
+import { FloatingHousePrompt } from '../components/FloatingHousePrompt';
 import {
   formatHourAmPm,
   formatShortMonthYear,
@@ -299,6 +302,7 @@ export const CalendarPage: React.FC = () => {
     goToTodayMonth,
     openEventModal,
     openEditEventModal,
+    navigateTo,
   } = useAppState();
 
   const weekScrollRef = useRef<HTMLDivElement | null>(null);
@@ -405,14 +409,29 @@ export const CalendarPage: React.FC = () => {
   };
 
   return (
-    <div className="h-[calc(100vh-58px)] flex flex-col px-5 sm:px-7 pt-3 pb-3.5 overflow-hidden">
+    <div className="h-[calc(100vh-58px)] flex flex-col px-5 sm:px-7 pt-3 pb-3.5 overflow-hidden relative">
       {/* Unified 2x2 Grid: Row 1 = Aligned Headers | Row 2 = Same-Height Containers (Left: In programma, Right: Calendario) */}
       <div className="grid grid-cols-1 xl:grid-cols-[320px_minmax(0,1fr)] xl:grid-rows-[auto_minmax(0,1fr)] gap-x-5 gap-y-3 flex-1 min-h-0 overflow-hidden">
-        {/* ROW 1, COL 1 (Left Header): Clean "Calendario" Title Only */}
-        <div className="flex items-center">
-          <h1 className="text-[28px] sm:text-[32px] font-semibold text-[#141414] leading-none tracking-[-0.02em]">
-            Calendario
-          </h1>
+        {/* ROW 1, COL 1 (Left Header): Back button on left + optically centered Calendar icon & title */}
+        <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigateTo('/', 'Home', 'home')}
+            className="w-8 h-8 rounded-full border border-[#dce2df] flex items-center justify-center text-[#4a524f] hover:bg-[#f4f6f5] transition-colors cursor-pointer shrink-0"
+            title="Torna alla Home"
+            aria-label="Torna indietro"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+
+          <div className="flex items-center justify-center gap-2 min-w-0">
+            <CalendarDays className="w-6 h-6 text-[#0f6b52] shrink-0" />
+            <h1 className="text-[26px] sm:text-[28px] font-semibold text-[#141414] leading-none tracking-[-0.02em] truncate">
+              Calendario
+            </h1>
+          </div>
+
+          <div className="w-8 shrink-0" aria-hidden="true" />
         </div>
 
         {/* ROW 1, COL 2 (Right Header): Aligned exactly to Calendar container edges & vertically centered */}
@@ -757,6 +776,9 @@ export const CalendarPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Bottom Centered "House" Pill expanding on hover into shared PromptBar */}
+      <FloatingHousePrompt />
     </div>
   );
 };

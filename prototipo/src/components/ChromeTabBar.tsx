@@ -2,14 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   Home,
-  LayoutGrid,
-  Calendar,
+  FolderOpen,
+  CalendarDays,
   FileText,
   Upload,
   AudioLines,
   Plus,
   X,
-  Inbox,
+  User,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import type { AppTabIcon } from '../types/app';
@@ -22,9 +22,9 @@ function TabFavicon({ icon, active }: { icon: AppTabIcon; active: boolean }) {
     case 'home':
       return <Home className={cls} />;
     case 'library':
-      return <LayoutGrid className={cls} />;
+      return <FolderOpen className={cls} />;
     case 'calendar':
-      return <Calendar className={cls} />;
+      return <CalendarDays className={cls} />;
     case 'upload':
       return <Upload className={cls} />;
     case 'voice':
@@ -235,35 +235,34 @@ export const ChromeTabBar: React.FC = () => {
         </button>
       </div>
 
-      {/* Fixed Right Utility Icons */}
-      <div className="flex items-center gap-2 mb-1 shrink-0">
+      {/* Fixed Right Utility Pill: Calendario, Archivio, Profilo (equidistant, identical 36x36px) */}
+      <div className="inline-flex items-center gap-1.5 p-1 mb-1 rounded-full bg-white/85 border border-[#e3e7e5] shadow-[0_1px_4px_rgba(0,0,0,0.04)] shrink-0">
         <button
           type="button"
-          onClick={() => navigateTo('/library', 'Library', 'library')}
-          className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ${
-            location.pathname === '/library'
-              ? 'bg-white text-[#0f6b52] shadow-xs'
-              : 'text-[#191919] hover:bg-white/80'
+          onClick={() => navigateTo('/calendario', 'Calendario', 'calendar')}
+          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+            location.pathname === '/calendario'
+              ? 'bg-[#def0e5] text-[#0f6b52]'
+              : 'bg-[#f2f4f3] text-[#3d4441] hover:bg-[#e6ece9]'
           }`}
-          title="Apri la libreria"
-          aria-label="Apri la libreria"
+          title="Calendario"
+          aria-label="Calendario"
         >
-          <LayoutGrid className="w-[18px] h-[18px]" />
+          <CalendarDays className="w-[18px] h-[18px]" strokeWidth={2} />
         </button>
 
         <button
           type="button"
-          onClick={() => navigateTo('/calendario', 'Calendario', 'calendar')}
-          className={`relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ${
-            location.pathname === '/calendario'
-              ? 'bg-white text-[#0f6b52] shadow-xs'
-              : 'text-[#191919] hover:bg-white/80'
+          onClick={() => navigateTo('/library', 'Archivio', 'library')}
+          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+            location.pathname === '/library'
+              ? 'bg-[#def0e5] text-[#0f6b52]'
+              : 'bg-[#f2f4f3] text-[#3d4441] hover:bg-[#e6ece9]'
           }`}
-          title="Calendario e notifiche"
-          aria-label="Calendario e notifiche"
+          title="Archivio documenti"
+          aria-label="Archivio documenti"
         >
-          <Inbox className="w-[18px] h-[18px]" />
-          <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#13a10e] ring-2 ring-[#f5f5f5]" />
+          <FolderOpen className="w-[18px] h-[18px]" strokeWidth={2} />
         </button>
 
         <button
@@ -271,10 +270,11 @@ export const ChromeTabBar: React.FC = () => {
           onClick={() =>
             showToast('Profilo Marco · Impostazioni non ancora attive nel prototipo', 'info')
           }
-          className="w-8 h-8 rounded-full bg-[#89f58b] text-[#005601] flex items-center justify-center text-[15px] font-medium cursor-pointer"
+          className="w-9 h-9 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
           title="Profilo utente"
+          aria-label="Profilo utente"
         >
-          M
+          <User className="w-[18px] h-[18px]" strokeWidth={2} />
         </button>
       </div>
     </header>

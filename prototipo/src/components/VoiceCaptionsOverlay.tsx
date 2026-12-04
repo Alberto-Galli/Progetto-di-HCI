@@ -62,6 +62,9 @@ export const VoiceCaptionsOverlay: React.FC = () => {
     ];
   }, [currentRoute, selectedDocumentId]);
 
+  // VoiceLivePage already renders full-screen live status, micVolume and transcripts
+  if (currentRoute === '/voce-live') return null;
+
   if (!isActive && !liveError) return null;
 
   // Compact restore pill when captions are hidden

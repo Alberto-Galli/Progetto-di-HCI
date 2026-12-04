@@ -7,7 +7,7 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
 ## 1. Struttura delle cartelle
 
 ```text
-├── index.html                        # Entry HTML + Google Fonts (Inter, Pacifico)
+├── index.html                        # Entry HTML + Google Fonts (Inter, Pacifico, Merriweather, Caveat)
 ├── vite.config.ts                    # Vite + React + @tailwindcss/vite
 ├── api/
 │   └── chat.ts                       # Vercel Serverless Function per agente testuale (usa GEMINI_API_KEY server-side)
@@ -35,12 +35,14 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
     ├── components/
     │   ├── AppShell.tsx              # Layout principale + modali globali + VoiceCaptionsOverlay + DebugDrawer
     │   ├── ChromeTabBar.tsx          # Tab bar stile Google Chrome (curve concave, shrink, D&D, Alt+T/W)
-    │   ├── ChatInputBar.tsx          # Barra flottante "Ask anything..." con pulsante voce live collegato a VoiceAgentContext
+    │   ├── ChatInputBar.tsx          # Barra flottante "Ask anything..." per le schermate chat interne
+    │   ├── PromptBar.tsx             # Barra comandi condivisa Home/Chat/Calendario (max 5 righe, popover + verso l'alto, allegati multipli, dettatura STT verde, stop neutro in elaborazione AI)
+    │   ├── FloatingHousePrompt.tsx   # Pillola "House" (Pacifico) in basso nel Calendario che si espande su hover in PromptBar con persistenza durante la scrittura
     │   ├── VoiceCaptionsOverlay.tsx  # Barra sottotitoli live (Captions), stato HCI e chip suggeriti contestuali
-    │   ├── DocumentPreviewModal.tsx  # Anteprima documento con pulsante Ascolta (TTS), tag colorati, Condividi e Stampa
+    │   ├── DocumentPreviewModal.tsx  # Modale dettaglio documento (Overview + Documento completo, barra superiore Ascolta/Condividi/Stampa)
+    │   ├── DocumentTypeIcon.tsx      # Iconografia tipo file (Contratti/Legali con sigillo, Documenti d'Identità, Generici stile Docs)
+    │   ├── HomeUploadModal.tsx       # Modale riepilogo upload dalla Home con scelta cartella destinazione (default Archivio) e creazione rapida cartella
     │   ├── FolderModals.tsx          # Modali CRUD cartelle (Crea, Rinomina, Sposta albero, Elimina)
-    │   ├── TagManagerModal.tsx       # Gestione tag personalizzati (crea/modifica/elimina con palette)
-    │   ├── TagPopover.tsx            # Popover inline "+ Tag" con ricerca e creazione rapida
     │   ├── ShareDocumentModal.tsx    # Condivisione link, invito email e Web Share API
     │   ├── NewEventModal.tsx         # Scheda creazione/modifica evento (colori, AM-PM con memoria, allegati, conferma scarto)
     │   ├── FilePickerModal.tsx       # Esplora file dimostrativo + selezione file reale
@@ -49,12 +51,13 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
     │   ├── ToastContainer.tsx        # Notifiche toast globali per azioni in-page (UI e tool vocali)
     │   └── AgentDebugDrawer.tsx      # Pannello debug (Ctrl+Shift+D): Context JSON, Tools, Log
     └── pages/
-        ├── HomePage.tsx              # Dashboard con 4 percorsi, anteprima calendario e chat bar
-        ├── LibraryPage.tsx           # Archivio con cartelle annidate, D&D, tag multipli, multi-selezione, ordinamento
+        ├── HomePage.tsx              # Homepage Housedoc centrata (intestazione, 3 pulsanti rapidi, HomePromptBar a ~3/4)
+        ├── LibraryPage.tsx           # Archivio a 5 livelli (Breadcrumb, Controlli, Ricerca centrata, Cartelle compatte, Documenti con stella e barra contestuale)
         ├── CalendarPage.tsx          # Calendario Settimana (scroll 8 AM) / Mese + sidebar "In programma" virtualizzata
-        ├── ChatFlowPage.tsx          # Percorsi chat AI + sidebar Source
+        ├── ChatFlowPage.tsx          # Percorsi chat AI con PromptBar unificata, 3 icone rapide in alto a destra (Nuova chat, Calendario, Archivio) e sidebar Source
         ├── UploadPage.tsx            # Flusso caricamento + scelta OCR + verifica/correzione manuale
-        └── VoiceChatPage.tsx         # Chat vocale (ascolto, risposta "In breve", riproduzione)
+        ├── VoiceChatPage.tsx         # Chat vocale (ascolto, risposta "In breve", riproduzione)
+        └── VoiceLivePage.tsx         # Schermata dedicata modalità vocale espansa (/voce-live) reattiva a micVolume
 ```
 
 ---
@@ -63,14 +66,15 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
 
 | Rotta | Pagina | Scopo |
 | :--- | :--- | :--- |
-| `/` | `HomePage` | Homepage con i 4 percorsi principali, anteprima calendario e barra chat |
-| `/library` | `LibraryPage` | Archivio documenti (`Recents`, `Favorite`), cartelle e ricerca |
+| `/` | `HomePage` | Homepage Housedoc con intestazione, 3 pulsanti rapidi (Calendario, Archivio, Upload) e `HomePromptBar` a ~3/4 |
+| `/library` | `LibraryPage` | Archivio documenti a 5 livelli (breadcrumb, ordinamento/upload/nuova cartella, ricerca centrata, cartelle compatte, documenti con preferiti e selezione multipla) |
 | `/calendario` | `CalendarPage` | Vista mensile navigabile, agenda laterale e creazione/eliminazione eventi |
 | `/carica` | `UploadPage` | Caricamento JPEG/PDF, scelta OCR, verifica parole incerte e correzione manuale |
 | `/chat/capire-contratto` | `ChatFlowPage` | Analisi clausole contratto con sidebar `Source` |
 | `/chat/trovare-informazione` | `ChatFlowPage` | Domande sui documenti con card estratto evidenziato e pulsante `Open file` |
 | `/chat/verificare-documenti` | `ChatFlowPage` | Verifica incrociata documenti subentro (Matteo Rossi / Luca Bianchi) + riverifica |
 | `/voce` | `VoiceChatPage` | Interfaccia vocale (`Parla, ti ascolto`, risposta con card `In breve`, riproduzione) |
+| `/voce-live` | `VoiceLivePage` | Modalità vocale live espansa centrata con visualizzatore reattivo al `micVolume` e trascrizione live |
 
 ---
 
@@ -123,8 +127,6 @@ Ogni tool rispetta il contratto `AgentToolDefinition` (`name`, `description`, `p
 | `set_agent_status` | `status` (`idle` \| `listening` \| `thinking` \| `acting` \| `speaking`) | Aggiorna lo stato visivo dell’agente |
 | `create_folder` | `name`, `parentId?`, `color?` | Crea una nuova cartella nell’Archivio (root o sottocartella) |
 | `move_archive_item` | `itemType` (`document` \| `folder`), `itemId`, `targetFolderId?` | Sposta un documento o una cartella in un’altra cartella (con protezione anti-ciclo) |
-| `create_tag` | `name`, `color?` | Crea un nuovo tag personalizzato colorato |
-| `assign_tags_to_document` | `documentId`, `tagIds` | Assegna uno o più tag (per ID o nome) a un documento |
 | `sort_archive` | `sortBy` (`archivedAt` \| `expirationDate` \| `name`), `order?` (`asc` \| `desc`) | Ordina l’Archivio mantenendo le cartelle prima dei documenti e scadenze nulle in fondo |
 | `share_document` | `documentId` | Apre la modale di condivisione per un documento |
 | `print_document` | `documentId` | Avvia la stampa di un documento tramite finestra di stampa del browser |

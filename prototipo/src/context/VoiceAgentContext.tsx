@@ -20,7 +20,13 @@ import {
 import { AudioManager } from '../agent/audioManager';
 import { ttsManager } from '../agent/ttsManager';
 import { useAppState } from './AppStateContext';
-import type { AgentStatus, AgentToolDefinition, JsonSchemaProperty } from '../types/app';
+import type {
+  AgentStatus,
+  AgentToolDefinition,
+  ChatFlowId,
+  ChatMessage,
+  JsonSchemaProperty,
+} from '../types/app';
 
 const LIVE_MODEL = 'gemini-3.8-live';
 
@@ -97,8 +103,6 @@ const TOOL_ACTION_LABELS: Record<string, string> = {
   close_document: 'Sto chiudendo l’anteprima...',
   create_folder: 'Sto creando la cartella...',
   move_archive_item: 'Sto spostando l’elemento...',
-  create_tag: 'Sto creando il tag...',
-  assign_tags_to_document: 'Sto assegnando i tag...',
   sort_archive: 'Sto ordinando l’archivio...',
   share_document: 'Sto aprendo la condivisione...',
   print_document: 'Sto preparando la stampa...',
@@ -152,6 +156,15 @@ export interface LiveTranscriptState {
   actionLabel: string | null;
 }
 
+export interface VoiceChatContinuation {
+  flowId?: ChatFlowId;
+  docId?: string;
+  title: string;
+  returnRoute: string;
+  messages: ChatMessage[];
+  attachedDocNames?: string[];
+}
+
 export interface VoiceAgentContextValue {
   agentStatus: AgentStatus;
   hasApiKey: boolean;
@@ -165,9 +178,10 @@ export interface VoiceAgentContextValue {
   isFallbackMode: boolean;
   micVolume: number;
   liveTranscript: LiveTranscriptState;
+  activeContinuation: VoiceChatContinuation | null;
   captionsVisible: boolean;
   setCaptionsVisible: (visible: boolean) => void;
-  startVoiceSession: () => Promise<void>;
+  startVoiceSession: (options?: { continuation?: VoiceChatContinuation }) => Promise<void>;
   stopVoiceSession: () => Promise<void>;
   toggleVoiceSession: () => Promise<void>;
   toggleWakeWordMode: () => Promise<void>;
@@ -211,6 +225,8 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     uploadStep,
     ocrIssues,
     chatThreads,
+    appendVoiceTurnToChat,
+    appendVoiceTurnToDocumentChat,
     voiceMode,
     events,
     documents,
@@ -232,8 +248,12 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     assistant: '',
     actionLabel: null,
   });
+  const [activeContinuation, setActiveContinuation] = useState<VoiceChatContinuation | null>(null);
 
   const sessionRef = useRef<Session | null>(null);
+  const continuationRef = useRef<VoiceChatContinuation | null>(null);
+  const turnUserTextRef = useRef<string>('');
+  const turnAssistantTextRef = useRef<string>('');
   const audioManagerRef = useRef<AudioManager | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const recognitionModeRef = useRef<KeywordListenerMode | null>(null);
@@ -261,6 +281,64 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const getContextRef = useRef(getAgentContextSnapshot);
   getContextRef.current = getAgentContextSnapshot;
+
+  const syncVoiceTurnToContinuationChat = useCallback(
+    (userText: string, assistantText: string) => {
+      const cont = continuationRef.current;
+      if (!cont) return;
+
+      const cleanUser = userText.trim();
+      const cleanAssistant = assistantText.trim();
+      if (!cleanUser && !cleanAssistant) return;
+
+      const now = new Date().toLocaleTimeString('it-IT', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const added: ChatMessage[] = [];
+
+      if (cleanUser) {
+        if (cont.docId) {
+          appendVoiceTurnToDocumentChat(cont.docId, 'user', cleanUser);
+        } else if (cont.flowId) {
+          appendVoiceTurnToChat(cont.flowId, 'user', cleanUser);
+        }
+        added.push({
+          id: `msg-vc-u-${Date.now()}`,
+          role: 'user',
+          content: cleanUser,
+          timestamp: now,
+          modality: 'voice',
+        });
+      }
+
+      if (cleanAssistant) {
+        if (cont.docId) {
+          appendVoiceTurnToDocumentChat(cont.docId, 'assistant', cleanAssistant);
+        } else if (cont.flowId) {
+          appendVoiceTurnToChat(cont.flowId, 'assistant', cleanAssistant);
+        }
+        added.push({
+          id: `msg-vc-a-${Date.now() + 1}`,
+          role: 'assistant',
+          content: cleanAssistant,
+          timestamp: now,
+          modality: 'voice',
+          sourceBadge: 'House · Voce',
+        });
+      }
+
+      if (added.length > 0) {
+        const updated: VoiceChatContinuation = {
+          ...cont,
+          messages: [...cont.messages, ...added],
+        };
+        continuationRef.current = updated;
+        setActiveContinuation(updated);
+      }
+    },
+    [appendVoiceTurnToChat, appendVoiceTurnToDocumentChat]
+  );
 
   // Real-time AnalyserNode micVolume polling (~25fps while capturing)
   useEffect(() => {
@@ -414,11 +492,6 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         reply = res.ok
           ? `Ho creato la nuova cartella ${folderName} nell’archivio.`
           : res.message;
-      } else if (lower.includes('crea') && lower.includes('tag')) {
-        const match = prompt.match(/tag\s+["«']?([a-zA-Z0-9àèéìòùÀÈÉÌÒÙ\s_-]+?)["»']?$/i);
-        const tagName = match?.[1]?.trim() || 'Importante';
-        executeToolRef.current('create_tag', { name: tagName, color: '#0f6b52' });
-        reply = `Ho creato il nuovo tag personalizzato ${tagName}.`;
       } else if (lower.includes('condividi')) {
         const ctx = getContextRef.current();
         const docId =
@@ -464,13 +537,25 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         executeToolRef.current('navigate_to_page', { path: '/' });
         reply = 'Eccoci tornati alla Home di HomeDoc.';
       } else {
-        const ctx = getContextRef.current();
-        reply = `Sei nella schermata ${ctx.screenTitle}. Posso aprire l’archivio, ordinare per scadenza, riassumere un documento o leggere i tuoi impegni in calendario.`;
+        const cont = continuationRef.current;
+        if (cont && cont.messages.length > 0) {
+          const lastAssistant = [...cont.messages].reverse().find((m) => m.role === 'assistant');
+          const snippet = lastAssistant
+            ? lastAssistant.content.replace(/\s+/g, ' ').trim().slice(0, 140)
+            : '';
+          reply = snippet
+            ? `Continuo dalla nostra chat su ${cont.title}. Come avevamo visto (${snippet}...), dimmi pure quale aspetto vuoi approfondire o quale azione vuoi eseguire.`
+            : `Sto continuando la nostra chat su ${cont.title}. Dimmi pure come vuoi procedere.`;
+        } else {
+          const ctx = getContextRef.current();
+          reply = `Sei nella schermata ${ctx.screenTitle}. Posso aprire l’archivio, ordinare per scadenza, riassumere un documento o leggere i tuoi impegni in calendario.`;
+        }
       }
 
+      syncVoiceTurnToContinuationChat(prompt, reply);
       speakText(reply);
     },
-    [setAgentStatus, speakText]
+    [setAgentStatus, speakText, syncVoiceTurnToContinuationChat]
   );
 
   const sendSilentContextUpdate = useCallback(
@@ -612,6 +697,7 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       if (serverContentAny?.inputTranscription?.text) {
         const chunk = serverContentAny.inputTranscription.text;
+        turnUserTextRef.current = `${turnUserTextRef.current} ${chunk}`.trim();
         setLiveTranscript((prev) => ({
           ...prev,
           user: (prev.user + ' ' + chunk).trim().slice(-220),
@@ -620,6 +706,7 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       if (serverContentAny?.outputTranscription?.text) {
         const chunk = serverContentAny.outputTranscription.text;
+        turnAssistantTextRef.current = `${turnAssistantTextRef.current} ${chunk}`.trim();
         setLiveTranscript((prev) => ({
           ...prev,
           assistant: (prev.assistant + ' ' + chunk).trim().slice(-280),
@@ -718,6 +805,12 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         sentStreamEndRef.current = false;
         lastVoiceActivityAtRef.current = Date.now();
 
+        if (turnUserTextRef.current || turnAssistantTextRef.current) {
+          syncVoiceTurnToContinuationChat(turnUserTextRef.current, turnAssistantTextRef.current);
+          turnUserTextRef.current = '';
+          turnAssistantTextRef.current = '';
+        }
+
         const isStillPlaying = audioManagerRef.current?.isPlaybackActive() ?? false;
         if (!isStillPlaying) {
           stopKeywordListener();
@@ -726,7 +819,7 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }
       }
     },
-    [addLiveEvent, setAgentStatus, stopKeywordListener, updateMicGate]
+    [addLiveEvent, setAgentStatus, stopKeywordListener, syncVoiceTurnToContinuationChat, updateMicGate]
   );
 
   const startSilenceMonitor = useCallback(() => {
@@ -887,6 +980,16 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         httpOptions: { apiVersion: 'v1beta' },
       });
       const functionDeclarations = convertToolsToFunctionDeclarations(agentTools);
+      const cont = continuationRef.current;
+      const effectiveSystemInstruction =
+        cont && cont.messages.length > 0
+          ? `${SYSTEM_INSTRUCTION}
+
+CONTINUAZIONE CONVERSAZIONE TESTUALE ATTIVA ("${cont.title}"):
+- L'utente proviene direttamente dalla chat testuale qui sotto e ha scelto di continuare la stessa conversazione a voce.
+- Ricorda fedelmente TUTTA la cronologia dei messaggi scambiati finora${cont.attachedDocNames && cont.attachedDocNames.length > 0 ? ` e i documenti allegati (${cont.attachedDocNames.join(', ')})` : ''}.
+- Rispondi come naturale proseguimento della conversazione senza ripetere saluti introduttivi né chiedere nuovamente informazioni già fornite.`
+          : SYSTEM_INSTRUCTION;
 
       const session = await ai.live.connect({
         model: LIVE_MODEL,
@@ -904,7 +1007,7 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           realtimeInputConfig: {
             activityHandling: ActivityHandling.NO_INTERRUPTION,
           },
-          systemInstruction: SYSTEM_INSTRUCTION,
+          systemInstruction: effectiveSystemInstruction,
           tools: [{ functionDeclarations }],
         },
         callbacks: {
@@ -944,6 +1047,42 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       sessionStartedAtRef.current = Date.now();
 
       sendSilentContextUpdate('connessione iniziale');
+
+      // Inject full text chat history so Gemini Live continues the exact same conversation
+      if (cont && cont.messages.length > 0) {
+        const historyTurns = cont.messages
+          .filter((m) => m.content.trim().length > 0)
+          .map((m) => {
+            const attachedNote =
+              m.attachments && m.attachments.length > 0
+                ? `[Allegati: ${m.attachments.map((a) => a.name).join(', ')}]\n`
+                : m.attachment
+                  ? `[Allegato: ${m.attachment.name}]\n`
+                  : '';
+            return {
+              role: (m.role === 'user' ? 'user' : 'model') as 'user' | 'model',
+              parts: [{ text: `${attachedNote}${m.content}` }],
+            };
+          });
+
+        if (historyTurns.length > 0) {
+          try {
+            session.sendClientContent({
+              turns: historyTurns,
+              turnComplete: false,
+            });
+            addLiveEvent(
+              'context',
+              'Storico chat testuale caricato nella sessione vocale',
+              `${historyTurns.length} messaggi da "${cont.title}"`
+            );
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            addLiveEvent('error', 'Errore caricamento storico chat in voce', msg);
+          }
+        }
+      }
+
       startSilenceMonitor();
     } catch (err) {
       await audioManager.stop();
@@ -1116,11 +1255,20 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     addLiveEvent('connection', 'Sessione vocale terminata');
   }, [addLiveEvent, setWakeWordState, stopKeywordListener, stopLiveSession]);
 
-  const startVoiceSession = useCallback(async () => {
-    voiceModeEnabledRef.current = true;
-    AudioManager.playChime('activate');
-    await startLiveSession();
-  }, [startLiveSession]);
+  const startVoiceSession = useCallback(
+    async (options?: { continuation?: VoiceChatContinuation }) => {
+      const nextContinuation = options?.continuation ?? null;
+      continuationRef.current = nextContinuation;
+      setActiveContinuation(nextContinuation);
+      turnUserTextRef.current = '';
+      turnAssistantTextRef.current = '';
+
+      voiceModeEnabledRef.current = true;
+      AudioManager.playChime('activate');
+      await startLiveSession();
+    },
+    [startLiveSession]
+  );
 
   const toggleVoiceSession = useCallback(async () => {
     // If currently speaking (Live API or TTS), interrupt immediately
@@ -1168,6 +1316,7 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           setAgentStatus('thinking');
           hasUserSpokenRef.current = true;
           lastVoiceActivityAtRef.current = Date.now();
+          turnUserTextRef.current = cleaned;
           session.sendClientContent({
             turns: [{ role: 'user', parts: [{ text: cleaned }] }],
             turnComplete: true,
@@ -1211,6 +1360,8 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     uploadStep,
     ocrIssues,
     chatThreads,
+    appendVoiceTurnToChat,
+    appendVoiceTurnToDocumentChat,
     voiceMode,
     events,
     documents,
@@ -1247,6 +1398,7 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       isFallbackMode,
       micVolume,
       liveTranscript,
+      activeContinuation,
       captionsVisible,
       setCaptionsVisible,
       startVoiceSession,
@@ -1269,6 +1421,7 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       isFallbackMode,
       micVolume,
       liveTranscript,
+      activeContinuation,
       captionsVisible,
       startVoiceSession,
       stopVoiceSession,

@@ -1,0 +1,354 @@
+import React, { useEffect, useState } from 'react';
+import {
+  X,
+  Upload,
+  Folder,
+  FolderPlus,
+  FileText,
+  Image as ImageIcon,
+  FileType,
+  File as FileIcon,
+  Check,
+  Loader2,
+} from 'lucide-react';
+import { useAppState } from '../context/AppStateContext';
+import { COLOR_PRESETS } from '../data/mockData';
+
+function formatFileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function renderFileIcon(file: File) {
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  if (file.type === 'application/pdf' || ext === 'pdf') {
+    return <FileText className="w-4 h-4 text-[#d13b3b] shrink-0" />;
+  }
+  if (file.type.startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)) {
+    return <ImageIcon className="w-4 h-4 text-[#2563eb] shrink-0" />;
+  }
+  if (file.type === 'text/plain' || ext === 'txt' || ext === 'md') {
+    return <FileType className="w-4 h-4 text-[#0f6b52] shrink-0" />;
+  }
+  return <FileIcon className="w-4 h-4 text-[#616161] shrink-0" />;
+}
+
+interface HomeUploadModalProps {
+  files: File[];
+  onRemoveFile: (index: number) => void;
+  onCancel: () => void;
+  onCompleted: () => void;
+}
+
+export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
+  files,
+  onRemoveFile,
+  onCancel,
+  onCompleted,
+}) => {
+  const { folders, createFolder, addUploadedDocument, showToast } = useAppState();
+
+  // Default destination is always Archivio root (null)
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [isCreatingFolder, setIsCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [newFolderColor, setNewFolderColor] = useState<string>(COLOR_PRESETS[0]);
+  const [isSaving, setIsSaving] = useState(false);
+
+  // Close cleanly on Escape
+  useEffect(() => {
+    if (files.length === 0) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSaving) {
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [files.length, isSaving, onCancel]);
+
+  if (files.length === 0) return null;
+
+  const selectedFolder = selectedFolderId
+    ? folders.find((f) => f.id === selectedFolderId) ?? null
+    : null;
+  const destinationLabel = selectedFolder ? selectedFolder.name : 'Archivio';
+
+  const handleCreateQuickFolder = () => {
+    const trimmed = newFolderName.trim();
+    if (!trimmed) return;
+    const created = createFolder(trimmed, selectedFolderId, newFolderColor);
+    setSelectedFolderId(created.id);
+    setNewFolderName('');
+    setNewFolderColor(COLOR_PRESETS[0]);
+    setIsCreatingFolder(false);
+  };
+
+  const handleConfirmUpload = async () => {
+    if (files.length === 0 || isSaving) return;
+    setIsSaving(true);
+    let uploadedCount = 0;
+
+    try {
+      for (const file of files) {
+        const created = await addUploadedDocument(file, {
+          openPreview: false,
+          folderId: selectedFolderId,
+          silentToast: true,
+        });
+        if (created) uploadedCount += 1;
+      }
+
+      if (uploadedCount > 0) {
+        showToast(
+          uploadedCount === 1
+            ? `1 documento caricato in «${destinationLabel}»`
+            : `${uploadedCount} documenti caricati in «${destinationLabel}»`,
+          'success'
+        );
+      }
+      onCompleted();
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const renderFolderTree = (parentId: string | null, depth = 1): React.ReactNode => {
+    const children = folders.filter((f) => f.parentId === parentId);
+    return children.map((f) => {
+      const isSelected = selectedFolderId === f.id;
+      return (
+        <React.Fragment key={f.id}>
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={() => setSelectedFolderId(f.id)}
+            style={{ paddingLeft: `${12 + depth * 18}px` }}
+            className={`w-full flex items-center justify-between gap-2 py-2 pr-3 rounded-[10px] text-left text-[13.5px] transition-colors cursor-pointer ${
+              isSelected
+                ? 'bg-[#e8f5ef] text-[#0f6b52] font-semibold'
+                : 'hover:bg-[#f5f7f6] text-[#1c1c1c]'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Folder className="w-4 h-4 shrink-0" style={{ color: f.color }} />
+              <span className="truncate">{f.name}</span>
+            </span>
+            {isSelected && <Check className="w-4 h-4 text-[#0f6b52] shrink-0" />}
+          </button>
+          {renderFolderTree(f.id, depth + 1)}
+        </React.Fragment>
+      );
+    });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-4 animate-backdrop-in"
+      onClick={() => {
+        if (!isSaving) onCancel();
+      }}
+    >
+      <div
+        className="w-full max-w-[540px] max-h-[88vh] bg-white rounded-[28px] border border-[#e3e8e6] shadow-[0_22px_72px_rgba(0,0,0,0.22)] flex flex-col overflow-hidden animate-modal-in"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="px-6 pt-6 pb-4 border-b border-[#eff2f1] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-[#edf5f1] border border-[#cde3d8] flex items-center justify-center text-[#0f6b52] shrink-0">
+              <Upload className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-[19px] font-semibold text-[#141414] leading-tight">
+                Carica documenti
+              </h2>
+              <p className="text-[13px] text-[#6b7270]">
+                {files.length === 1
+                  ? '1 file pronto per il caricamento'
+                  : `${files.length} file pronti per il caricamento`}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={onCancel}
+            className="w-9 h-9 rounded-full bg-[#f4f6f5] hover:bg-[#e8eeeb] flex items-center justify-center text-[#4a524f] cursor-pointer shrink-0 disabled:opacity-50"
+            aria-label="Chiudi finestra upload"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+          {/* 1. Selected Documents Summary */}
+          <section className="space-y-2">
+            <p className="text-[12px] font-semibold uppercase tracking-wider text-[#7a8380]">
+              Documenti selezionati ({files.length})
+            </p>
+            <div className="max-h-[156px] overflow-y-auto space-y-1.5 pr-1">
+              {files.map((file, idx) => (
+                <div
+                  key={`${file.name}-${file.size}-${idx}`}
+                  className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-[#f7f9f8] border border-[#e7ecea]"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {renderFileIcon(file)}
+                    <div className="min-w-0">
+                      <p
+                        className="text-[13.5px] font-medium text-[#141414] truncate"
+                        title={file.name}
+                      >
+                        {file.name}
+                      </p>
+                      <p className="text-[11.5px] text-[#737b78]">{formatFileSize(file.size)}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => onRemoveFile(idx)}
+                    className="w-7 h-7 rounded-full hover:bg-[#e7ecea] flex items-center justify-center text-[#737b78] hover:text-[#141414] cursor-pointer shrink-0 disabled:opacity-40"
+                    title={`Rimuovi ${file.name}`}
+                    aria-label={`Rimuovi ${file.name}`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* 2. Destination Folder Selection + 3. Quick New Folder Creation */}
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[12px] font-semibold uppercase tracking-wider text-[#7a8380]">
+                Cartella di destinazione
+              </p>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => setIsCreatingFolder((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0f6b52] hover:text-[#0b5641] px-2.5 py-1 rounded-full bg-[#edf5f1] hover:bg-[#def0e5] cursor-pointer transition-colors disabled:opacity-50"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                <span>{isCreatingFolder ? 'Chiudi' : 'Nuova cartella'}</span>
+              </button>
+            </div>
+
+            {/* Inline Quick Create Folder Box */}
+            {isCreatingFolder && (
+              <div className="rounded-2xl bg-[#f5faf7] border border-[#cde3d8] p-3.5 space-y-3 animate-modal-in">
+                <p className="text-[12px] text-[#4b5a54]">
+                  Verrà creata dentro{' '}
+                  <strong className="text-[#0f6b52]">{destinationLabel}</strong> e selezionata
+                  automaticamente.
+                </p>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleCreateQuickFolder();
+                      }
+                    }}
+                    placeholder="Nome cartella (es. Bollette 2026)"
+                    className="flex-1 h-9 px-3 rounded-xl bg-white border border-[#d6e4dd] focus:border-[#0f6b52] outline-none text-[13.5px] text-[#141414] placeholder:text-[#8f9995]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!newFolderName.trim()}
+                    onClick={handleCreateQuickFolder}
+                    className="h-9 px-4 rounded-xl bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13px] font-semibold cursor-pointer disabled:opacity-45"
+                  >
+                    Crea
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {COLOR_PRESETS.slice(0, 8).map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setNewFolderColor(c)}
+                      className={`w-5 h-5 rounded-full cursor-pointer transition-transform ${
+                        newFolderColor === c ? 'ring-2 ring-offset-2 ring-[#141414] scale-105' : ''
+                      }`}
+                      style={{ backgroundColor: c }}
+                      aria-label={`Colore cartella ${c}`}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Hierarchical Folder Tree (Default: Archivio root) */}
+            <div className="max-h-[210px] overflow-y-auto border border-[#e7ecea] rounded-2xl p-2 space-y-0.5 bg-white">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => setSelectedFolderId(null)}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-[10px] text-left text-[13.5px] transition-colors cursor-pointer ${
+                  selectedFolderId === null
+                    ? 'bg-[#e8f5ef] text-[#0f6b52] font-semibold'
+                    : 'hover:bg-[#f5f7f6] text-[#1c1c1c]'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Folder className="w-4 h-4 text-[#0f6b52] shrink-0" />
+                  <span>Archivio</span>
+                </span>
+                {selectedFolderId === null && <Check className="w-4 h-4 text-[#0f6b52] shrink-0" />}
+              </button>
+              {renderFolderTree(null, 1)}
+            </div>
+          </section>
+        </div>
+
+        {/* Footer Actions */}
+        <div className="px-6 py-4 border-t border-[#eff2f1] bg-[#fafcfb] flex items-center justify-between gap-3 shrink-0">
+          <span className="text-[12.5px] text-[#6b7270] truncate">
+            Destinazione: <strong className="text-[#141414]">{destinationLabel}</strong>
+          </span>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={onCancel}
+              className="h-10 px-5 rounded-full border border-[#dce2df] bg-white hover:bg-[#f4f6f5] text-[13.5px] font-semibold text-[#1c1c1c] cursor-pointer disabled:opacity-50"
+            >
+              Annulla
+            </button>
+            <button
+              type="button"
+              disabled={isSaving || files.length === 0}
+              onClick={() => void handleConfirmUpload()}
+              className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13.5px] font-semibold shadow-xs cursor-pointer disabled:opacity-55"
+            >
+              {isSaving ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Caricamento...</span>
+                </>
+              ) : (
+                <>
+                  <Upload className="w-4 h-4" />
+                  <span>Carica</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

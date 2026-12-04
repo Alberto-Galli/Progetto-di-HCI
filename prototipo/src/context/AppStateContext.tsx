@@ -107,12 +107,20 @@ export interface AppStateContextValue extends AppStateData {
   createDocumentNote: (name: string, content: string) => DocumentItem;
 
   // Chat & Document Analysis Flows
-  sendChatMessage: (flowId: ChatFlowId, text: string, attachmentName?: string) => void;
-  sendDocumentChatMessage: (docId: string, text: string) => void;
+  isChatStreaming: boolean;
+  stopChatGeneration: () => void;
+  sendChatMessage: (
+    flowId: ChatFlowId,
+    text: string,
+    attachmentName?: string,
+    options?: { attachedDocs?: DocumentItem[]; resetThread?: boolean }
+  ) => void;
+  sendDocumentChatMessage: (docId: string, text: string, attachedDocs?: DocumentItem[]) => void;
   openDocumentChat: (docId: string, options?: { fresh?: boolean }) => void;
   clearChatThread: (flowId: ChatFlowId) => void;
   clearDocumentChat: (docId: string) => void;
   appendVoiceTurnToChat: (flowId: ChatFlowId, role: 'user' | 'assistant', content: string) => void;
+  appendVoiceTurnToDocumentChat: (docId: string, role: 'user' | 'assistant', content: string) => void;
   toggleSourceDocument: (flowId: ChatFlowId, docId: string) => void;
   uploadCorrectedSubentroDocument: () => void;
 
@@ -143,7 +151,7 @@ export interface AppStateContextValue extends AppStateData {
   selectFileForUpload: (file: PendingUploadFile) => void;
   addUploadedDocument: (
     file: File,
-    options?: { openPreview?: boolean }
+    options?: { openPreview?: boolean; folderId?: string | null; silentToast?: boolean }
   ) => Promise<DocumentItem | null>;
   startUploadWithOcr: () => void;
   uploadWithoutOcr: () => void;
@@ -191,6 +199,7 @@ const ROUTE_META: Record<string, { title: string; icon: AppTab['icon'] }> = {
   '/chat/trovare-informazione': { title: 'Trovare un’informazione', icon: 'chat' },
   '/chat/verificare-documenti': { title: 'Verificare i documenti', icon: 'chat' },
   '/voce': { title: 'Chat vocale', icon: 'voice' },
+  '/voce-live': { title: 'House · Voce', icon: 'voice' },
 };
 
 export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -226,6 +235,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     INITIAL_SOURCE_DOC_IDS
   );
   const [isChatProcessing, setIsChatProcessing] = useState<boolean>(false);
+  const [isChatStreaming, setIsChatStreaming] = useState<boolean>(false);
+  const chatAbortControllerRef = useRef<AbortController | null>(null);
+  const chatStreamIntervalRef = useRef<number | null>(null);
+  const activeStreamFinalizeRef = useRef<(() => void) | null>(null);
 
   // Calendar (synchronized with today's real date)
   const initialTodayIso = useMemo(() => getTodayIso(), []);
@@ -390,18 +403,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   // --- Library Actions ---
-  const setActiveFolderIdWithFeedback = useCallback(
-    (folderId: string | null) => {
-      setActiveFolderId(folderId);
-      if (folderId) {
-        const folder = folders.find((f) => f.id === folderId);
-        showToast(`Filtro applicato: ${folder?.name ?? folderId}`, 'info');
-      } else {
-        showToast('Filtro cartella rimosso', 'info');
-      }
-    },
-    [folders, showToast]
-  );
+  const setActiveFolderIdWithFeedback = useCallback((folderId: string | null) => {
+    setActiveFolderId(folderId);
+  }, []);
 
   const openDocumentModal = useCallback((docId: string) => setSelectedDocumentId(docId), []);
   const closeDocumentModal = useCallback(() => setSelectedDocumentId(null), []);
@@ -743,32 +747,120 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
+  const appendVoiceTurnToDocumentChat = useCallback(
+    (docId: string, role: 'user' | 'assistant', content: string) => {
+      const trimmed = content.trim();
+      if (!trimmed) return;
+      const now = new Date().toLocaleTimeString('it-IT', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setDocumentChatThreads((prev) => ({
+        ...prev,
+        [docId]: [
+          ...(prev[docId] ?? []),
+          {
+            id: `msg-dv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            role,
+            content: trimmed,
+            timestamp: now,
+            modality: 'voice',
+            sourceBadge: role === 'assistant' ? 'House · Voce' : undefined,
+          },
+        ],
+      }));
+    },
+    []
+  );
+
+  const stopChatGeneration = useCallback(() => {
+    if (chatAbortControllerRef.current) {
+      chatAbortControllerRef.current.abort();
+      chatAbortControllerRef.current = null;
+    }
+    if (chatStreamIntervalRef.current !== null) {
+      window.clearInterval(chatStreamIntervalRef.current);
+      chatStreamIntervalRef.current = null;
+    }
+    if (activeStreamFinalizeRef.current) {
+      activeStreamFinalizeRef.current();
+      activeStreamFinalizeRef.current = null;
+    }
+    setIsChatProcessing(false);
+    setIsChatStreaming(false);
+    addLiveEventRef.current('interrupted', 'Elaborazione risposta AI interrotta dall’utente');
+  }, []);
+
   // --- Chat Actions (Unified Text Agent powered by Gemini + shared Client Tools) ---
   const sendChatMessage = useCallback(
-    (flowId: ChatFlowId, text: string, attachmentName?: string) => {
+    (
+      flowId: ChatFlowId,
+      text: string,
+      attachmentName?: string,
+      options?: { attachedDocs?: DocumentItem[]; resetThread?: boolean }
+    ) => {
       const trimmed = text.trim();
       if (!trimmed) return;
+
+      // Cancel any previous in-flight generation cleanly
+      if (chatAbortControllerRef.current) {
+        chatAbortControllerRef.current.abort();
+        chatAbortControllerRef.current = null;
+      }
+      if (chatStreamIntervalRef.current !== null) {
+        window.clearInterval(chatStreamIntervalRef.current);
+        chatStreamIntervalRef.current = null;
+      }
+      if (activeStreamFinalizeRef.current) {
+        activeStreamFinalizeRef.current();
+        activeStreamFinalizeRef.current = null;
+      }
+
+      const controller = new AbortController();
+      chatAbortControllerRef.current = controller;
 
       const now = new Date().toLocaleTimeString('it-IT', {
         hour: '2-digit',
         minute: '2-digit',
       });
 
-      const historyBefore = stateRef.current.chatThreads[flowId] ?? [];
-      const attachedDocIds = stateRef.current.sourceDocIds[flowId] ?? [];
+      const resetThread = Boolean(options?.resetThread);
+      const historyBefore = resetThread ? [] : (stateRef.current.chatThreads[flowId] ?? []);
+      const passedDocs = options?.attachedDocs;
+
+      let attachedDocIds = stateRef.current.sourceDocIds[flowId] ?? [];
+      if (passedDocs !== undefined) {
+        attachedDocIds = passedDocs.map((d) => d.id);
+        setSourceDocIds((prev) => ({
+          ...prev,
+          [flowId]: attachedDocIds,
+        }));
+      }
+
+      const attachments =
+        passedDocs && passedDocs.length > 0
+          ? passedDocs.map((d) => ({
+              id: d.id,
+              name: d.name,
+              size: d.size,
+              format: d.format,
+            }))
+          : undefined;
 
       const userMsg: ChatMessage = {
         id: `msg-u-${Date.now()}`,
         role: 'user',
         content: trimmed,
-        attachment: attachmentName ? { name: attachmentName, size: '2MB' } : undefined,
+        attachment:
+          !attachments && attachmentName ? { name: attachmentName, size: '2MB' } : undefined,
+        attachments,
         timestamp: now,
         modality: 'text',
       };
 
       setChatThreads((prev) => ({
         ...prev,
-        [flowId]: [...prev[flowId], userMsg],
+        [flowId]: resetThread ? [userMsg] : [...prev[flowId], userMsg],
       }));
       setIsChatProcessing(true);
 
@@ -780,8 +872,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         agentTools: agentToolsRef.current,
         executeTool: (toolName, args) => executeAgentToolRef.current(toolName, args),
         onLogEvent: (kind, summary, detail) => addLiveEventRef.current(kind, summary, detail),
+        signal: controller.signal,
       })
         .then((reply) => {
+          if (controller.signal.aborted) return;
+          chatAbortControllerRef.current = null;
+
           const msgId = `msg-a-${Date.now()}`;
           const timestamp = new Date().toLocaleTimeString('it-IT', {
             hour: '2-digit',
@@ -800,6 +896,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           };
 
           setIsChatProcessing(false);
+          setIsChatStreaming(true);
           setChatThreads((prev) => ({
             ...prev,
             [flowId]: [...prev[flowId], streamingMsg],
@@ -810,6 +907,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const tokens = fullText.match(/\S+\s*/g) ?? [fullText];
           const wordsPerTick = tokens.length > 90 ? 3 : tokens.length > 45 ? 2 : 1;
           let tokenIndex = 0;
+
+          activeStreamFinalizeRef.current = () => {
+            setChatThreads((prev) => ({
+              ...prev,
+              [flowId]: prev[flowId].map((m) =>
+                m.id === msgId ? { ...m, isStreaming: false } : m
+              ),
+            }));
+          };
 
           const streamInterval = window.setInterval(() => {
             tokenIndex = Math.min(tokens.length, tokenIndex + wordsPerTick);
@@ -843,11 +949,22 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
             if (isDone) {
               window.clearInterval(streamInterval);
+              if (chatStreamIntervalRef.current === streamInterval) {
+                chatStreamIntervalRef.current = null;
+              }
+              activeStreamFinalizeRef.current = null;
+              setIsChatStreaming(false);
             }
           }, 26);
+
+          chatStreamIntervalRef.current = streamInterval;
         })
         .catch(() => {
+          if (chatAbortControllerRef.current === controller) {
+            chatAbortControllerRef.current = null;
+          }
           setIsChatProcessing(false);
+          setIsChatStreaming(false);
         });
     },
     []
@@ -883,107 +1000,163 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [documents, navigateTo]
   );
 
-  const sendDocumentChatMessage = useCallback((docId: string, text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
+  const sendDocumentChatMessage = useCallback(
+    (docId: string, text: string, extraAttachedDocs?: DocumentItem[]) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
 
-    const now = new Date().toLocaleTimeString('it-IT', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+      if (chatAbortControllerRef.current) {
+        chatAbortControllerRef.current.abort();
+        chatAbortControllerRef.current = null;
+      }
+      if (chatStreamIntervalRef.current !== null) {
+        window.clearInterval(chatStreamIntervalRef.current);
+        chatStreamIntervalRef.current = null;
+      }
+      if (activeStreamFinalizeRef.current) {
+        activeStreamFinalizeRef.current();
+        activeStreamFinalizeRef.current = null;
+      }
 
-    const historyBefore = stateRef.current.documentChatThreads[docId] ?? [];
+      const controller = new AbortController();
+      chatAbortControllerRef.current = controller;
 
-    const userMsg: ChatMessage = {
-      id: `msg-du-${Date.now()}`,
-      role: 'user',
-      content: trimmed,
-      timestamp: now,
-      modality: 'text',
-    };
+      const now = new Date().toLocaleTimeString('it-IT', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
 
-    setDocumentChatThreads((prev) => ({
-      ...prev,
-      [docId]: [...(prev[docId] ?? []), userMsg],
-    }));
-    setIsChatProcessing(true);
+      const historyBefore = stateRef.current.documentChatThreads[docId] ?? [];
+      const extraIds = (extraAttachedDocs ?? []).map((d) => d.id);
+      const attachedDocIds = Array.from(new Set([docId, ...extraIds]));
+      const attachments =
+        extraAttachedDocs && extraAttachedDocs.length > 0
+          ? extraAttachedDocs.map((d) => ({
+              id: d.id,
+              name: d.name,
+              size: d.size,
+              format: d.format,
+            }))
+          : undefined;
 
-    void runTextAgent({
-      prompt: trimmed,
-      history: historyBefore,
-      attachedDocIds: [docId],
-      getState: () => stateRef.current,
-      agentTools: agentToolsRef.current,
-      executeTool: (toolName, args) => executeAgentToolRef.current(toolName, args),
-      onLogEvent: (kind, summary, detail) => addLiveEventRef.current(kind, summary, detail),
-    })
-      .then((reply) => {
-        const msgId = `msg-da-${Date.now()}`;
-        const timestamp = new Date().toLocaleTimeString('it-IT', {
-          hour: '2-digit',
-          minute: '2-digit',
-        });
+      const userMsg: ChatMessage = {
+        id: `msg-du-${Date.now()}`,
+        role: 'user',
+        content: trimmed,
+        attachments,
+        timestamp: now,
+        modality: 'text',
+      };
 
-        const streamingMsg: ChatMessage = {
-          id: msgId,
-          role: 'assistant',
-          content: '',
-          sourceBadge: reply.sourceBadge,
-          modality: 'text',
-          isStreaming: true,
-          timestamp,
-        };
+      setDocumentChatThreads((prev) => ({
+        ...prev,
+        [docId]: [...(prev[docId] ?? []), userMsg],
+      }));
+      setIsChatProcessing(true);
 
-        setIsChatProcessing(false);
-        setDocumentChatThreads((prev) => ({
-          ...prev,
-          [docId]: [...(prev[docId] ?? []), streamingMsg],
-        }));
+      void runTextAgent({
+        prompt: trimmed,
+        history: historyBefore,
+        attachedDocIds,
+        getState: () => stateRef.current,
+        agentTools: agentToolsRef.current,
+        executeTool: (toolName, args) => executeAgentToolRef.current(toolName, args),
+        onLogEvent: (kind, summary, detail) => addLiveEventRef.current(kind, summary, detail),
+        signal: controller.signal,
+      })
+        .then((reply) => {
+          if (controller.signal.aborted) return;
+          chatAbortControllerRef.current = null;
 
-        const fullText = reply.text;
-        const tokens = fullText.match(/\S+\s*/g) ?? [fullText];
-        const wordsPerTick = tokens.length > 90 ? 3 : tokens.length > 45 ? 2 : 1;
-        let tokenIndex = 0;
+          const msgId = `msg-da-${Date.now()}`;
+          const timestamp = new Date().toLocaleTimeString('it-IT', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
 
-        const streamInterval = window.setInterval(() => {
-          tokenIndex = Math.min(tokens.length, tokenIndex + wordsPerTick);
-          const partialText = tokens.slice(0, tokenIndex).join('');
-          const isDone = tokenIndex >= tokens.length;
+          const streamingMsg: ChatMessage = {
+            id: msgId,
+            role: 'assistant',
+            content: '',
+            sourceBadge: reply.sourceBadge,
+            modality: 'text',
+            isStreaming: true,
+            timestamp,
+          };
 
+          setIsChatProcessing(false);
+          setIsChatStreaming(true);
           setDocumentChatThreads((prev) => ({
             ...prev,
-            [docId]: (prev[docId] ?? []).map((m) =>
-              m.id === msgId
-                ? {
-                    ...m,
-                    content: isDone ? fullText : partialText,
-                    isStreaming: !isDone,
-                    ...(isDone
-                      ? {
-                          executedActions: reply.executedActions,
-                          webCitations: reply.webCitations,
-                          searchQueries: reply.searchQueries,
-                          highlightDocId: reply.highlightDoc?.id,
-                          highlightTitle: reply.highlightDoc?.excerptTitle,
-                          highlightExcerpt:
-                            reply.highlightDoc?.highlightedClause ||
-                            reply.highlightDoc?.excerptBody,
-                        }
-                      : {}),
-                  }
-                : m
-            ),
+            [docId]: [...(prev[docId] ?? []), streamingMsg],
           }));
 
-          if (isDone) {
-            window.clearInterval(streamInterval);
+          const fullText = reply.text;
+          const tokens = fullText.match(/\S+\s*/g) ?? [fullText];
+          const wordsPerTick = tokens.length > 90 ? 3 : tokens.length > 45 ? 2 : 1;
+          let tokenIndex = 0;
+
+          activeStreamFinalizeRef.current = () => {
+            setDocumentChatThreads((prev) => ({
+              ...prev,
+              [docId]: (prev[docId] ?? []).map((m) =>
+                m.id === msgId ? { ...m, isStreaming: false } : m
+              ),
+            }));
+          };
+
+          const streamInterval = window.setInterval(() => {
+            tokenIndex = Math.min(tokens.length, tokenIndex + wordsPerTick);
+            const partialText = tokens.slice(0, tokenIndex).join('');
+            const isDone = tokenIndex >= tokens.length;
+
+            setDocumentChatThreads((prev) => ({
+              ...prev,
+              [docId]: (prev[docId] ?? []).map((m) =>
+                m.id === msgId
+                  ? {
+                      ...m,
+                      content: isDone ? fullText : partialText,
+                      isStreaming: !isDone,
+                      ...(isDone
+                        ? {
+                            executedActions: reply.executedActions,
+                            webCitations: reply.webCitations,
+                            searchQueries: reply.searchQueries,
+                            highlightDocId: reply.highlightDoc?.id,
+                            highlightTitle: reply.highlightDoc?.excerptTitle,
+                            highlightExcerpt:
+                              reply.highlightDoc?.highlightedClause ||
+                              reply.highlightDoc?.excerptBody,
+                          }
+                        : {}),
+                    }
+                  : m
+              ),
+            }));
+
+            if (isDone) {
+              window.clearInterval(streamInterval);
+              if (chatStreamIntervalRef.current === streamInterval) {
+                chatStreamIntervalRef.current = null;
+              }
+              activeStreamFinalizeRef.current = null;
+              setIsChatStreaming(false);
+            }
+          }, 26);
+
+          chatStreamIntervalRef.current = streamInterval;
+        })
+        .catch(() => {
+          if (chatAbortControllerRef.current === controller) {
+            chatAbortControllerRef.current = null;
           }
-        }, 26);
-      })
-      .catch(() => {
-        setIsChatProcessing(false);
-      });
-  }, []);
+          setIsChatProcessing(false);
+          setIsChatStreaming(false);
+        });
+    },
+    []
+  );
 
   const toggleSourceDocument = useCallback(
     (flowId: ChatFlowId, docId: string) => {
@@ -1317,7 +1490,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const addUploadedDocument = useCallback(
     async (
       file: File,
-      options?: { openPreview?: boolean }
+      options?: { openPreview?: boolean; folderId?: string | null; silentToast?: boolean }
     ): Promise<DocumentItem | null> => {
       if (!isSupportedUploadFile(file)) {
         showToast(
@@ -1328,7 +1501,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       setIsAnalyzingUpload(true);
-      showToast(`Analisi documento in corso: ${file.name}...`, 'info');
+      if (!options?.silentToast) {
+        showToast(`Analisi documento in corso: ${file.name}...`, 'info');
+      }
 
       const fileUrl = URL.createObjectURL(file);
       const analyzed = await analyzeUploadedFile(file);
@@ -1338,12 +1513,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         year: 'numeric',
       }).format(new Date());
 
+      const targetFolderId =
+        options && 'folderId' in options ? (options.folderId ?? null) : activeFolderId;
+
       const newDoc: DocumentItem = {
-        id: `doc-local-${Date.now()}`,
+        id: `doc-local-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         name: file.name,
         format: analyzed.format,
         size: analyzed.sizeLabel,
-        folderId: activeFolderId,
+        folderId: targetFolderId,
         property: analyzed.category,
         updatedAt: todayFormatted,
         archivedAt: new Date().toISOString().slice(0, 10),
@@ -1376,7 +1554,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setLastUploadedDocumentId(newDoc.id);
       setIsAnalyzingUpload(false);
       setIsFilePickerOpen(false);
-      showToast(`Documento caricato: ${analyzed.cleanTitle}`, 'success');
+      if (!options?.silentToast) {
+        showToast(`Documento caricato: ${analyzed.cleanTitle}`, 'success');
+      }
 
       if (options?.openPreview) {
         setSelectedDocumentId(newDoc.id);
@@ -1384,7 +1564,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       return newDoc;
     },
-    [showToast]
+    [activeFolderId, showToast]
   );
 
   const addUploadedDocToLibrary = useCallback(
@@ -1692,8 +1872,6 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         createFolder,
         moveFolder,
         moveDocument,
-        createTag,
-        toggleTagOnDocument,
         setArchiveSort,
         openShareModal,
         triggerPrintDocument,
@@ -1731,8 +1909,6 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       createFolder,
       moveFolder,
       moveDocument,
-      createTag,
-      toggleTagOnDocument,
       setArchiveSort,
       openShareModal,
       triggerPrintDocument,
@@ -1859,12 +2035,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       triggerPrintDocument,
       getFolderBreadcrumb,
       createDocumentNote,
+      isChatStreaming,
+      stopChatGeneration,
       sendChatMessage,
       sendDocumentChatMessage,
       openDocumentChat,
       clearChatThread,
       clearDocumentChat,
       appendVoiceTurnToChat,
+      appendVoiceTurnToDocumentChat,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,
       setCalendarView,
@@ -1948,12 +2127,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       triggerPrintDocument,
       getFolderBreadcrumb,
       createDocumentNote,
+      isChatStreaming,
+      stopChatGeneration,
       sendChatMessage,
       sendDocumentChatMessage,
       openDocumentChat,
       clearChatThread,
       clearDocumentChat,
       appendVoiceTurnToChat,
+      appendVoiceTurnToDocumentChat,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,
       goToPreviousMonth,

@@ -109,8 +109,10 @@ export type ChatFlowId =
   | 'verificare-documenti';
 
 export interface ChatAttachment {
+  id?: string;
   name: string;
   size: string;
+  format?: DocumentFormat;
 }
 
 export interface ExecutedActionPill {
@@ -129,6 +131,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   attachment?: ChatAttachment;
+  attachments?: ChatAttachment[];
   highlightDocId?: string;
   highlightTitle?: string;
   highlightExcerpt?: string;
@@ -265,7 +268,6 @@ export interface AgentContextSnapshot {
     activeFolderId: string | null;
     activeFolderName: string | null;
     breadcrumbPath: string[];
-    activeTagFilterIds: string[];
     archiveSortBy: ArchiveSortBy;
     archiveSortOrder: ArchiveSortOrder;
     calendarYear: number;
@@ -278,10 +280,10 @@ export interface AgentContextSnapshot {
   openModals: {
     selectedDocumentId: string | null;
     selectedDocumentName: string | null;
+    selectedDocumentIsFavorite: boolean | null;
     isEventModalOpen: boolean;
     eventModalType: CalendarEventType;
     isFilePickerOpen: boolean;
-    isTagManagerOpen: boolean;
     shareDocumentIds: string[] | null;
   };
   visibleContent: Record<string, unknown>;
@@ -305,14 +307,12 @@ export interface AgentContextSnapshot {
       status?: string;
       archivedAt: string;
       expirationDate?: string | null;
-      tagNames?: string[];
       category?: string;
       expiryDate?: string | null;
       summary?: string;
       isUserUploaded?: boolean;
     }>;
     folders: Array<{ id: string; name: string; parentId: string | null; itemCount: number }>;
-    availableTags: Array<{ id: string; name: string; color: string }>;
     events: Array<{ id: string; title: string; date: string; time?: string; subtitle: string; type: CalendarEventType }>;
     ocrIssues: Array<{ id: string; pageLabel: string; detectedText: string; status: string }>;
   };

@@ -1,15 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Search,
   Upload,
-  FileText,
   Star,
   X,
   FolderPlus,
-  Tag,
   ChevronRight,
-  Home,
   MoreHorizontal,
   Pencil,
   FolderInput,
@@ -22,15 +19,12 @@ import {
   Calendar,
   Clock,
   FolderOpen,
-  Eye,
-  MessageSquare,
-  MessageSquarePlus,
+  Loader2,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
-import { ChatInputBar } from '../components/ChatInputBar';
-import { TagPopover } from '../components/TagPopover';
 import { FolderModals, type FolderModalState } from '../components/FolderModals';
-import type { ArchiveSortBy, DocumentItem, FolderItem, TagItem } from '../types/app';
+import { DocumentTypeIcon } from '../components/DocumentTypeIcon';
+import type { ArchiveSortBy, DocumentItem, FolderItem } from '../types/app';
 
 const ARCHIVE_DND_MIME = 'application/x-housedoc-item';
 
@@ -110,100 +104,100 @@ const FolderCard: React.FC<FolderCardProps> = ({
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') onOpen();
       }}
-      className={`group relative h-[185px] rounded-[24px] p-4 flex flex-col justify-between cursor-pointer transition-all select-none ${
+      className={`group relative rounded-[18px] px-3.5 py-3 flex items-center gap-3 cursor-pointer transition-all select-none ${
         isDropTarget
-          ? 'ring-2 ring-[#0f6b52] bg-[#def0e5]/70 scale-[1.02] shadow-md'
-          : 'bg-[#f7f7f7] border border-[#ededed] hover:border-[#d5d5d5] hover:-translate-y-0.5 hover:shadow-sm'
+          ? 'ring-2 ring-[#0f6b52] bg-[#def0e5]/75 scale-[1.01] shadow-sm'
+          : 'bg-[#f8f9f9] border border-[#eaeded] hover:border-[#cfd8d5] hover:bg-[#f2f6f4]'
       }`}
     >
-      {/* Stylized colored folder silhouette */}
-      <div className="relative w-full h-[104px] pointer-events-none">
+      {/* Compact stylized folder silhouette preserving its characteristic shape */}
+      <div className="relative w-[48px] h-[38px] shrink-0 pointer-events-none">
         <div
-          className="absolute top-0 left-0 w-[44%] h-[22px] rounded-t-[11px] opacity-85"
+          className="absolute top-0 left-0 w-[46%] h-[10px] rounded-t-[5px] opacity-85"
           style={{ backgroundColor: folder.color }}
         />
-        <div className="absolute top-[13px] left-[8px] right-[8px] h-[18px] bg-white rounded-t-[8px] shadow-2xs" />
+        <div className="absolute top-[5px] left-[3px] right-[3px] h-[8px] bg-white rounded-t-[4px] shadow-2xs" />
         <div
-          className="absolute inset-x-0 bottom-0 top-[18px] rounded-[16px] shadow-xs flex items-end p-3"
+          className="absolute inset-x-0 bottom-0 top-[8px] rounded-[9px] shadow-2xs"
           style={{ backgroundColor: folder.color }}
-        >
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-black/15 text-white">
-            {itemCount} {itemCount === 1 ? 'elemento' : 'elementi'}
-          </span>
-        </div>
+        />
       </div>
 
-      {/* Folder title & actions */}
-      <div className="flex items-center justify-between gap-2 pt-1">
-        <p className="text-[14.5px] font-semibold text-[#141414] truncate">{folder.name}</p>
+      {/* Folder title & item count */}
+      <div className="min-w-0 flex-1">
+        <p className="text-[14px] font-semibold text-[#141414] truncate">{folder.name}</p>
+        <p className="text-[12px] text-[#737373]">
+          {itemCount} {itemCount === 1 ? 'elemento' : 'elementi'}
+        </p>
+      </div>
 
-        <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
-          <button
-            type="button"
-            onClick={() => setMenuOpen((v) => !v)}
-            className="w-7 h-7 rounded-full hover:bg-black/10 flex items-center justify-center text-[#616161] cursor-pointer"
-            aria-label={`Azioni per cartella ${folder.name}`}
-          >
-            <MoreHorizontal className="w-4 h-4" />
-          </button>
+      {/* Folder options */}
+      <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          onClick={() => setMenuOpen((v) => !v)}
+          className="w-7 h-7 rounded-full hover:bg-black/8 flex items-center justify-center text-[#737373] hover:text-[#141414] cursor-pointer"
+          aria-label={`Azioni per cartella ${folder.name}`}
+        >
+          <MoreHorizontal className="w-4 h-4" />
+        </button>
 
-          {menuOpen && (
-            <>
-              <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
-              <div className="absolute right-0 bottom-8 z-40 w-[165px] bg-white rounded-[14px] border border-[#e5e5e5] shadow-[0_12px_32px_rgba(0,0,0,0.14)] p-1.5 space-y-0.5 animate-modal-in">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpen();
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer"
-                >
-                  <FolderOpen className="w-3.5 h-3.5 text-[#616161]" />
-                  Apri
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onRename();
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer"
-                >
-                  <Pencil className="w-3.5 h-3.5 text-[#616161]" />
-                  Rinomina
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onMove();
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer"
-                >
-                  <FolderInput className="w-3.5 h-3.5 text-[#616161]" />
-                  Sposta in...
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onDelete();
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-red-600 hover:bg-red-50 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Elimina
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+        {menuOpen && (
+          <>
+            <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
+            <div className="absolute right-0 top-8 z-40 w-[160px] bg-white rounded-[14px] border border-[#e5e5e5] shadow-[0_12px_32px_rgba(0,0,0,0.14)] p-1.5 space-y-0.5 animate-modal-in">
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpen();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-[#616161]" />
+                Apri
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onRename();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5 text-[#616161]" />
+                Rinomina
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onMove();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer"
+              >
+                <FolderInput className="w-3.5 h-3.5 text-[#616161]" />
+                Sposta in...
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onDelete();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-red-600 hover:bg-red-50 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Elimina
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       {isDropTarget && (
-        <div className="pointer-events-none absolute inset-0 rounded-[24px] flex items-center justify-center bg-[#0f6b52]/10">
-          <span className="px-3 py-1 rounded-full bg-[#0f6b52] text-white text-[12px] font-semibold shadow-sm">
+        <div className="pointer-events-none absolute inset-0 rounded-[18px] flex items-center justify-center bg-[#0f6b52]/10">
+          <span className="px-2.5 py-0.5 rounded-full bg-[#0f6b52] text-white text-[11.5px] font-semibold shadow-sm">
             Rilascia qui
           </span>
         </div>
@@ -212,38 +206,25 @@ const FolderCard: React.FC<FolderCardProps> = ({
   );
 };
 
-interface DocumentCardProps {
+interface DocumentRowCardProps {
   doc: DocumentItem;
-  assignedTags: TagItem[];
   selected: boolean;
-  existingChatCount: number;
   onToggleSelect: () => void;
   onOpen: () => void;
-  onOpenChat: () => void;
   onToggleFavorite: () => void;
-  onMove: () => void;
-  onShare: () => void;
-  onPrint: () => void;
   onDragStart: (e: React.DragEvent) => void;
 }
 
-const DocumentCard: React.FC<DocumentCardProps> = ({
+const DocumentRowCard: React.FC<DocumentRowCardProps> = ({
   doc,
-  assignedTags,
   selected,
-  existingChatCount,
   onToggleSelect,
   onOpen,
-  onOpenChat,
   onToggleFavorite,
-  onMove,
-  onShare,
-  onPrint,
   onDragStart,
 }) => {
-  const [menuOpen, setMenuOpen] = useState(false);
   const archivedLabel = formatShortItalianDate(doc.archivedAt);
-  const expiryLabel = formatShortItalianDate(doc.expirationDate);
+  const expiryLabel = formatShortItalianDate(doc.expirationDate ?? doc.expiryDate);
 
   return (
     <div
@@ -255,188 +236,77 @@ const DocumentCard: React.FC<DocumentCardProps> = ({
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') onOpen();
       }}
-      className={`group relative rounded-[24px] bg-[#f7f7f7] border-2 overflow-visible cursor-pointer transition-all hover:shadow-md flex flex-col justify-between p-4 min-h-[250px] ${
+      className={`group relative rounded-[18px] px-4 py-3 flex items-center gap-3.5 cursor-pointer transition-all border ${
         selected
-          ? 'border-[#0f6b52] bg-[#f2faf6] shadow-sm'
-          : 'border-[#f0f0f0] hover:border-[#28b28d]/45'
+          ? 'bg-[#eff8f4] border-[#0f6b52] shadow-[0_2px_10px_rgba(15,107,82,0.08)]'
+          : 'bg-white border-[#eaeded] hover:border-[#cfd9d5] hover:bg-[#fafcfb] hover:shadow-[0_2px_8px_rgba(0,0,0,0.03)]'
       }`}
     >
-      {/* Top Row: Multi-select checkbox + Favorite + Menu */}
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleSelect();
-          }}
-          className={`w-5 h-5 rounded-[6px] border flex items-center justify-center transition-all cursor-pointer ${
-            selected
-              ? 'bg-[#0f6b52] border-[#0f6b52] text-white opacity-100'
-              : 'bg-white border-[#c8c8c8] text-transparent opacity-0 group-hover:opacity-100 focus:opacity-100'
-          }`}
-          title={selected ? 'Deseleziona documento' : 'Seleziona documento'}
-          aria-label={selected ? 'Deseleziona documento' : 'Seleziona documento'}
-        >
-          <Check className="w-3.5 h-3.5" />
-        </button>
+      {/* 1. Left Selection Checkbox */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleSelect();
+        }}
+        className={`w-5 h-5 rounded-[6px] border flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+          selected
+            ? 'bg-[#0f6b52] border-[#0f6b52] text-white'
+            : 'bg-white border-[#c6cecb] text-transparent hover:border-[#0f6b52]'
+        }`}
+        title={selected ? 'Deseleziona documento' : 'Seleziona documento'}
+        aria-label={selected ? `Deseleziona ${doc.name}` : `Seleziona ${doc.name}`}
+        aria-pressed={selected}
+      >
+        <Check className="w-3.5 h-3.5 stroke-[2.6]" />
+      </button>
 
-        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-          <button
-            type="button"
-            onClick={onToggleFavorite}
-            className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-              doc.isFavorite
-                ? 'bg-[#fff2c9] text-[#b47b00]'
-                : 'bg-white/80 text-[#949494] opacity-0 group-hover:opacity-100'
-            }`}
-            title={doc.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
-          >
-            <Star className={`w-3.5 h-3.5 ${doc.isFavorite ? 'fill-current' : ''}`} />
-          </button>
+      {/* 2. File-Type Icon (Legal / Identity / Generic Docs) */}
+      <DocumentTypeIcon doc={doc} size="md" />
 
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setMenuOpen((v) => !v)}
-              className="w-7 h-7 rounded-full bg-white/80 hover:bg-white text-[#616161] flex items-center justify-center cursor-pointer"
-              aria-label={`Azioni per ${doc.name}`}
-            >
-              <MoreHorizontal className="w-4 h-4" />
-            </button>
-
-            {menuOpen && (
-              <>
-                <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
-                <div className="absolute right-0 top-8 z-40 w-[165px] bg-white rounded-[14px] border border-[#e5e5e5] shadow-[0_12px_32px_rgba(0,0,0,0.14)] p-1.5 space-y-0.5 animate-modal-in">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpen();
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer"
-                  >
-                    <Eye className="w-3.5 h-3.5 text-[#616161]" />
-                    Apri anteprima
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenChat();
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#0f6b52] font-medium hover:bg-[#def0e5]/60 cursor-pointer"
-                  >
-                    {existingChatCount > 0 ? (
-                      <>
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        Continua chat ({existingChatCount})
-                      </>
-                    ) : (
-                      <>
-                        <MessageSquarePlus className="w-3.5 h-3.5" />
-                        Nuova chat
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onMove();
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer"
-                  >
-                    <FolderInput className="w-3.5 h-3.5 text-[#616161]" />
-                    Sposta in...
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onShare();
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer"
-                  >
-                    <Share2 className="w-3.5 h-3.5 text-[#616161]" />
-                    Condividi
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onPrint();
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] text-[#141414] hover:bg-[#f5f5f5] cursor-pointer"
-                  >
-                    <Printer className="w-3.5 h-3.5 text-[#616161]" />
-                    Stampa
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
+      {/* 3. Title & Essential Metadata Only */}
+      <div className="min-w-0 flex-1">
+        <p className="text-[14.5px] font-semibold text-[#141414] truncate" title={doc.name}>
+          {doc.name}
+        </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-0.5 text-[12px] text-[#6b7270]">
+          <span className="font-medium text-[#505754]">
+            {doc.format} · {doc.size}
+          </span>
+          {doc.property && <span className="truncate max-w-[200px]">{doc.property}</span>}
+          {archivedLabel && (
+            <span className="inline-flex items-center gap-1">
+              <Clock className="w-3 h-3 text-[#8a9390]" />
+              {archivedLabel}
+            </span>
+          )}
+          {expiryLabel && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#fff5d6] text-[#8a6100] font-semibold text-[11px]">
+              <Calendar className="w-3 h-3" />
+              Scad. {expiryLabel}
+            </span>
+          )}
         </div>
       </div>
 
-      {/* Miniature preview */}
-      <div className="space-y-1 opacity-80 pointer-events-none select-none overflow-hidden flex-1 mb-2.5">
-        <div className="h-2 w-2/3 rounded bg-[#d9e7f5]" />
-        <p className="text-[10.5px] leading-[1.35] text-[#3a3a3a] line-clamp-2 font-semibold">
-          {doc.excerptTitle}
-        </p>
-        <p className="text-[9.5px] leading-[1.4] text-[#6f6f6f] line-clamp-3">
-          {doc.summary || doc.excerptBody}
-        </p>
-      </div>
-
-      {/* Colored Tags + Inline +Tag Popover */}
-      <div
-        className="flex flex-wrap items-center gap-1 mb-2.5"
-        onClick={(e) => e.stopPropagation()}
+      {/* 4. Favorite Star Indicator */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleFavorite();
+        }}
+        className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+          doc.isFavorite
+            ? 'bg-[#fff5d6] text-[#d98a00]'
+            : 'text-[#a3aba8] hover:bg-[#f1f3f2] hover:text-[#616161]'
+        }`}
+        title={doc.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+        aria-label={doc.isFavorite ? `Rimuovi ${doc.name} dai preferiti` : `Aggiungi ${doc.name} ai preferiti`}
+        aria-pressed={Boolean(doc.isFavorite)}
       >
-        {assignedTags.map((tag) => (
-          <span
-            key={tag.id}
-            className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-full"
-            style={{
-              backgroundColor: `${tag.color}1c`,
-              color: tag.color,
-            }}
-          >
-            <span
-              className="w-1.5 h-1.5 rounded-full shrink-0"
-              style={{ backgroundColor: tag.color }}
-            />
-            {tag.name}
-          </span>
-        ))}
-        <TagPopover docId={doc.id} assignedTagIds={doc.tagIds} />
-      </div>
-
-      {/* Metadata Dates (Archived + Expiration) */}
-      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-[#616161] mb-2">
-        {archivedLabel && (
-          <span className="inline-flex items-center gap-1 bg-white/80 px-2 py-0.5 rounded-full">
-            <Clock className="w-3 h-3 text-[#7a7a7a]" />
-            {archivedLabel}
-          </span>
-        )}
-        {expiryLabel && (
-          <span className="inline-flex items-center gap-1 bg-[#fff2c9] text-[#7c5c00] font-semibold px-2 py-0.5 rounded-full">
-            <Calendar className="w-3 h-3" />
-            Scad. {expiryLabel}
-          </span>
-        )}
-      </div>
-
-      {/* Bottom Filename Pill */}
-      <div className="relative z-10 flex items-center gap-2 bg-white/95 rounded-[13px] px-2.5 py-1.5 border border-[#ececec]">
-        <span className="w-6 h-6 rounded-full bg-[#f0f0f0] flex items-center justify-center shrink-0">
-          <FileText className="w-3.5 h-3.5 text-[#0f6b52]" />
-        </span>
-        <span className="text-[12px] font-semibold text-[#141414] truncate">{doc.name}</span>
-      </div>
+        <Star className={`w-[18px] h-[18px] ${doc.isFavorite ? 'fill-current' : ''}`} />
+      </button>
     </div>
   );
 };
@@ -444,19 +314,15 @@ const DocumentCard: React.FC<DocumentCardProps> = ({
 export const LibraryPage: React.FC = () => {
   const {
     documents,
-    documentChatThreads,
     folders,
-    tags,
     librarySearchQuery,
     activeFolderId,
-    activeTagFilterIds,
     archiveSortBy,
     archiveSortOrder,
     selectedDocumentIds,
     setLibrarySearchQuery,
     setActiveFolderId,
     openDocumentModal,
-    openDocumentChat,
     toggleFavoriteDocument,
     moveFolder,
     moveDocument,
@@ -464,62 +330,59 @@ export const LibraryPage: React.FC = () => {
     toggleArchiveSortOrder,
     toggleSelectDocument,
     clearSelectedDocuments,
-    toggleTagFilter,
-    clearTagFilters,
     openShareModal,
-    openTagManager,
     triggerPrintDocument,
     getFolderBreadcrumb,
     navigateTo,
-    resetUploadFlow,
-    sendChatMessage,
+    addUploadedDocument,
   } = useAppState();
 
   const [folderModal, setFolderModal] = useState<FolderModalState>(null);
   const [dropTargetId, setDropTargetId] = useState<string | 'ROOT' | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const normalizedQuery = librarySearchQuery.trim().toLowerCase();
-  const isGlobalFilterActive = Boolean(normalizedQuery) || activeTagFilterIds.length > 0;
   const breadcrumb = useMemo(
     () => getFolderBreadcrumb(activeFolderId),
     [getFolderBreadcrumb, activeFolderId]
   );
 
-  // Folders in current directory (or matching search query)
+  // Back arrow navigates up one folder level, or back to Home if at archive root
+  const handleBackNavigation = () => {
+    if (activeFolderId) {
+      const currentFolder = folders.find((f) => f.id === activeFolderId);
+      setActiveFolderId(currentFolder?.parentId ?? null);
+    } else {
+      navigateTo('/', 'Home', 'home');
+    }
+  };
+
+  // Sub-folders in current folder (filtered by search query if active)
   const visibleFolders = useMemo(() => {
-    const base = normalizedQuery
-      ? folders.filter((f) => f.name.toLowerCase().includes(normalizedQuery))
-      : activeTagFilterIds.length > 0
-        ? []
-        : folders.filter((f) => f.parentId === activeFolderId);
+    const base = folders.filter((f) => {
+      if (f.parentId !== activeFolderId) return false;
+      if (!normalizedQuery) return true;
+      return f.name.toLowerCase().includes(normalizedQuery);
+    });
 
     return [...base].sort((a, b) => {
       const cmp = a.name.localeCompare(b.name, 'it');
       return archiveSortBy === 'name' && archiveSortOrder === 'desc' ? -cmp : cmp;
     });
-  }, [folders, activeFolderId, normalizedQuery, activeTagFilterIds.length, archiveSortBy, archiveSortOrder]);
+  }, [folders, activeFolderId, normalizedQuery, archiveSortBy, archiveSortOrder]);
 
-  // Documents filtered + sorted (with expirationDate == null ALWAYS last in both asc & desc)
+  // Documents in current folder, filtered in real time by search query + sorted
   const visibleDocs = useMemo(() => {
     const filtered = documents.filter((doc) => {
-      const matchesFolder = isGlobalFilterActive ? true : doc.folderId === activeFolderId;
-      const matchesTags =
-        activeTagFilterIds.length === 0 ||
-        activeTagFilterIds.every((tid) => doc.tagIds.includes(tid));
-
-      const docTagNames = tags
-        .filter((t) => doc.tagIds.includes(t.id))
-        .map((t) => t.name.toLowerCase());
-
-      const matchesQuery =
-        !normalizedQuery ||
+      if (doc.folderId !== activeFolderId) return false;
+      if (!normalizedQuery) return true;
+      return (
         doc.name.toLowerCase().includes(normalizedQuery) ||
         doc.property.toLowerCase().includes(normalizedQuery) ||
-        doc.excerptTitle.toLowerCase().includes(normalizedQuery) ||
-        docTagNames.some((n) => n.includes(normalizedQuery)) ||
-        doc.tags.some((t) => t.toLowerCase().includes(normalizedQuery));
-
-      return matchesFolder && matchesTags && matchesQuery;
+        (doc.category ?? '').toLowerCase().includes(normalizedQuery) ||
+        doc.format.toLowerCase().includes(normalizedQuery)
+      );
     });
 
     const dir = archiveSortOrder === 'asc' ? 1 : -1;
@@ -530,29 +393,19 @@ export const LibraryPage: React.FC = () => {
       }
 
       if (archiveSortBy === 'expirationDate') {
-        const aExp = a.expirationDate ?? null;
-        const bExp = b.expirationDate ?? null;
+        const aExp = a.expirationDate ?? a.expiryDate ?? null;
+        const bExp = b.expirationDate ?? b.expiryDate ?? null;
         if (!aExp && !bExp) return a.name.localeCompare(b.name, 'it');
-        if (!aExp) return 1; // Always push null/undefined to the bottom
+        if (!aExp) return 1;
         if (!bExp) return -1;
         return aExp.localeCompare(bExp) * dir;
       }
 
-      // Default: archivedAt
       const aArch = a.archivedAt || '';
       const bArch = b.archivedAt || '';
       return aArch.localeCompare(bArch) * dir;
     });
-  }, [
-    documents,
-    tags,
-    activeFolderId,
-    activeTagFilterIds,
-    normalizedQuery,
-    isGlobalFilterActive,
-    archiveSortBy,
-    archiveSortOrder,
-  ]);
+  }, [documents, activeFolderId, normalizedQuery, archiveSortBy, archiveSortOrder]);
 
   const countFolderItems = (folderId: string) =>
     folders.filter((f) => f.parentId === folderId).length +
@@ -579,238 +432,206 @@ export const LibraryPage: React.FC = () => {
     }
   };
 
-  const handleChatSubmit = (text: string) => {
-    navigateTo('/chat/trovare-informazione', 'Trovare un’informazione', 'chat');
-    sendChatMessage('trovare-informazione', text);
+  const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (files.length === 0) return;
+    setIsUploading(true);
+    try {
+      for (const file of files) {
+        await addUploadedDocument(file, { openPreview: false });
+      }
+    } finally {
+      setIsUploading(false);
+    }
   };
 
   const handlePrintSelected = () => {
     if (selectedDocumentIds.length === 0) return;
-    triggerPrintDocument(selectedDocumentIds[0]);
+    selectedDocumentIds.forEach((docId) => triggerPrintDocument(docId));
   };
 
   return (
-    <div className="flex-1 flex flex-col justify-between relative overflow-hidden">
-      {/* Top Toolbar */}
-      <div className="px-6 pt-5 pb-3 border-b border-[#f0f0f0] space-y-3 shrink-0 bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Left: Back + Breadcrumb */}
-          <div className="flex items-center gap-3 min-w-0">
+    <div className="flex-1 flex flex-col relative overflow-hidden bg-white">
+      {/* Hidden native file input for Upload file button */}
+      <input
+        ref={uploadInputRef}
+        type="file"
+        multiple
+        accept=".pdf,.png,.jpg,.jpeg,.webp,.txt"
+        onChange={(e) => void handleUploadFiles(e)}
+        className="hidden"
+      />
+
+      {/* Top Structured Header Area (Levels 1, 2, 3) */}
+      <div className="px-6 sm:px-10 lg:px-14 pt-5 pb-4 border-b border-[#eff2f1] space-y-4 shrink-0 bg-white">
+        {/* LEVEL 1: Back Arrow + Interactive Drop-Target Breadcrumb */}
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={handleBackNavigation}
+            className="w-8 h-8 rounded-full border border-[#dce2df] flex items-center justify-center text-[#4a524f] hover:bg-[#f4f6f5] transition-colors cursor-pointer shrink-0"
+            title={activeFolderId ? 'Torna alla cartella precedente' : 'Torna alla Home'}
+            aria-label={activeFolderId ? 'Torna alla cartella precedente' : 'Torna alla Home'}
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+
+          <nav aria-label="Percorso cartelle" className="flex items-center flex-wrap gap-1 min-w-0">
             <button
               type="button"
-              onClick={() => navigateTo('/', 'Home', 'home')}
-              className="w-8 h-8 rounded-full border border-[#d6d6d6] flex items-center justify-center text-[#616161] hover:bg-[#f5f5f5] transition-colors cursor-pointer shrink-0"
-              title="Torna alla Home"
+              onClick={() => setActiveFolderId(null)}
+              onDragOver={(e) => {
+                if (!isArchiveDrag(e)) return;
+                e.preventDefault();
+                setDropTargetId('ROOT');
+              }}
+              onDragLeave={() => setDropTargetId((prev) => (prev === 'ROOT' ? null : prev))}
+              onDrop={handleDropOnTarget(null)}
+              className={`px-2.5 py-1 rounded-full text-[13.5px] font-semibold transition-all cursor-pointer ${
+                dropTargetId === 'ROOT'
+                  ? 'ring-2 ring-[#0f6b52] bg-[#def0e5] text-[#0f6b52]'
+                  : activeFolderId === null
+                    ? 'bg-[#edf5f1] text-[#0f6b52]'
+                    : 'text-[#616161] hover:bg-[#f4f6f5] hover:text-[#141414]'
+              }`}
             >
-              <ArrowLeft className="w-4 h-4" />
+              Archivio
             </button>
 
-            {/* Interactive Drop-Target Breadcrumb */}
-            <nav aria-label="Percorso cartelle" className="flex items-center flex-wrap gap-1 min-w-0">
-              <button
-                type="button"
-                onClick={() => setActiveFolderId(null)}
-                onDragOver={(e) => {
-                  if (!isArchiveDrag(e)) return;
-                  e.preventDefault();
-                  setDropTargetId('ROOT');
-                }}
-                onDragLeave={() => setDropTargetId((prev) => (prev === 'ROOT' ? null : prev))}
-                onDrop={handleDropOnTarget(null)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[13.5px] font-semibold transition-all cursor-pointer ${
-                  dropTargetId === 'ROOT'
-                    ? 'ring-2 ring-[#0f6b52] bg-[#def0e5] text-[#0f6b52]'
-                    : activeFolderId === null
-                      ? 'bg-[#f2f2f2] text-[#141414]'
-                      : 'text-[#616161] hover:bg-[#f5f5f5] hover:text-[#141414]'
-                }`}
-              >
-                <Home className="w-3.5 h-3.5" />
-                Archivio
-              </button>
+            {breadcrumb.map((crumb, idx) => {
+              const isLast = idx === breadcrumb.length - 1;
+              return (
+                <React.Fragment key={crumb.id}>
+                  <ChevronRight className="w-3.5 h-3.5 text-[#b0b8b5] shrink-0" />
+                  <button
+                    type="button"
+                    onClick={() => setActiveFolderId(crumb.id)}
+                    onDragOver={(e) => {
+                      if (!isArchiveDrag(e)) return;
+                      e.preventDefault();
+                      setDropTargetId(crumb.id);
+                    }}
+                    onDragLeave={() =>
+                      setDropTargetId((prev) => (prev === crumb.id ? null : prev))
+                    }
+                    onDrop={handleDropOnTarget(crumb.id)}
+                    className={`px-2.5 py-1 rounded-full text-[13.5px] font-semibold transition-all cursor-pointer truncate max-w-[200px] ${
+                      dropTargetId === crumb.id
+                        ? 'ring-2 ring-[#0f6b52] bg-[#def0e5] text-[#0f6b52]'
+                        : isLast
+                          ? 'bg-[#edf5f1] text-[#0f6b52]'
+                          : 'text-[#616161] hover:bg-[#f4f6f5] hover:text-[#141414]'
+                    }`}
+                  >
+                    {crumb.name}
+                  </button>
+                </React.Fragment>
+              );
+            })}
+          </nav>
+        </div>
 
-              {breadcrumb.map((crumb, idx) => {
-                const isLast = idx === breadcrumb.length - 1;
-                return (
-                  <React.Fragment key={crumb.id}>
-                    <ChevronRight className="w-3.5 h-3.5 text-[#a0a0a0] shrink-0" />
-                    <button
-                      type="button"
-                      onClick={() => setActiveFolderId(crumb.id)}
-                      onDragOver={(e) => {
-                        if (!isArchiveDrag(e)) return;
-                        e.preventDefault();
-                        setDropTargetId(crumb.id);
-                      }}
-                      onDragLeave={() =>
-                        setDropTargetId((prev) => (prev === crumb.id ? null : prev))
-                      }
-                      onDrop={handleDropOnTarget(crumb.id)}
-                      className={`px-2.5 py-1 rounded-full text-[13.5px] font-semibold transition-all cursor-pointer truncate max-w-[180px] ${
-                        dropTargetId === crumb.id
-                          ? 'ring-2 ring-[#0f6b52] bg-[#def0e5] text-[#0f6b52]'
-                          : isLast
-                            ? 'bg-[#def0e5] text-[#0f6b52]'
-                            : 'text-[#616161] hover:bg-[#f5f5f5] hover:text-[#141414]'
-                      }`}
-                    >
-                      {crumb.name}
-                    </button>
-                  </React.Fragment>
-                );
-              })}
-            </nav>
-          </div>
-
-          {/* Right: Actions + Search + Sort */}
-          <div className="flex flex-wrap items-center gap-2">
+        {/* LEVEL 2: Controls & Actions (Left: Sort Dropdown · Right: Upload file & Nuova cartella) */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Left: Sort Dropdown + Direction Toggle */}
+          <div className="flex items-center h-9 rounded-full bg-[#f5f7f6] border border-[#e3e8e6] pl-3.5 pr-1 gap-1.5">
+            <select
+              value={archiveSortBy}
+              onChange={(e) => setArchiveSortBy(e.target.value as ArchiveSortBy)}
+              aria-label="Ordina archivio per"
+              className="bg-transparent outline-none text-[13px] font-semibold text-[#1c1c1c] cursor-pointer pr-1"
+            >
+              <option value="archivedAt">Data di archiviazione</option>
+              <option value="expirationDate">Data di scadenza</option>
+              <option value="name">Nome (A–Z)</option>
+            </select>
             <button
               type="button"
-              onClick={() => {
-                resetUploadFlow();
-                navigateTo('/carica', 'Caricare documenti', 'upload');
-              }}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#0f6b52] text-white text-[13px] font-semibold shadow-2xs cursor-pointer"
+              onClick={toggleArchiveSortOrder}
+              className="w-7 h-7 rounded-full bg-white hover:bg-[#e9efec] flex items-center justify-center text-[#0f6b52] cursor-pointer shadow-2xs"
+              title={
+                archiveSortOrder === 'asc'
+                  ? 'Ordine crescente (clicca per decrescente)'
+                  : 'Ordine decrescente (clicca per crescente)'
+              }
+              aria-label="Inverti direzione ordinamento"
             >
-              <Upload className="w-3.5 h-3.5" />
-              Upload
+              {archiveSortOrder === 'asc' ? (
+                <ArrowUpNarrowWide className="w-3.5 h-3.5" />
+              ) : (
+                <ArrowDownWideNarrow className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+
+          {/* Right: Prominent Upload file & Nuova cartella buttons */}
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => uploadInputRef.current?.click()}
+              disabled={isUploading}
+              className="inline-flex items-center gap-2 h-9 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13.5px] font-semibold shadow-xs cursor-pointer disabled:opacity-60"
+            >
+              {isUploading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Upload className="w-4 h-4" />
+              )}
+              <span>{isUploading ? 'Caricamento...' : 'Upload file'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setFolderModal({ kind: 'create', parentId: activeFolderId })}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white border border-[#dcdcdc] hover:bg-[#f7f7f7] text-[13px] font-semibold text-[#141414] cursor-pointer"
+              className="inline-flex items-center gap-2 h-9 px-4 rounded-full bg-[#edf5f1] hover:bg-[#def0e5] border border-[#cde3d8] text-[#0f6b52] text-[13.5px] font-semibold cursor-pointer"
             >
-              <FolderPlus className="w-3.5 h-3.5 text-[#0f6b52]" />
-              Nuova cartella
+              <FolderPlus className="w-4 h-4" />
+              <span>Nuova cartella</span>
             </button>
-
-            <button
-              type="button"
-              onClick={openTagManager}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white border border-[#dcdcdc] hover:bg-[#f7f7f7] text-[13px] font-semibold text-[#141414] cursor-pointer"
-            >
-              <Tag className="w-3.5 h-3.5 text-[#0f6b52]" />
-              Gestisci tag
-            </button>
-
-            {/* Search */}
-            <div className="flex items-center gap-2 h-9 w-[200px] sm:w-[220px] rounded-full bg-[#f0f0f0] px-3.5">
-              <Search className="w-4 h-4 text-[#616161] shrink-0" />
-              <input
-                type="text"
-                value={librarySearchQuery}
-                onChange={(e) => setLibrarySearchQuery(e.target.value)}
-                placeholder="Cerca file o tag..."
-                className="flex-1 bg-transparent outline-none text-[13.5px] text-[#191919] placeholder:text-[#191919]/50 min-w-0"
-              />
-              {librarySearchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setLibrarySearchQuery('')}
-                  className="text-[#616161] hover:text-black cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            {/* Sort Selector + Asc/Desc Toggle */}
-            <div className="flex items-center h-9 rounded-full bg-[#f5f5f5] border border-[#e5e5e5] pl-3 pr-1 gap-1">
-              <select
-                value={archiveSortBy}
-                onChange={(e) => setArchiveSortBy(e.target.value as ArchiveSortBy)}
-                aria-label="Ordina archivio per"
-                className="bg-transparent outline-none text-[12.5px] font-semibold text-[#141414] cursor-pointer pr-1"
-              >
-                <option value="archivedAt">Data archiviazione</option>
-                <option value="expirationDate">Data scadenza</option>
-                <option value="name">Nome (A–Z)</option>
-              </select>
-              <button
-                type="button"
-                onClick={toggleArchiveSortOrder}
-                className="w-7 h-7 rounded-full bg-white hover:bg-[#eaeaea] flex items-center justify-center text-[#0f6b52] cursor-pointer shadow-2xs"
-                title={
-                  archiveSortOrder === 'asc'
-                    ? 'Ordine crescente (clicca per decrescente)'
-                    : 'Ordine decrescente (clicca per crescente)'
-                }
-                aria-label="Inverti ordine"
-              >
-                {archiveSortOrder === 'asc' ? (
-                  <ArrowUpNarrowWide className="w-3.5 h-3.5" />
-                ) : (
-                  <ArrowDownWideNarrow className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </div>
           </div>
         </div>
 
-        {/* Quick Tag Filter Bar */}
-        {tags.length > 0 && (
-          <div className="flex items-center flex-wrap gap-1.5 pt-0.5">
-            <span className="text-[11.5px] font-semibold uppercase tracking-wide text-[#8c8c8c] mr-1">
-              Tag:
-            </span>
-            {tags.map((tag) => {
-              const active = activeTagFilterIds.includes(tag.id);
-              return (
-                <button
-                  key={tag.id}
-                  type="button"
-                  onClick={() => toggleTagFilter(tag.id)}
-                  className="inline-flex items-center gap-1.5 text-[12px] font-semibold px-2.5 py-1 rounded-full transition-all cursor-pointer border"
-                  style={
-                    active
-                      ? {
-                          backgroundColor: tag.color,
-                          borderColor: tag.color,
-                          color: '#ffffff',
-                        }
-                      : {
-                          backgroundColor: `${tag.color}12`,
-                          borderColor: `${tag.color}30`,
-                          color: tag.color,
-                        }
-                  }
-                >
-                  <span
-                    className="w-2 h-2 rounded-full"
-                    style={{ backgroundColor: active ? '#ffffff' : tag.color }}
-                  />
-                  {tag.name}
-                </button>
-              );
-            })}
-            {activeTagFilterIds.length > 0 && (
+        {/* LEVEL 3: Horizontally Centered Search Bar */}
+        <div className="w-full flex justify-center pt-1">
+          <div className="w-full max-w-[520px] flex items-center gap-2.5 h-10 rounded-full bg-[#f5f7f6] border border-[#e3e8e6] focus-within:bg-white focus-within:border-[#28b28d]/60 focus-within:shadow-[0_4px_16px_rgba(15,107,82,0.08)] px-4 transition-all">
+            <Search className="w-4 h-4 text-[#737b78] shrink-0" />
+            <input
+              type="text"
+              value={librarySearchQuery}
+              onChange={(e) => setLibrarySearchQuery(e.target.value)}
+              placeholder="Cerca documenti in questa cartella..."
+              aria-label="Cerca documenti nella cartella corrente"
+              className="flex-1 bg-transparent outline-none text-[14px] text-[#141414] placeholder:text-[#8c9491] min-w-0"
+            />
+            {librarySearchQuery && (
               <button
                 type="button"
-                onClick={clearTagFilters}
-                className="text-[12px] font-semibold text-[#616161] hover:text-[#141414] px-2 py-1 cursor-pointer underline"
+                onClick={() => setLibrarySearchQuery('')}
+                className="w-6 h-6 rounded-full hover:bg-[#e5eae8] flex items-center justify-center text-[#616161] hover:text-[#141414] cursor-pointer"
+                aria-label="Cancella ricerca"
               >
-                Azzera filtri
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
-        )}
+        </div>
       </div>
 
-      {/* Scrollable Archive Content */}
-      <div className="flex-1 overflow-y-auto px-6 sm:px-10 lg:px-14 pb-36 pt-6 space-y-8">
-        {/* Folders Section (always grouped before documents) */}
+      {/* Scrollable Body (Levels 4 & 5) */}
+      <div className="flex-1 overflow-y-auto px-6 sm:px-10 lg:px-14 pb-28 pt-6 space-y-7">
+        {/* LEVEL 4: Sub-Folders Grid (Compact Icons, Drag & Drop preserved) */}
         {visibleFolders.length > 0 && (
           <section className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-[15px] font-semibold uppercase tracking-wider text-[#8a8a8a]">
+              <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-[#7d8683]">
                 Cartelle ({visibleFolders.length})
               </h2>
-              <span className="text-[12px] text-[#8a8a8a]">
-                Trascina file o cartelle sopra una cartella per spostarli
+              <span className="text-[12px] text-[#959e9b] hidden sm:inline">
+                Trascina file o cartelle su una cartella per spostarli
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
               {visibleFolders.map((folder) => (
                 <FolderCard
                   key={folder.id}
@@ -845,86 +666,76 @@ export const LibraryPage: React.FC = () => {
           </section>
         )}
 
-        {/* Documents Section */}
+        {/* LEVEL 5: Documents List (Clean Cards: Checkbox + File Icon + Title/Meta + Favorite Star) */}
         <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-semibold uppercase tracking-wider text-[#8a8a8a]">
+            <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-[#7d8683]">
               Documenti ({visibleDocs.length})
             </h2>
-            {isGlobalFilterActive && (
-              <span className="text-[12px] font-medium text-[#0f6b52] bg-[#def0e5] px-2.5 py-0.5 rounded-full">
-                Ricerca in tutto l’archivio
-              </span>
-            )}
           </div>
 
           {visibleDocs.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               {visibleDocs.map((doc) => (
-                <DocumentCard
+                <DocumentRowCard
                   key={doc.id}
                   doc={doc}
-                  assignedTags={tags.filter((t) => doc.tagIds.includes(t.id))}
                   selected={selectedDocumentIds.includes(doc.id)}
-                  existingChatCount={documentChatThreads[doc.id]?.length ?? 0}
                   onToggleSelect={() => toggleSelectDocument(doc.id)}
                   onOpen={() => openDocumentModal(doc.id)}
-                  onOpenChat={() => openDocumentChat(doc.id)}
                   onToggleFavorite={() => toggleFavoriteDocument(doc.id)}
-                  onMove={() =>
-                    setFolderModal({
-                      kind: 'move',
-                      itemType: 'document',
-                      itemIds: [doc.id],
-                      itemLabel: doc.name,
-                    })
-                  }
-                  onShare={() => openShareModal([doc.id])}
-                  onPrint={() => triggerPrintDocument(doc.id)}
                   onDragStart={handleDragStartItem({ type: 'document', id: doc.id })}
                 />
               ))}
             </div>
           ) : (
-            <div className="rounded-[24px] border border-dashed border-[#dcdcdc] bg-[#fafafa] py-12 px-6 text-center space-y-2">
-              <p className="text-[15px] font-medium text-[#444]">
-                {isGlobalFilterActive
-                  ? 'Nessun documento corrisponde ai filtri attivi.'
+            <div className="rounded-[20px] border border-dashed border-[#dce2df] bg-[#fafcfb] py-12 px-6 text-center space-y-1.5">
+              <p className="text-[15px] font-medium text-[#3d4441]">
+                {normalizedQuery
+                  ? 'Nessun documento corrisponde alla ricerca in questa cartella.'
                   : 'Questa cartella non contiene ancora documenti.'}
               </p>
-              <p className="text-[13px] text-[#777]">
-                Trascina un file dal computer oppure sposta qui un documento dall’archivio.
+              <p className="text-[13px] text-[#7a827f]">
+                Carica un file con «Upload file» oppure trascinalo qui dal computer.
               </p>
             </div>
           )}
         </section>
       </div>
 
-      {/* Contextual Multi-Select Action Bar */}
+      {/* Contextual Multi-Select Toolbar (Cohesive light/brand UI palette) */}
       {selectedDocumentIds.length > 0 && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 animate-modal-in">
-          <div className="flex items-center gap-2 bg-[#141414] text-white rounded-full px-4 py-2 shadow-[0_14px_40px_rgba(0,0,0,0.28)]">
-            <span className="text-[13px] font-semibold px-2">
-              {selectedDocumentIds.length}{' '}
-              {selectedDocumentIds.length === 1 ? 'selezionato' : 'selezionati'}
-            </span>
-            <div className="w-px h-5 bg-white/20" />
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 animate-modal-in">
+          <div className="flex items-center gap-1.5 sm:gap-2 bg-white/95 backdrop-blur-md text-[#141414] border border-[#cde3d8] rounded-full px-3.5 py-2 shadow-[0_14px_38px_rgba(15,107,82,0.16)]">
+            <div className="inline-flex items-center gap-2 pl-1.5 pr-2">
+              <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-[#edf5f1] text-[#0f6b52] text-[12.5px] font-bold">
+                {selectedDocumentIds.length}
+              </span>
+              <span className="text-[13.5px] font-semibold text-[#141414] whitespace-nowrap">
+                {selectedDocumentIds.length === 1 ? 'selezionato' : 'selezionati'}
+              </span>
+            </div>
+
+            <div className="w-px h-5 bg-[#e1e7e4]" />
+
             <button
               type="button"
               onClick={() => openShareModal(selectedDocumentIds)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full hover:bg-white/15 text-[13px] font-medium cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full hover:bg-[#edf5f1] text-[13px] font-semibold text-[#1c1c1c] hover:text-[#0f6b52] cursor-pointer"
             >
-              <Share2 className="w-3.5 h-3.5" />
-              Condividi
+              <Share2 className="w-3.5 h-3.5 text-[#0f6b52]" />
+              <span>Condividi</span>
             </button>
+
             <button
               type="button"
               onClick={handlePrintSelected}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full hover:bg-white/15 text-[13px] font-medium cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full hover:bg-[#edf5f1] text-[13px] font-semibold text-[#1c1c1c] hover:text-[#0f6b52] cursor-pointer"
             >
-              <Printer className="w-3.5 h-3.5" />
-              Stampa
+              <Printer className="w-3.5 h-3.5 text-[#0f6b52]" />
+              <span>Stampa</span>
             </button>
+
             <button
               type="button"
               onClick={() =>
@@ -932,21 +743,27 @@ export const LibraryPage: React.FC = () => {
                   kind: 'move',
                   itemType: 'document',
                   itemIds: selectedDocumentIds,
-                  itemLabel: `${selectedDocumentIds.length} documenti selezionati`,
+                  itemLabel:
+                    selectedDocumentIds.length === 1
+                      ? (documents.find((d) => d.id === selectedDocumentIds[0])?.name ??
+                        '1 documento selezionato')
+                      : `${selectedDocumentIds.length} documenti selezionati`,
                 })
               }
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full hover:bg-white/15 text-[13px] font-medium cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#edf5f1] hover:bg-[#def0e5] text-[13px] font-semibold text-[#0f6b52] cursor-pointer"
             >
               <FolderInput className="w-3.5 h-3.5" />
-              Sposta in...
+              <span>Sposta in</span>
             </button>
+
             <button
               type="button"
               onClick={clearSelectedDocuments}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-[12.5px] font-semibold cursor-pointer"
+              className="w-8 h-8 rounded-full hover:bg-[#f1f3f2] flex items-center justify-center text-[#6b7270] hover:text-[#141414] cursor-pointer ml-0.5"
+              title="Deseleziona tutto"
+              aria-label="Deseleziona tutto"
             >
-              <X className="w-3.5 h-3.5" />
-              Deseleziona
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -954,12 +771,6 @@ export const LibraryPage: React.FC = () => {
 
       {/* Folder CRUD Modals */}
       <FolderModals modal={folderModal} onClose={() => setFolderModal(null)} />
-
-      {/* Soft bottom gradient + floating chat bar */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-white via-white/90 to-transparent" />
-      <div className="absolute inset-x-0 bottom-5 px-6">
-        <ChatInputBar onSubmit={handleChatSubmit} />
-      </div>
     </div>
   );
 };

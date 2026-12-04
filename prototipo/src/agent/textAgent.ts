@@ -285,7 +285,7 @@ REGOLE DI AMBITO:
 3. VERIFICA ANTI-ALLUCINAZIONE: non inventare mai date, importi, clausole, eventi o documenti assenti nei dati forniti. Se un dato non è presente, dillo chiaramente.
 
 AZIONI SULL'APP (TOOL CALLING):
-- Hai a disposizione i Client Tools dell'app per agire realmente sulla UI (navigare, aprire documenti, creare cartelle/tag, ordinare l'archivio, salvare note con create_document_note, gestire il calendario, condividere, stampare).
+- Hai a disposizione i Client Tools dell'app per agire realmente sulla UI (navigare, aprire documenti, creare cartelle, ordinare l'archivio, salvare note con create_document_note, gestire il calendario, condividere, stampare).
 - Usa i tool quando l'utente ti chiede un'azione concreta sull'interfaccia. Non mostrare mai ID tecnici interni nella risposta testuale.
 
 STATO CORRENTE DELL'APP (contextSnapshot):
@@ -296,7 +296,6 @@ ${JSON.stringify({
   activeFilters: snapshot.activeFilters,
   openModals: snapshot.openModals,
   folders: snapshot.visibleItems.folders,
-  availableTags: snapshot.visibleItems.availableTags,
   events: snapshot.visibleItems.events,
 })}
 
@@ -439,12 +438,18 @@ async function callBackendOrDirectGemini(params: {
   history: Array<{ role: 'user' | 'model'; text: string }>;
   functionDeclarations: FunctionDeclaration[];
   allowWebSearch: boolean;
+  signal?: AbortSignal;
 }): Promise<RawLlmResponse | null> {
+  if (params.signal?.aborted) {
+    throw new DOMException('Elaborazione interrotta', 'AbortError');
+  }
+
   // 1. Try Vercel Serverless Function /api/chat first (production-safe)
   try {
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: params.signal,
       body: JSON.stringify({
         model: DEFAULT_TEXT_MODEL,
         systemInstruction: params.systemInstruction,
@@ -459,8 +464,15 @@ async function callBackendOrDirectGemini(params: {
       return (await res.json()) as RawLlmResponse;
     }
     // If 404 (Vite dev server without Vercel CLI) or 503 missing server key, fall through to local key
-  } catch {
+  } catch (err) {
+    if (params.signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+      throw new DOMException('Elaborazione interrotta', 'AbortError');
+    }
     // Network/dev-server fallthrough
+  }
+
+  if (params.signal?.aborted) {
+    throw new DOMException('Elaborazione interrotta', 'AbortError');
   }
 
   // 2. Localhost fallback using VITE_GEMINI_API_KEY
@@ -588,8 +600,13 @@ export async function runTextAgent(params: {
   agentTools: AgentToolDefinition[];
   executeTool: (toolName: string, args: Record<string, unknown>) => ToolExecutionResult;
   onLogEvent?: (kind: 'text' | 'tool' | 'error', summary: string, detail?: string) => void;
+  signal?: AbortSignal;
 }): Promise<TextAgentReply> {
   return enqueueTextApiCall(async () => {
+    if (params.signal?.aborted) {
+      throw new DOMException('Elaborazione interrotta', 'AbortError');
+    }
+
     const state = params.getState();
     const isFirstTurn = params.history.length === 0;
     const scopeInfo = classifyPromptScope(
@@ -607,7 +624,21 @@ export async function runTextAgent(params: {
 
     // 1. Out-of-scope guard before calling API
     if (!scopeInfo.allowed) {
-      await new Promise((r) => setTimeout(r, 450));
+      await new Promise<void>((resolve, reject) => {
+        if (params.signal?.aborted) {
+          reject(new DOMException('Elaborazione interrotta', 'AbortError'));
+          return;
+        }
+        const timer = window.setTimeout(() => {
+          params.signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, 450);
+        const onAbort = () => {
+          window.clearTimeout(timer);
+          reject(new DOMException('Elaborazione interrotta', 'AbortError'));
+        };
+        params.signal?.addEventListener('abort', onAbort, { once: true });
+      });
       return {
         text: isFirstTurn
           ? 'Buongiorno, sono House. Non trovo informazioni pertinenti a questa richiesta, perché posso aiutarti solo con i tuoi documenti, l’archivio, il calendario, la gestione della casa e le materie legali.'
@@ -640,7 +671,12 @@ export async function runTextAgent(params: {
         history: historyTurns,
         functionDeclarations,
         allowWebSearch: scopeInfo.allowWebSearch && !scopeInfo.prefersAppTools,
+        signal: params.signal,
       });
+
+      if (params.signal?.aborted) {
+        throw new DOMException('Elaborazione interrotta', 'AbortError');
+      }
 
       if (!llmRes) {
         return buildSimulatedReply(
@@ -680,6 +716,7 @@ export async function runTextAgent(params: {
             history: historyTurns,
             functionDeclarations: [],
             allowWebSearch: false,
+            signal: params.signal,
           });
           finalText =
             followUp?.text.trim() ||
@@ -701,6 +738,9 @@ export async function runTextAgent(params: {
         highlightDoc: findRelevantDoc(params.prompt, params.getState().documents, params.attachedDocIds),
       };
     } catch (err) {
+      if (params.signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        throw err;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       params.onLogEvent?.('error', '[Testo] Errore chiamata Gemini (uso fallback locale)', msg);
       // Graceful fallback to local curated reply so demos never break on transient 503/429 spikes

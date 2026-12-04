@@ -14,7 +14,6 @@ import type {
   FolderItem,
   NewEventInput,
   PendingUploadFile,
-  TagItem,
 } from '../types/app';
 
 export interface AgentToolActionBridge {
@@ -30,8 +29,6 @@ export interface AgentToolActionBridge {
   createFolder: (name: string, parentId: string | null, color?: string) => FolderItem;
   moveFolder: (folderId: string, targetParentId: string | null) => boolean;
   moveDocument: (docId: string, targetFolderId: string | null) => void;
-  createTag: (name: string, color: string) => TagItem;
-  toggleTagOnDocument: (docId: string, tagId: string) => void;
   setArchiveSort: (sortBy: ArchiveSortBy, order: ArchiveSortOrder) => void;
   openShareModal: (docIds: string[]) => void;
   triggerPrintDocument: (docId: string) => void;
@@ -68,6 +65,7 @@ const VALID_ROUTES = [
   '/chat/trovare-informazione',
   '/chat/verificare-documenti',
   '/voce',
+  '/voce-live',
 ];
 
 const VALID_FLOWS: ChatFlowId[] = [
@@ -1175,101 +1173,6 @@ export function createAgentTools(
         }
 
         return { ok: false, message: `itemType non valido: "${itemType}".` };
-      },
-    },
-    {
-      name: 'create_tag',
-      description: 'Crea un nuovo tag colorato personalizzato per organizzare i documenti in Archivio.',
-      parameters: {
-        type: 'object',
-        properties: {
-          name: {
-            type: 'string',
-            description: 'Nome del tag (es. "Condominio", "Urgente").',
-          },
-          color: {
-            type: 'string',
-            description: 'Colore hex opzionale (es. "#dc2626").',
-          },
-        },
-        required: ['name'],
-      },
-      sampleArgs: { name: 'Condominio', color: '#0284c7' },
-      execute: (args) => {
-        const name = String(args.name ?? '').trim();
-        if (!name) {
-          return { ok: false, message: 'Il nome del tag è obbligatorio.' };
-        }
-        const color = args.color ? String(args.color) : '#0f6b52';
-        const created = actions.createTag(name, color);
-        return {
-          ok: true,
-          message: `Tag "${created.name}" creato.`,
-          data: created,
-        };
-      },
-    },
-    {
-      name: 'assign_tags_to_document',
-      description:
-        'Assegna (o attiva/disattiva) uno o più tag a un documento dell’Archivio tramite ID o nome del tag (se un tag non esiste, viene creato automaticamente).',
-      parameters: {
-        type: 'object',
-        properties: {
-          documentId: {
-            type: 'string',
-            description: 'ID o nome parziale del documento.',
-          },
-          tagIds: {
-            type: 'string',
-            description:
-              'Lista separata da virgole di ID o nomi di tag da assegnare (es. "Urgente, Fiscale").',
-          },
-        },
-        required: ['documentId', 'tagIds'],
-      },
-      sampleArgs: { documentId: 'doc-contratto-matteo', tagIds: 'Urgente, Casa' },
-      execute: (args) => {
-        const state = getState();
-        const rawDoc = String(args.documentId ?? '').trim().toLowerCase();
-        const doc = state.documents.find(
-          (d) => d.id.toLowerCase() === rawDoc || d.name.toLowerCase().includes(rawDoc)
-        );
-        if (!doc) {
-          return { ok: false, message: `Documento "${args.documentId}" non trovato.` };
-        }
-
-        const rawTags = Array.isArray(args.tagIds)
-          ? args.tagIds.map((x) => String(x))
-          : String(args.tagIds ?? '')
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean);
-
-        if (rawTags.length === 0) {
-          return { ok: false, message: 'Specifica almeno un tag da assegnare.' };
-        }
-
-        const assignedNames: string[] = [];
-        for (const token of rawTags) {
-          const lower = token.toLowerCase();
-          let tag = getState().tags.find(
-            (t) => t.id.toLowerCase() === lower || t.name.toLowerCase() === lower
-          );
-          if (!tag) {
-            tag = actions.createTag(token, '#0f6b52');
-          }
-          if (!doc.tagIds.includes(tag.id)) {
-            actions.toggleTagOnDocument(doc.id, tag.id);
-          }
-          assignedNames.push(tag.name);
-        }
-
-        return {
-          ok: true,
-          message: `Tag assegnati a "${doc.name}": ${assignedNames.join(', ')}.`,
-          data: { docId: doc.id, assignedTags: assignedNames },
-        };
       },
     },
     {

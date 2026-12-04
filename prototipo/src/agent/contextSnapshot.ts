@@ -10,6 +10,7 @@ const SCREEN_TITLES: Record<string, string> = {
   '/chat/trovare-informazione': 'Chat · Trovare un’informazione',
   '/chat/verificare-documenti': 'Chat · Verificare i documenti',
   '/voce': 'Chat vocale',
+  '/voce-live': 'House · Modalità vocale espansa',
 };
 
 function formatItalianDateTime(now: Date): string {
@@ -46,7 +47,8 @@ function buildVisibleContent(
       id: selectedDoc.id,
       name: selectedDoc.name,
       category: selectedDoc.category ?? selectedDoc.property,
-      expiryDate: selectedDoc.expiryDate ?? null,
+      isFavorite: selectedDoc.isFavorite,
+      expiryDate: selectedDoc.expiryDate ?? selectedDoc.expirationDate ?? null,
       excerptTitle: selectedDoc.excerptTitle,
       summary: selectedDoc.summary ?? truncate(selectedDoc.excerptBody, 180),
       highlightedClause: selectedDoc.highlightedClause ?? null,
@@ -62,9 +64,6 @@ function buildVisibleContent(
   if (state.isFilePickerOpen) {
     activeModal.filePicker = true;
   }
-  if (state.isTagManagerOpen) {
-    activeModal.tagManager = true;
-  }
   if (state.shareDocumentIds && state.shareDocumentIds.length > 0) {
     activeModal.shareModal = {
       documentIds: state.shareDocumentIds,
@@ -76,20 +75,21 @@ function buildVisibleContent(
 
   if (route === '/') {
     return {
-      section: 'Homepage con 4 percorsi rapidi e anteprima calendario',
-      quickPaths: [
-        'Capire il contratto',
-        'Trovare un’informazione',
-        'Verificare i documenti',
-        'Caricare nuovi documenti',
+      section: 'Homepage Housedoc con pulsanti rapidi e barra dei comandi di House',
+      quickActions: ['Calendario', 'Archivio documenti', 'Upload documenti'],
+      promptBarFeatures: [
+        'Allegati multipli da Archivio o PC',
+        'Dettatura vocale Speech-to-Text',
+        'Modalità vocale live espansa / Invio nuova chat testuale',
       ],
-      calendarPreviewEvents: state.events.slice(0, 2).map((e) => ({
-        date: e.date,
-        time: e.time ?? null,
-        title: e.title,
-        subtitle: e.subtitle,
-        type: e.type,
-      })),
+      ...baseModalField,
+    };
+  }
+
+  if (route === '/voce-live') {
+    return {
+      section: 'Modalità vocale live espansa (House in ascolto)',
+      agentStatus: state.agentStatus,
       ...baseModalField,
     };
   }
@@ -116,9 +116,6 @@ function buildVisibleContent(
       breadcrumbPath: breadcrumb,
       searchQuery: state.librarySearchQuery || null,
       activeFolder: activeFolder ? activeFolder.name : null,
-      activeTagFilters: state.tags
-        .filter((t) => state.activeTagFilterIds.includes(t.id))
-        .map((t) => t.name),
       sortBy: state.archiveSortBy,
       sortOrder: state.archiveSortOrder,
       visibleFolders,
@@ -130,7 +127,6 @@ function buildVisibleContent(
         isFavorite: d.isFavorite,
         archivedAt: d.archivedAt,
         expirationDate: d.expirationDate ?? null,
-        tagNames: state.tags.filter((t) => d.tagIds.includes(t.id)).map((t) => t.name),
       })),
       ...baseModalField,
     };
@@ -259,22 +255,15 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
   breadcrumbPath.push(...folderTrail);
 
   const normalizedQuery = state.librarySearchQuery.trim().toLowerCase();
-  const isGlobalFilter = Boolean(normalizedQuery) || state.activeTagFilterIds.length > 0;
   const visibleDocuments = state.documents.filter((doc) => {
-    const matchesFolder = isGlobalFilter ? true : doc.folderId === state.activeFolderId;
-    const matchesTags =
-      state.activeTagFilterIds.length === 0 ||
-      state.activeTagFilterIds.every((tid) => doc.tagIds.includes(tid));
-    const docTagNames = state.tags
-      .filter((t) => doc.tagIds.includes(t.id))
-      .map((t) => t.name.toLowerCase());
-    const matchesQuery =
-      !normalizedQuery ||
+    if (doc.folderId !== state.activeFolderId) return false;
+    if (!normalizedQuery) return true;
+    return (
       doc.name.toLowerCase().includes(normalizedQuery) ||
       doc.property.toLowerCase().includes(normalizedQuery) ||
-      docTagNames.some((n) => n.includes(normalizedQuery)) ||
-      doc.tags.some((t) => t.toLowerCase().includes(normalizedQuery));
-    return matchesFolder && matchesTags && matchesQuery;
+      (doc.category ?? '').toLowerCase().includes(normalizedQuery) ||
+      doc.format.toLowerCase().includes(normalizedQuery)
+    );
   });
 
   const baseTitle = SCREEN_TITLES[state.currentRoute] ?? activeTab?.title ?? 'HomeDoc';
@@ -306,7 +295,6 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
       activeFolderId: state.activeFolderId,
       activeFolderName: activeFolder?.name ?? null,
       breadcrumbPath,
-      activeTagFilterIds: state.activeTagFilterIds,
       archiveSortBy: state.archiveSortBy,
       archiveSortOrder: state.archiveSortOrder,
       calendarYear: state.calendarYear,
@@ -319,10 +307,10 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
     openModals: {
       selectedDocumentId: state.selectedDocumentId,
       selectedDocumentName: selectedDoc?.name ?? null,
+      selectedDocumentIsFavorite: selectedDoc ? selectedDoc.isFavorite : null,
       isEventModalOpen: state.isEventModalOpen,
       eventModalType: state.eventModalType,
       isFilePickerOpen: state.isFilePickerOpen,
-      isTagManagerOpen: state.isTagManagerOpen,
       shareDocumentIds: state.shareDocumentIds,
     },
     visibleContent: buildVisibleContent(state, visibleDocuments),
@@ -346,7 +334,6 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
         status: d.status,
         archivedAt: d.archivedAt,
         expirationDate: d.expirationDate ?? null,
-        tagNames: state.tags.filter((t) => d.tagIds.includes(t.id)).map((t) => t.name),
         ...(d.category ? { category: d.category } : {}),
         ...(d.expiryDate ? { expiryDate: d.expiryDate } : {}),
         ...(d.summary ? { summary: truncate(d.summary, 140) } : {}),
@@ -359,11 +346,6 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
         itemCount:
           state.folders.filter((sub) => sub.parentId === f.id).length +
           state.documents.filter((doc) => doc.folderId === f.id).length,
-      })),
-      availableTags: state.tags.map((t) => ({
-        id: t.id,
-        name: t.name,
-        color: t.color,
       })),
       events: state.events.slice(0, 15).map((e) => ({
         id: e.id,

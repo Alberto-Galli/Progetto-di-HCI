@@ -1,198 +1,139 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
+import { CalendarDays, FolderOpen, Upload } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
-import { ChatInputBar } from '../components/ChatInputBar';
-
-function formatShortItalianDate(isoDate: string): string {
-  const months = ['GEN', 'FEB', 'MAR', 'APR', 'MAG', 'GIU', 'LUG', 'AGO', 'SET', 'OTT', 'NOV', 'DIC'];
-  const parts = isoDate.split('-');
-  if (parts.length !== 3) return isoDate;
-  const day = parseInt(parts[2], 10);
-  const monthIdx = parseInt(parts[1], 10) - 1;
-  return `${day} ${months[monthIdx] ?? ''}`;
-}
+import { useVoiceAgentContext } from '../context/VoiceAgentContext';
+import { PromptBar } from '../components/PromptBar';
+import { HomeUploadModal } from '../components/HomeUploadModal';
+import type { DocumentItem } from '../types/app';
 
 export const HomePage: React.FC = () => {
-  const { navigateTo, events, sendChatMessage, resetUploadFlow } = useAppState();
+  const { navigateTo, sendChatMessage } = useAppState();
+  const { startVoiceSession } = useVoiceAgentContext();
+  const quickUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const [pendingUploadFiles, setPendingUploadFiles] = useState<File[]>([]);
 
-  const today = new Date();
-  const todayWeekday = new Intl.DateTimeFormat('it-IT', { weekday: 'long' })
-    .format(today)
-    .toUpperCase();
-  const todayDayNum = today.getDate();
-  const todayMonthName = new Intl.DateTimeFormat('it-IT', { month: 'long' })
-    .format(today)
-    .toUpperCase();
-  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-  const upcomingTwo = events.filter((e) => e.date >= todayIso).slice(0, 2);
+  const handleQuickUploadChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (files.length === 0) return;
+    setPendingUploadFiles(files);
+  };
 
-  const handleHomeChatSubmit = (text: string) => {
-    navigateTo('/chat/trovare-informazione', 'Trovare un’informazione', 'chat');
-    sendChatMessage('trovare-informazione', text);
+  const handleCancelUploadModal = () => {
+    setPendingUploadFiles([]);
+    if (quickUploadInputRef.current) {
+      quickUploadInputRef.current.value = '';
+    }
+  };
+
+  const handleRemovePendingFile = (index: number) => {
+    setPendingUploadFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleHomePromptSubmit = (text: string, attachedDocs: DocumentItem[]) => {
+    const cleanTabTitle = text.length > 26 ? `${text.slice(0, 26)}…` : text;
+    navigateTo('/chat/trovare-informazione', cleanTabTitle, 'chat');
+    sendChatMessage('trovare-informazione', text, undefined, {
+      attachedDocs,
+      resetThread: true,
+    });
+  };
+
+  const handleActivateLiveVoice = () => {
+    navigateTo('/voce-live', 'House · Voce', 'voice');
+    void startVoiceSession();
   };
 
   return (
-    <div className="flex-1 flex flex-col justify-between px-6 sm:px-10 lg:px-16 pt-10 pb-6 overflow-y-auto">
-      <div className="w-full max-w-[1440px] mx-auto my-auto space-y-6">
-        {/* Introduzione */}
-        <div className="space-y-1.5">
-          <h1 className="text-[42px] sm:text-[52px] xl:text-[60px] font-medium tracking-[-0.02em] text-black leading-[1.15]">
-            Come posso aiutarti?
+    <div className="flex-1 h-full w-full flex flex-col items-center px-5 sm:px-8 overflow-hidden relative bg-gradient-to-b from-white via-white to-[#f7faf8]">
+      {/* Hidden native file input for Quick Upload button */}
+      <input
+        ref={quickUploadInputRef}
+        type="file"
+        multiple
+        accept=".pdf,.png,.jpg,.jpeg,.webp,.txt"
+        onChange={handleQuickUploadChange}
+        className="hidden"
+      />
+
+      {/* Upper Section: Fixed in upper area so prompt bar expansion never shifts title or buttons */}
+      <div className="w-full flex flex-col items-center pt-[10vh] sm:pt-[12vh] shrink-0">
+        {/* 1. Central Top Brand Header: "House DOC" with visible space */}
+        <header className="flex flex-col items-center text-center select-none shrink-0">
+          <h1 className="flex items-baseline justify-center gap-3.5 leading-none">
+            <span className="font-pacifico text-[54px] sm:text-[68px] text-[#0f6b52] tracking-normal">
+              House
+            </span>
+            <span className="font-merriweather font-bold text-[42px] sm:text-[52px] text-[#141414] tracking-[0.02em] uppercase">
+              DOC
+            </span>
           </h1>
-          <p className="text-[19px] sm:text-[22px] text-[#616161] font-normal">
-            Un unico spazio per capire, trovare e verificare i tuoi documenti.
+          <p className="font-caveat text-[24px] sm:text-[28px] font-medium text-[#6e7472] mt-2 leading-snug">
+            La cura giusta per la tua casa
           </p>
-        </div>
+        </header>
 
-        {/* Quattro percorsi */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <button
-            type="button"
-            onClick={() => navigateTo('/chat/capire-contratto', 'Capire il contratto', 'chat')}
-            className="group bg-[#f7f7f7] hover:bg-[#f0f4f2] rounded-[32px] p-6 h-[270px] xl:h-[300px] flex flex-col justify-between text-left transition-colors cursor-pointer"
-          >
-            <h2 className="text-[24px] xl:text-[26px] font-semibold text-black leading-[1.22]">
-              Capire il contratto
-            </h2>
-            <p className="text-[17px] xl:text-[18px] text-[#616161] leading-[1.4]">
-              Esplora le clausole, la durata, il rinnovo e la ripartizione delle spese.
-            </p>
-            <span className="text-[17px] xl:text-[18px] font-semibold text-[#13a10e] group-hover:translate-x-1 transition-transform inline-block">
-              Apri la libreria →
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              navigateTo('/chat/trovare-informazione', 'Trovare un’informazione', 'chat')
-            }
-            className="group bg-[#f7f7f7] hover:bg-[#f0f4f2] rounded-[32px] p-6 h-[270px] xl:h-[300px] flex flex-col justify-between text-left transition-colors cursor-pointer"
-          >
-            <h2 className="text-[24px] xl:text-[26px] font-semibold text-black leading-[1.22]">
-              Trovare un’informazione
-            </h2>
-            <p className="text-[17px] xl:text-[18px] text-[#616161] leading-[1.4]">
-              Fai una domanda e trova la risposta nei documenti già presenti.
-            </p>
-            <span className="text-[17px] xl:text-[18px] font-semibold text-[#13a10e] group-hover:translate-x-1 transition-transform inline-block">
-              Fai una domanda →
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              navigateTo('/chat/verificare-documenti', 'Verificare i documenti', 'chat')
-            }
-            className="group bg-[#f7f7f7] hover:bg-[#f0f4f2] rounded-[32px] p-6 h-[270px] xl:h-[300px] flex flex-col justify-between text-left transition-colors cursor-pointer"
-          >
-            <h2 className="text-[24px] xl:text-[26px] font-semibold text-black leading-[1.22]">
-              Verificare i documenti
-            </h2>
-            <p className="text-[17px] xl:text-[18px] text-[#616161] leading-[1.4]">
-              Confronta più documenti e individua dati mancanti o incongruenze.
-            </p>
-            <span className="text-[17px] xl:text-[18px] font-semibold text-[#13a10e] group-hover:translate-x-1 transition-transform inline-block">
-              Seleziona i documenti →
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              resetUploadFlow();
-              navigateTo('/carica', 'Caricare documenti', 'upload');
-            }}
-            className="group bg-[#f7f7f7] hover:bg-[#f0f4f2] rounded-[32px] p-6 h-[270px] xl:h-[300px] flex flex-col justify-between text-left transition-colors cursor-pointer"
-          >
-            <h2 className="text-[24px] xl:text-[26px] font-semibold text-black leading-[1.22]">
-              Caricare nuovi documenti
-            </h2>
-            <p className="text-[17px] xl:text-[18px] text-[#616161] leading-[1.4]">
-              Aggiungi dal tuo PC un documento JPEG o PDF, con scansione OCR facoltativa.
-            </p>
-            <span className="text-[17px] xl:text-[18px] font-semibold text-[#13a10e] group-hover:translate-x-1 transition-transform inline-block">
-              Carica un documento →
-            </span>
-          </button>
-        </div>
-
-        {/* Agenda e libreria header */}
-        <div className="flex items-center justify-between pt-2">
-          <h2 className="text-[26px] sm:text-[30px] font-semibold text-black">
-            Il tuo calendario
-          </h2>
-          <button
-            type="button"
-            onClick={() => navigateTo('/library', 'Library', 'library')}
-            className="text-[20px] sm:text-[22px] font-medium text-[#13a10e] hover:underline cursor-pointer"
-          >
-            La tua libreria →
-          </button>
-        </div>
-
-        {/* Calendario preview card */}
-        <div
-          onClick={() => navigateTo('/calendario', 'Calendario', 'calendar')}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              navigateTo('/calendario', 'Calendario', 'calendar');
-            }
-          }}
-          className="group bg-[#f7f7f7] hover:bg-[#f1f3f2] rounded-[32px] px-7 py-6 grid grid-cols-1 lg:grid-cols-[120px_1fr_360px] gap-6 items-center cursor-pointer transition-colors"
+        {/* 2. Compact Quick Actions Row positioned slightly lower */}
+        <nav
+          aria-label="Azioni rapide"
+          className="mt-11 sm:mt-13 flex flex-wrap items-center justify-center gap-3 sm:gap-4 shrink-0"
         >
-          {/* Data di oggi */}
-          <div className="flex lg:flex-col items-baseline lg:items-start gap-3 lg:gap-0.5">
-            <span className="text-[14px] font-medium tracking-wide text-[#616161]">
-              {todayWeekday}
+          <button
+            type="button"
+            onClick={() => navigateTo('/calendario', 'Calendario', 'calendar')}
+            className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-[#f7f8f8] hover:bg-[#edf5f1] border border-[#e7eae9] hover:border-[#28b28d]/40 text-[#1c1c1c] shadow-[0_1px_3px_rgba(0,0,0,0.03)] cursor-pointer"
+          >
+            <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">
+              <CalendarDays className="w-4 h-4" />
             </span>
-            <span className="text-[54px] font-medium text-[#141414] leading-none">
-              {todayDayNum}
-            </span>
-            <span className="text-[14px] font-medium tracking-wide text-[#616161]">
-              {todayMonthName}
-            </span>
-          </div>
+            <span className="text-[14px] font-medium">Calendario</span>
+          </button>
 
-          {/* Prossimi impegni */}
-          <div className="space-y-3 min-w-0">
-            {upcomingTwo.map((ev) => (
-              <div
-                key={ev.id}
-                className={`rounded-[10px] px-4 py-2.5 flex items-center gap-5 ${
-                  ev.type === 'scadenza' ? 'bg-[#fff2c9]' : 'bg-[#def0e5]'
-                }`}
-              >
-                <span className="text-[15px] font-semibold text-[#404040] w-[72px] shrink-0">
-                  {formatShortItalianDate(ev.date)}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-[18px] font-medium text-[#141414] truncate">{ev.title}</p>
-                  <p className="text-[14px] text-[#616161] truncate">{ev.subtitle}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Accesso calendario */}
-          <div className="space-y-2 lg:pl-4">
-            <h3 className="text-[24px] font-semibold text-[#141414] leading-tight">
-              Tutti i tuoi impegni, qui.
-            </h3>
-            <p className="text-[17px] text-[#616161]">Aggiungi appuntamenti e scadenze.</p>
-            <span className="inline-block text-[19px] font-semibold text-[#0f6b52] group-hover:translate-x-1 transition-transform pt-1">
-              Apri calendario →
+          <button
+            type="button"
+            onClick={() => navigateTo('/library', 'Archivio', 'library')}
+            className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-[#f7f8f8] hover:bg-[#edf5f1] border border-[#e7eae9] hover:border-[#28b28d]/40 text-[#1c1c1c] shadow-[0_1px_3px_rgba(0,0,0,0.03)] cursor-pointer"
+          >
+            <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">
+              <FolderOpen className="w-4 h-4" />
             </span>
-          </div>
-        </div>
+            <span className="text-[14px] font-medium">Archivio documenti</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => quickUploadInputRef.current?.click()}
+            className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-[#f7f8f8] hover:bg-[#edf5f1] border border-[#e7eae9] hover:border-[#28b28d]/40 text-[#1c1c1c] shadow-[0_1px_3px_rgba(0,0,0,0.03)] cursor-pointer"
+          >
+            <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">
+              <Upload className="w-4 h-4" />
+            </span>
+            <span className="text-[14px] font-medium">Upload documenti</span>
+          </button>
+        </nav>
       </div>
 
-      {/* Bottom Floating Chat Input */}
-      <div className="pt-6 shrink-0">
-        <ChatInputBar onSubmit={handleHomeChatSubmit} />
-      </div>
+      {/* 3. Prompt Bar anchored symmetrically on a fixed pivot point (expands equally up & down) */}
+      <section
+        aria-label="Barra dei comandi di House"
+        className="absolute left-0 right-0 top-[67%] -translate-y-1/2 px-5 sm:px-8 z-20"
+      >
+        <PromptBar
+          maxLines={5}
+          onSubmitPrompt={handleHomePromptSubmit}
+          onActivateLiveVoice={handleActivateLiveVoice}
+        />
+      </section>
+
+      {/* Upload Summary & Destination Folder Modal (conditionally mounted so state resets to Archivio each open) */}
+      {pendingUploadFiles.length > 0 && (
+        <HomeUploadModal
+          files={pendingUploadFiles}
+          onRemoveFile={handleRemovePendingFile}
+          onCancel={handleCancelUploadModal}
+          onCompleted={handleCancelUploadModal}
+        />
+      )}
     </div>
   );
 };
