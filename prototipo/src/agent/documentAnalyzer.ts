@@ -194,7 +194,7 @@ export async function analyzeUploadedFile(file: File): Promise<AnalyzedFileMetad
 
     const response = await withTimeout(
       ai.models.generateContent({
-        model: 'gemini-3.5-flash-lite',
+        model: 'gemini-4-hydrogen',
         contents: [{ role: 'user', parts }],
       }),
       8000

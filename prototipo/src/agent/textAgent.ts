@@ -12,7 +12,7 @@ import type {
   WebCitation,
 } from '../types/app';
 
-const TEXT_MODEL_CHAIN = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'] as const;
+const TEXT_MODEL_CHAIN = ['gemini-4-hydrogen'] as const;
 const DEFAULT_TEXT_MODEL = TEXT_MODEL_CHAIN[0];
 const MAX_AGENT_STEPS = 6;
 
