@@ -47,6 +47,7 @@ import type {
   ChatHistoryEntry,
   ChatMessage,
   ChatSourceItem,
+  DeletedDocumentRecovery,
   DocumentItem,
   EventModalPrefill,
   FolderItem,
@@ -157,6 +158,10 @@ export interface AppStateContextValue extends AppStateData {
     targetFolderId: string | null,
     context?: { flowId?: ChatFlowId; docId?: string }
   ) => DocumentItem | null;
+  recoverChatDeletedDocuments: (
+    messageId: string,
+    context: { flowId?: ChatFlowId; docId?: string }
+  ) => boolean;
   prepareTransientPcAttachment: (file: File) => Promise<DocumentItem | null>;
   appendVoiceTurnToChat: (flowId: ChatFlowId, role: 'user' | 'assistant', content: string) => void;
   appendVoiceTurnToDocumentChat: (docId: string, role: 'user' | 'assistant', content: string) => void;
@@ -289,6 +294,27 @@ function loadPersistedSharedState(): PersistedSharedState | null {
   } catch {
     return null;
   }
+}
+
+function expireAndPurgeDeletedSnapshots(
+  messages: ChatMessage[],
+  currentUserTurnCount: number
+): ChatMessage[] {
+  return messages.map((m) => {
+    const rec = m.deletedDocRecovery;
+    if (!rec || rec.recovered || rec.expired) return m;
+    if (currentUserTurnCount >= rec.deletedAtUserTurnIndex + 2) {
+      return {
+        ...m,
+        deletedDocRecovery: {
+          ...rec,
+          documents: [],
+          expired: true,
+        },
+      };
+    }
+    return m;
+  });
 }
 
 function savePersistedSharedState(state: PersistedSharedState): void {
@@ -1641,7 +1667,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         modality: 'text',
       };
 
-      const nextMessagesAfterUser = resetThread ? [userMsg] : [...prevMessages, userMsg];
+      const rawNextMessagesAfterUser = resetThread ? [userMsg] : [...prevMessages, userMsg];
+      const userTurnCountAtSend = rawNextMessagesAfterUser.filter((m) => m.role === 'user').length;
+      const nextMessagesAfterUser = expireAndPurgeDeletedSnapshots(
+        rawNextMessagesAfterUser,
+        userTurnCountAtSend
+      );
       setChatThreads((prev) => ({
         ...prev,
         [flowId]: nextMessagesAfterUser,
@@ -1708,6 +1739,19 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }));
           };
 
+          const deletedDocRecovery: DeletedDocumentRecovery | undefined =
+            reply.deletedDocuments && reply.deletedDocuments.length > 0
+              ? {
+                  id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                  documents: reply.deletedDocuments,
+                  documentCount: reply.deletedDocuments.length,
+                  documentNames: reply.deletedDocuments.map((d) => d.name),
+                  deletedAtUserTurnIndex: userTurnCountAtSend,
+                  recovered: false,
+                  expired: false,
+                }
+              : undefined;
+
           const streamInterval = window.setInterval(() => {
             tokenIndex = Math.min(tokens.length, tokenIndex + wordsPerTick);
             const partialText = tokens.slice(0, tokenIndex).join('');
@@ -1725,6 +1769,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                       ? {
                         executedActions: reply.executedActions,
                         actionLinks: reply.actionLinks,
+                        ...(deletedDocRecovery ? { deletedDocRecovery } : {}),
                         webCitations: reply.webCitations,
                         searchQueries: reply.searchQueries,
                         highlightDocId: reply.highlightDoc?.id,
@@ -1753,6 +1798,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 isStreaming: false,
                 executedActions: reply.executedActions,
                 actionLinks: reply.actionLinks,
+                ...(deletedDocRecovery ? { deletedDocRecovery } : {}),
                 webCitations: reply.webCitations,
                 searchQueries: reply.searchQueries,
                 highlightDocId: reply.highlightDoc?.id,
@@ -1881,7 +1927,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         modality: 'text',
       };
 
-      const nextDocMessagesAfterUser = [...historyBefore, userMsg];
+      const rawDocMessagesAfterUser = [...historyBefore, userMsg];
+      const docUserTurnCount = rawDocMessagesAfterUser.filter((m) => m.role === 'user').length;
+      const nextDocMessagesAfterUser = expireAndPurgeDeletedSnapshots(
+        rawDocMessagesAfterUser,
+        docUserTurnCount
+      );
       setDocumentChatThreads((prev) => ({
         ...prev,
         [docId]: nextDocMessagesAfterUser,
@@ -1948,6 +1999,19 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             }));
           };
 
+          const docDeletedDocRecovery: DeletedDocumentRecovery | undefined =
+            reply.deletedDocuments && reply.deletedDocuments.length > 0
+              ? {
+                  id: `rec-doc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                  documents: reply.deletedDocuments,
+                  documentCount: reply.deletedDocuments.length,
+                  documentNames: reply.deletedDocuments.map((d) => d.name),
+                  deletedAtUserTurnIndex: docUserTurnCount,
+                  recovered: false,
+                  expired: false,
+                }
+              : undefined;
+
           const streamInterval = window.setInterval(() => {
             tokenIndex = Math.min(tokens.length, tokenIndex + wordsPerTick);
             const partialText = tokens.slice(0, tokenIndex).join('');
@@ -1965,6 +2029,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                       ? {
                         executedActions: reply.executedActions,
                         actionLinks: reply.actionLinks,
+                        ...(docDeletedDocRecovery ? { deletedDocRecovery: docDeletedDocRecovery } : {}),
                         webCitations: reply.webCitations,
                         searchQueries: reply.searchQueries,
                         highlightDocId: reply.highlightDoc?.id,
@@ -1993,6 +2058,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 isStreaming: false,
                 executedActions: reply.executedActions,
                 actionLinks: reply.actionLinks,
+                ...(docDeletedDocRecovery ? { deletedDocRecovery: docDeletedDocRecovery } : {}),
                 webCitations: reply.webCitations,
                 searchQueries: reply.searchQueries,
                 highlightDocId: reply.highlightDoc?.id,
@@ -2443,6 +2509,109 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const destName = targetFolder ? targetFolder.name : 'Archivio';
       showToast(`«${archivedDoc.name}» salvato in «${destName}»`, 'success');
       return archivedDoc;
+    },
+    [showToast]
+  );
+
+  const recoverChatDeletedDocuments = useCallback(
+    (
+      messageId: string,
+      context: { flowId?: ChatFlowId; docId?: string }
+    ): boolean => {
+      const thread = context.docId
+        ? (stateRef.current.documentChatThreads[context.docId] ?? [])
+        : context.flowId
+          ? (stateRef.current.chatThreads[context.flowId] ?? [])
+          : [];
+      const targetMsg = thread.find((m) => m.id === messageId);
+      const rec = targetMsg?.deletedDocRecovery;
+      if (!rec || rec.recovered || rec.expired || rec.documents.length === 0) {
+        return false;
+      }
+
+      const currentUserTurns = thread.filter((m) => m.role === 'user').length;
+      if (currentUserTurns >= rec.deletedAtUserTurnIndex + 2) {
+        // Past validity window -> permanently expire & purge snapshot
+        const markExpired = (msgs: ChatMessage[]) =>
+          msgs.map((m) =>
+            m.id === messageId && m.deletedDocRecovery
+              ? {
+                  ...m,
+                  deletedDocRecovery: {
+                    ...m.deletedDocRecovery,
+                    documents: [],
+                    expired: true,
+                  },
+                }
+              : m
+          );
+        if (context.docId) {
+          setDocumentChatThreads((prev) => ({
+            ...prev,
+            [context.docId!]: markExpired(prev[context.docId!] ?? []),
+          }));
+        } else if (context.flowId) {
+          setChatThreads((prev) => ({
+            ...prev,
+            [context.flowId!]: markExpired(prev[context.flowId!] ?? []),
+          }));
+        }
+        setChatHistory((prev) =>
+          prev.map((entry) => ({ ...entry, messages: markExpired(entry.messages) }))
+        );
+        return false;
+      }
+
+      // Restore deleted documents integrally to their original folder & metadata
+      const toRestore = rec.documents;
+      setDocuments((prev) => {
+        const existingIds = new Set(prev.map((d) => d.id));
+        const uniqueRestored = toRestore.filter((d) => !existingIds.has(d.id));
+        const next = [...uniqueRestored, ...prev];
+        savePersistedSharedState({
+          documents: next,
+          folders: stateRef.current.folders,
+          events: stateRef.current.events,
+        });
+        return next;
+      });
+
+      const markRecovered = (msgs: ChatMessage[]) =>
+        msgs.map((m) =>
+          m.id === messageId && m.deletedDocRecovery
+            ? {
+                ...m,
+                deletedDocRecovery: {
+                  ...m.deletedDocRecovery,
+                  documents: [],
+                  recovered: true,
+                },
+              }
+            : m
+        );
+
+      if (context.docId) {
+        setDocumentChatThreads((prev) => ({
+          ...prev,
+          [context.docId!]: markRecovered(prev[context.docId!] ?? []),
+        }));
+      } else if (context.flowId) {
+        setChatThreads((prev) => ({
+          ...prev,
+          [context.flowId!]: markRecovered(prev[context.flowId!] ?? []),
+        }));
+      }
+      setChatHistory((prev) =>
+        prev.map((entry) => ({ ...entry, messages: markRecovered(entry.messages) }))
+      );
+
+      showToast(
+        toRestore.length === 1
+          ? `Documento «${toRestore[0].name}» recuperato nell’Archivio`
+          : `${toRestore.length} documenti recuperati nell’Archivio`,
+        'success'
+      );
+      return true;
     },
     [showToast]
   );
@@ -3420,6 +3589,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       toggleChatSource,
       addSourcesToChat,
       saveChatSourceToArchive,
+      recoverChatDeletedDocuments,
       prepareTransientPcAttachment,
       appendVoiceTurnToChat,
       appendVoiceTurnToDocumentChat,
@@ -3530,6 +3700,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       toggleChatSource,
       addSourcesToChat,
       saveChatSourceToArchive,
+      recoverChatDeletedDocuments,
       prepareTransientPcAttachment,
       appendVoiceTurnToChat,
       appendVoiceTurnToDocumentChat,

@@ -151,6 +151,16 @@ export interface ActionLink {
   docId?: string;
 }
 
+export interface DeletedDocumentRecovery {
+  id: string;
+  documents: DocumentItem[];
+  documentCount: number;
+  documentNames: string[];
+  deletedAtUserTurnIndex: number;
+  recovered: boolean;
+  expired: boolean;
+}
+
 export interface ExecutedActionPill {
   summary: string;
   ctaType?: 'calendar' | 'doc' | 'library';
@@ -175,6 +185,7 @@ export interface ChatMessage {
   sourceBadge?: string;
   executedActions?: ExecutedActionPill[];
   actionLinks?: ActionLink[];
+  deletedDocRecovery?: DeletedDocumentRecovery;
   webCitations?: WebCitation[];
   searchQueries?: string[];
   modality?: 'text' | 'voice';
@@ -286,6 +297,7 @@ export interface ToolExecutionResult {
   message: string;
   data?: unknown;
   actionLink?: ActionLink;
+  deletedDocuments?: DocumentItem[];
 }
 
 export interface JsonSchemaProperty {

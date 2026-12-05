@@ -106,14 +106,14 @@ Ogni tool rispetta il contratto `AgentToolDefinition` (`name`, `description`, `p
 | `create_folder` | `name`, `parentFolderId?`, `color?` | Crea una nuova cartella nell’Archivio (root o sottocartella) |
 | `rename_folder` | `folderId`, `newName` | Rinomina una cartella esistente |
 | `move_folder` | `folderId`, `targetParentFolderId?` | Sposta una cartella (con protezione anti-ciclo) |
-| `delete_folder` | `folderId` | Elimina ricorsivamente la cartella e il suo contenuto (con Undo) |
+| `delete_folder` | `folderId`, `confirmed` | Elimina ricorsivamente la cartella e il suo contenuto solo dopo conferma esplicita (`confirmed: true`); senza conferma restituisce il riepilogo ricorsivo di documenti e sottocartelle |
 | `search_documents` | `query` | Cerca documenti in tutto l’Archivio per titolo, contenuto, categoria o metadati |
 | `read_document_details` | `docId` | Legge testo estratto completo, metadati, scadenza, preferito e AI Overview attuale |
 | `move_documents` | `docIds[]`, `targetFolderId?` | Sposta uno o più documenti in un’altra cartella o nella root `Archivio` |
 | `rename_document` | `docId`, `newTitle` | Rinomina un documento |
 | `update_document_metadata` | `docId`, `expirationDate?`, `category?`, `iconType?`, `issueDate?` | Aggiorna metadati del documento (`contract` \| `identity` \| `generic`, scadenza, categoria) |
 | `toggle_favorite_document` | `docId`, `isFavorite?` | Aggiunge o rimuove la stella Preferiti dal documento |
-| `delete_documents` | `docIds[]` | Elimina uno o più documenti (con Undo) |
+| `delete_documents` | `docIds[]` | Elimina uno o più documenti allegando al messaggio AI uno snapshot recuperabile in chat per il turno corrente + 1 prompt successivo (poi eliminato definitivamente) |
 | `update_document_overview` | `docId`, `newOverview` | Riscrive/aggiorna l’AI Overview del documento su richiesta dell’utente |
 | `add_chat_sources` | `docIds[]` | Aggiunge uno o più documenti dell’Archivio al pannello laterale destro `Sources` della chat attiva |
 | `list_calendar_events` | `fromDate?`, `toDate?`, `query?` | Legge e filtra gli eventi in programma nel Calendario |

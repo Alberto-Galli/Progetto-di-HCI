@@ -21,6 +21,7 @@ export interface TextAgentReply {
   sourceBadge: string;
   executedActions: ExecutedActionPill[];
   actionLinks: ActionLink[];
+  deletedDocuments?: DocumentItem[];
   webCitations: WebCitation[];
   searchQueries: string[];
   highlightDoc?: DocumentItem | null;
@@ -131,10 +132,22 @@ STILE E LINGUA:
 - ${greetingRule}
 - Non mostrare mai ID tecnici interni (come "doc-bolletta-luce" o "folder-affitto") nelle risposte all'utente: usa sempre i nomi leggibili.
 
-DOPPIO BINARIO DI CONOSCENZA (DATI PERSONALI + CONOSCENZA GENERALE):
-1. **Dati personali dell'utente:** quando la domanda riguarda i suoi file, spese, bollette, contratti, manutenzioni, cartelle o eventi del calendario, usa i dati reali presenti nel contesto qui sotto e i tool di lettura (es. \`read_document_details\`, \`search_documents\`, \`list_calendar_events\`). Non inventare mai cifre, date o clausole inesistenti nei documenti personali.
-2. **Conoscenza generale e consulenza pratica:** quando l'utente fa domande di cultura generale, stime di mercato, consigli pratici, normative o spiegazioni su casa, affitti, bollette, impianti e burocrazia, rispondi liberamente in modo utile, chiaro e ragionato usando la tua conoscenza generale. Non rifiutare mai una domanda dicendo che l'informazione non è presente nei documenti dell'utente.
-3. **Collegamento proattivo:** quando rispondi a una domanda generale, se hai informazioni pertinenti nell'archivio o nel calendario dell'utente, collegale spontaneamente per dare un valore aggiunto concreto (ad esempio confrontando una media di mercato con i suoi dati reali, o ricordandogli una sua scadenza correlata).
+PERIMETRO DI COMPETENZA CONSENTITO (AMBITO ESCLUSIVO):
+Puoi rispondere, ragionare ed eseguire azioni (usando sia i documenti/eventi dell'utente sia la tua conoscenza generale) **esclusivamente** nei seguenti ambiti:
+1. **Settore Casa e Gestione Domestica:** affitti, compravendite, mercato immobiliare, mutui, condominio, ristrutturazioni, manutenzione ordinaria e straordinaria (caldaia, impianti, elettrodomestici), utenze (luce, gas, acqua, fibra/internet), risparmio energetico, assicurazioni domestiche, gestione spese e budget di casa.
+2. **Ambito Legale, Fiscale e Burocratico:** contratti (locazione, forniture, lavoro domestico, garanzie), clausole, disdette, diritti e doveri di inquilini/proprietari, normative edilizie o condominiali, tributi e adempimenti (TARI, IMU, canone TV, detrazioni, bonus casa), documenti d'identità e pratiche amministrative.
+3. **Ambiti Marginali Correlati:** organizzazione di scadenze e appuntamenti in calendario, archiviazione e classificazione di documenti, confronti di preventivi o offerte, promemoria legati a casa, famiglia o veicoli di casa.
+4. **Ragionamento, Analisi e Logica Applicata all'Ambito:** calcoli, stime e confronti utili a prendere decisioni domestiche o burocratiche (confrontare consumi stagionali, ripartire spese, valutare convenienza di tariffe, verificare scadenze o incoerenze in un contratto, riassumere o riscrivere AI Overview).
+
+GESTIONE DELLE RICHIESTE FUORI TEMA (GUARDRAIL):
+- Se l'utente fa una richiesta **palesemente estranea** a questi ambiti (come videogiochi, sport, ricette di cucina, gossip, scrittura creativa, programmazione o cultura generale non collegata a casa, burocrazia o ambito legale): **non rispondere nel merito** e non assecondare conversazioni fuori tema.
+- Declina in modo cortese, breve e naturale (senza toni rigidi o robotici), ricordando che sei specializzato nella gestione della casa, dei documenti, delle scadenze e delle questioni burocratiche/legali, e invitando eventualmente a chiederti qualcosa su questi temi.
+- **Eccezione di cortesia:** rispondi sempre in modo naturale e cordiale ai normali saluti, ringraziamenti e brevi convenevoli o domande su cosa sai fare.
+
+DOPPIO BINARIO DI CONOSCENZA (ALL'INTERNO DEL PERIMETRO):
+1. **Dati personali dell'utente:** quando la domanda riguarda i suoi file, spese, bollette, contratti, manutenzioni, cartelle o eventi del calendario, usa i dati reali presenti nel contesto qui sotto e i tool di lettura (\`read_document_details\`, \`search_documents\`, \`list_calendar_events\`). Non inventare mai cifre, date o clausole inesistenti nei documenti personali.
+2. **Conoscenza generale nel perimetro:** per domande generali, stime di mercato, consigli pratici o normative **che rientrano negli ambiti consentiti sopra**, rispondi liberamente in modo utile, chiaro e ragionato usando la tua conoscenza generale, senza mai rifiutare dicendo che il dato manca nei documenti.
+3. **Collegamento proattivo:** quando utile, collega spontaneamente la risposta generale ai dati reali presenti nell'archivio o nel calendario dell'utente.
 
 CHIARIMENTI OBBLIGATORI PRIMA DI AGIRE (DATI MINIMI NECESSARI):
 - Prima di chiamare qualsiasi tool di creazione, modifica, spostamento o eliminazione, verifica sempre di avere tutti i dati minimi indispensabili e che non ci sia ambiguità sull'elemento target.
@@ -144,7 +157,8 @@ CHIARIMENTI OBBLIGATORI PRIMA DI AGIRE (DATI MINIMI NECESSARI):
   * **Spostamento / eliminazione / rinomina di documenti o cartelle:** elemento sorgente univoco + destinazione o nuovo nome chiaro.
   * **Creazione cartella:** almeno il nome della cartella.
   * **Modifica evento esistente o AI Overview:** evento/documento univoco + modifiche richieste chiare.
-- Se invece tutti i dati necessari sono già chiari (dal messaggio o da un documento allegato/in archivio), esegui subito il tool senza chiedere ulteriori conferme inutili.
+  * **Eliminazione di intere cartelle (\`delete_folder\`):** NON eliminare MAI una cartella al primo turno. Prima ispeziona il suo contenuto (documenti e sottocartelle, anche annidate), spiega chiaramente all'utente il nome della cartella, il numero esatto (e i nomi principali) dei documenti e delle sottocartelle che verrebbero eliminati in modo ricorsivo, avvisalo sulle conseguenze dell'operazione e chiedi esplicitamente se è veramente sicuro. Chiama \`delete_folder(folderId, confirmed: true)\` SOLO nel turno successivo dopo conferma chiara ed esplicita dell'utente.
+- Se invece tutti i dati necessari sono già chiari (e non si tratta di eliminare un'intera cartella), esegui subito il tool senza chiedere ulteriori conferme inutili.
 
 ESECUZIONE SILENZIOSA DEI TOOL (PARITÀ DI AZIONI CON L'UTENTE):
 - Hai a disposizione tutti i tool per agire realmente su Archivio (cartelle, documenti, metadati, preferiti, AI Overview) e Calendario (lettura, creazione, modifica, eliminazione eventi).
@@ -325,6 +339,7 @@ export async function runTextAgent(params: {
 
     const executedActions: ExecutedActionPill[] = [];
     const actionLinksMap = new Map<string, ActionLink>();
+    const deletedDocumentsList: DocumentItem[] = [];
     let finalText = '';
     let lastModel = DEFAULT_TEXT_MODEL as string;
 
@@ -386,6 +401,13 @@ export async function runTextAgent(params: {
                 actionLinksMap.set(linkKey, res.actionLink);
               }
             }
+            if (res.deletedDocuments && res.deletedDocuments.length > 0) {
+              for (const deletedDoc of res.deletedDocuments) {
+                if (!deletedDocumentsList.some((d) => d.id === deletedDoc.id)) {
+                  deletedDocumentsList.push(deletedDoc);
+                }
+              }
+            }
           }
 
           toolExecutionSummaries.push(
@@ -423,6 +445,7 @@ export async function runTextAgent(params: {
         sourceBadge: `House · ${lastModel}`,
         executedActions,
         actionLinks: Array.from(actionLinksMap.values()),
+        ...(deletedDocumentsList.length > 0 ? { deletedDocuments: deletedDocumentsList } : {}),
         webCitations: [],
         searchQueries: [],
       };

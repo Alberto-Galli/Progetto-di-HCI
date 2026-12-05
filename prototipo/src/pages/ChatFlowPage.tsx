@@ -15,6 +15,7 @@ import {
   Mic,
   SquarePen,
   History,
+  RotateCcw,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
@@ -82,6 +83,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
     startNewChat,
     toggleChatSource,
     saveChatSourceToArchive,
+    recoverChatDeletedDocuments,
     openDocumentModal,
     openActionLinkInNewTab,
     navigateTo,
@@ -97,6 +99,10 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
 
   const activeDoc = docId ? documents.find((d) => d.id === docId) ?? null : null;
   const messages = docId ? (documentChatThreads[docId] ?? []) : chatThreads[flowId];
+  const currentUserTurnCount = useMemo(
+    () => messages.filter((m) => m.role === 'user').length,
+    [messages]
+  );
 
   const currentSources: ChatSourceItem[] = useMemo(() => {
     if (docId) {
@@ -423,23 +429,81 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
                       </div>
                     )}
 
-                    {/* "Mostra" Buttons: open target section/item in a NEW internal prototype tab, keeping chat intact */}
-                    {msg.actionLinks && msg.actionLinks.length > 0 && !msg.isStreaming && (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {msg.actionLinks.map((link, idx) => (
-                          <button
-                            key={`${link.type}-${link.eventId ?? link.docId ?? link.folderId ?? idx}`}
-                            type="button"
-                            onClick={() => openActionLinkInNewTab(link)}
-                            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13px] font-semibold shadow-xs transition-colors cursor-pointer"
-                            title={`${link.label} (apre in una nuova scheda dell’app)`}
-                          >
-                            <span>{link.label || 'Mostra'}</span>
-                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    {/* "Mostra" Buttons + Optional "Recupera documento" Button (valid for current turn + 1 subsequent prompt) */}
+                    {((msg.actionLinks && msg.actionLinks.length > 0) || msg.deletedDocRecovery) &&
+                      !msg.isStreaming && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {msg.actionLinks?.map((link, idx) => (
+                            <button
+                              key={`${link.type}-${link.eventId ?? link.docId ?? link.folderId ?? idx}`}
+                              type="button"
+                              onClick={() => openActionLinkInNewTab(link)}
+                              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13px] font-semibold shadow-xs transition-colors cursor-pointer"
+                              title={`${link.label} (apre in una nuova scheda dell’app)`}
+                            >
+                              <span>{link.label || 'Mostra'}</span>
+                              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                            </button>
+                          ))}
+
+                          {msg.deletedDocRecovery && (() => {
+                            const rec = msg.deletedDocRecovery;
+                            const isPlural = rec.documentCount > 1;
+                            const isExpired =
+                              rec.expired ||
+                              currentUserTurnCount >= rec.deletedAtUserTurnIndex + 2;
+
+                            if (rec.recovered) {
+                              return (
+                                <span
+                                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#edf5f1] border border-[#cde3d8] text-[#0f6b52] text-[13px] font-semibold select-none"
+                                  title="Documento già ripristinato nell’Archivio"
+                                >
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    {isPlural ? 'Documenti recuperati' : 'Documento recuperato'}
+                                  </span>
+                                </span>
+                              );
+                            }
+
+                            if (isExpired) {
+                              return (
+                                <button
+                                  type="button"
+                                  disabled
+                                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#ecefef] border border-[#dfe4e2] text-[#949c99] text-[13px] font-semibold cursor-not-allowed select-none"
+                                  title="Tempo per il recupero scaduto: documento eliminato definitivamente"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    {isPlural ? 'Recupera documenti' : 'Recupera documento'}
+                                  </span>
+                                </button>
+                              );
+                            }
+
+                            return (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  recoverChatDeletedDocuments(msg.id, {
+                                    flowId: docId ? undefined : flowId,
+                                    docId,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-white hover:bg-[#edf5f1] border border-[#cde3d8] text-[#0f6b52] text-[13px] font-semibold shadow-2xs transition-colors cursor-pointer"
+                                title="Ripristina il documento eliminato nella cartella originale"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  {isPlural ? 'Recupera documenti' : 'Recupera documento'}
+                                </span>
+                              </button>
+                            );
+                          })()}
+                        </div>
+                      )}
 
                     {/* Official Online Sources Card (Google Search Grounding on .gov.it / Normattiva) */}
                     {((msg.webCitations && msg.webCitations.length > 0) ||

@@ -312,7 +312,8 @@ export function createAgentTools(
     },
     {
       name: 'delete_folder',
-      description: 'Elimina ricorsivamente una cartella e tutto il suo contenuto (con Undo disponibile).',
+      description:
+        'Elimina ricorsivamente una cartella e tutto il suo contenuto. NON eliminare mai al primo turno: richiede conferma esplicita dell’utente con confirmed=true dopo avergli elencato documenti e sottocartelle contenuti.',
       parameters: {
         type: 'object',
         properties: {
@@ -320,19 +321,72 @@ export function createAgentTools(
             type: 'string',
             description: 'ID (o nome) della cartella da eliminare.',
           },
+          confirmed: {
+            type: 'boolean',
+            description:
+              'Imposta true SOLO dopo che l’utente ha confermato esplicitamente di voler eliminare la cartella e tutto il suo contenuto in un turno successivo. Se false o omesso, il tool NON elimina ma restituisce il riepilogo del contenuto.',
+          },
         },
-        required: ['folderId'],
+        required: ['folderId', 'confirmed'],
       },
-      sampleArgs: { folderId: 'folder-bollette' },
+      sampleArgs: { folderId: 'folder-bollette', confirmed: false },
       execute: (args) => {
         const state = getState();
+        const ambiguous = findAmbiguousFolders(state.folders, args.folderId);
+        if (ambiguous.length > 0) {
+          return failResult(
+            `Corrispondenza ambigua per "${String(args.folderId)}": ${ambiguous.map((f) => f.name).join(', ')}. Chiedi all’utente quale cartella intende.`
+          );
+        }
         const folder = findFolderByIdOrName(state.folders, args.folderId);
         if (!folder) return failResult(`Cartella "${String(args.folderId ?? '')}" non trovata.`);
+
+        // Recursively inspect all nested subfolders and documents inside this folder
+        const targetFolderIds = new Set<string>([folder.id]);
+        const queue: string[] = [folder.id];
+        while (queue.length > 0) {
+          const currId = queue.shift()!;
+          for (const f of state.folders) {
+            if (f.parentId === currId && !targetFolderIds.has(f.id)) {
+              targetFolderIds.add(f.id);
+              queue.push(f.id);
+            }
+          }
+        }
+        const nestedSubfolders = state.folders.filter(
+          (f) => f.id !== folder.id && targetFolderIds.has(f.id)
+        );
+        const nestedDocs = state.documents.filter(
+          (d) => d.folderId !== null && targetFolderIds.has(d.folderId)
+        );
+
+        if (args.confirmed !== true) {
+          return {
+            ok: false,
+            success: false,
+            message: `Conferma esplicita obbligatoria prima di eliminare la cartella "${folder.name}". Contiene ${nestedSubfolders.length} sottocartelle (${nestedSubfolders.map((f) => f.name).join(', ') || 'nessuna'}) e ${nestedDocs.length} documenti (${nestedDocs.map((d) => d.name).join(', ') || 'nessuno'}). Spiega chiaramente all’utente cosa verrebbe eliminato ricorsivamente e chiedi se è veramente sicuro prima di chiamare delete_folder con confirmed: true.`,
+            data: {
+              requiresConfirmation: true,
+              folderId: folder.id,
+              folderName: folder.name,
+              subfolderCount: nestedSubfolders.length,
+              subfolderNames: nestedSubfolders.map((f) => f.name),
+              documentCount: nestedDocs.length,
+              documentNames: nestedDocs.map((d) => d.name),
+            },
+          };
+        }
+
         actions.deleteFolder(folder.id);
         actions.persistNow();
         return okResult(
-          `Cartella "${folder.name}" eliminata dall’Archivio.`,
-          { id: folder.id, name: folder.name },
+          `Cartella "${folder.name}" eliminata dall’Archivio insieme a ${nestedSubfolders.length} sottocartelle e ${nestedDocs.length} documenti.`,
+          {
+            id: folder.id,
+            name: folder.name,
+            deletedSubfoldersCount: nestedSubfolders.length,
+            deletedDocumentsCount: nestedDocs.length,
+          },
           {
             label: 'Mostra in Archivio',
             type: 'archive',
@@ -678,19 +732,27 @@ export function createAgentTools(
         const state = getState();
         const docs = resolveDocIdsArray(state.documents, args.docIds);
         if (docs.length === 0) return failResult('Nessun documento valido trovato da eliminare.');
+        // Deep snapshot (without non-serializable File references) for 2-turn chat recovery
+        const snapshots: DocumentItem[] = docs.map((d) => {
+          const { rawFile: _ignored, ...rest } = d;
+          return { ...rest, tagIds: [...rest.tagIds], tags: [...rest.tags] };
+        });
         actions.deleteDocuments(docs.map((d) => d.id));
         actions.persistNow();
-        return okResult(
-          docs.length === 1
-            ? `Documento "${docs[0].name}" eliminato dall’Archivio.`
-            : `${docs.length} documenti eliminati dall’Archivio.`,
-          { deletedDocIds: docs.map((d) => d.id) },
-          {
-            label: 'Mostra in Archivio',
-            type: 'archive',
-            folderId: null,
-          }
-        );
+        return {
+          ...okResult(
+            docs.length === 1
+              ? `Documento "${docs[0].name}" eliminato dall’Archivio.`
+              : `${docs.length} documenti eliminati dall’Archivio.`,
+            { deletedDocIds: docs.map((d) => d.id) },
+            {
+              label: 'Mostra in Archivio',
+              type: 'archive',
+              folderId: null,
+            }
+          ),
+          deletedDocuments: snapshots,
+        };
       },
     },
     {
