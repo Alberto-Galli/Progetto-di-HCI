@@ -819,12 +819,20 @@ export function createAgentTools(
         if (docs.length === 0) {
           return failResult('Nessun documento valido trovato in Archivio da aggiungere alle Sources.');
         }
-        actions.addSourcesToChat(docs.map((d) => d.id));
+        const newlyAdded = actions.addSourcesToChat(docs.map((d) => d.id));
+        if (newlyAdded.length === 0) {
+          return okResult(
+            docs.length === 1
+              ? `"${docs[0].name}" è già presente nelle Sources della chat (nessun duplicato aggiunto).`
+              : 'Tutti i documenti indicati sono già presenti nelle Sources della chat.',
+            { addedDocIds: [], alreadyPresentNames: docs.map((d) => d.name) }
+          );
+        }
         return okResult(
-          docs.length === 1
-            ? `"${docs[0].name}" aggiunto alle Sources della chat.`
-            : `${docs.length} documenti aggiunti alle Sources della chat: ${docs.map((d) => d.name).join(', ')}.`,
-          { addedDocIds: docs.map((d) => d.id), addedNames: docs.map((d) => d.name) }
+          newlyAdded.length === 1
+            ? `"${newlyAdded[0].name}" aggiunto alle Sources della chat.`
+            : `${newlyAdded.length} documenti aggiunti alle Sources della chat: ${newlyAdded.map((d) => d.name).join(', ')}.`,
+          { addedDocIds: newlyAdded.map((d) => d.id), addedNames: newlyAdded.map((d) => d.name) }
         );
       },
     },

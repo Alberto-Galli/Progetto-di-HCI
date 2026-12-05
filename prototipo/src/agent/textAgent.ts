@@ -102,23 +102,44 @@ function buildTextSystemInstruction(
     ...extraDocs.filter((ed) => !state.documents.some((d) => d.id === ed.id)),
   ];
 
-  const docsBlock = allAvailableDocs
-    .map((d) => {
-      const folderName = d.folderId
-        ? state.folders.find((f) => f.id === d.folderId)?.name ?? 'Archivio'
-        : 'Archivio';
-      const isAttached = attachedIds.includes(d.id);
-      const overview = d.summary || d.excerptBody;
-      const fullBody = d.extractedText || overview;
-      return [
-        `--- DOCUMENTO [id="${d.id}"]${isAttached ? ' [ALLEGATO IN CHAT]' : ''} ---`,
-        `Titolo: ${d.name} | Formato: ${d.format} | Cartella: ${folderName} | Categoria: ${d.category ?? d.property} | Preferito: ${d.isFavorite ? 'sì' : 'no'}${d.expirationDate ? ` | Scadenza: ${d.expirationDate}` : ''}`,
-        `AI Overview attuale: ${overview}`,
-        `Contenuto estratto: ${fullBody}`,
-        ...(d.highlightedClause ? [`Passaggio evidenziato: ${d.highlightedClause}`] : []),
-      ].join('\n');
-    })
-    .join('\n\n');
+  const formatFullDoc = (d: DocumentItem, isAttached: boolean) => {
+    const folderName = d.folderId
+      ? state.folders.find((f) => f.id === d.folderId)?.name ?? 'Archivio'
+      : 'Archivio';
+    const overview = d.summary || d.excerptBody;
+    const fullBody = d.extractedText || overview;
+    return [
+      `--- DOCUMENTO [id="${d.id}"]${isAttached ? ' [GIA NELLE SOURCES DELLA CHAT - PRIORITA MASSIMA]' : ''} ---`,
+      `Titolo: ${d.name} | Formato: ${d.format} | Cartella: ${folderName} | Categoria: ${d.category ?? d.property} | Preferito: ${d.isFavorite ? 'sì' : 'no'}${d.expirationDate ? ` | Scadenza: ${d.expirationDate}` : ''}`,
+      `AI Overview attuale: ${overview}`,
+      `Contenuto estratto: ${fullBody}`,
+      ...(d.highlightedClause ? [`Passaggio evidenziato: ${d.highlightedClause}`] : []),
+    ].join('\n');
+  };
+
+  const activeSourceDocs = allAvailableDocs.filter((d) => attachedIds.includes(d.id));
+  const otherArchiveDocs = allAvailableDocs.filter((d) => !attachedIds.includes(d.id));
+
+  const docsBlock =
+    activeSourceDocs.length > 0
+      ? [
+          '=== DOCUMENTI ATTIVI NELLE SOURCES DELLA CHAT (PRIORITÀ MASSIMA) ===',
+          activeSourceDocs.map((d) => formatFullDoc(d, true)).join('\n\n'),
+          ...(otherArchiveDocs.length > 0
+            ? [
+                '\n=== ALTRI DOCUMENTI IN ARCHIVIO (CONSULTA SOLO SE RICHIESTO ESPLICITAMENTE) ===',
+                otherArchiveDocs
+                  .map((d) => {
+                    const folderName = d.folderId
+                      ? state.folders.find((f) => f.id === d.folderId)?.name ?? 'Archivio'
+                      : 'Archivio';
+                    return `- [id="${d.id}"] ${d.name} (${d.category ?? d.property}, cartella: ${folderName}${d.expirationDate ? `, scadenza: ${d.expirationDate}` : ''})`;
+                  })
+                  .join('\n'),
+              ]
+            : []),
+        ].join('\n')
+      : allAvailableDocs.map((d) => formatFullDoc(d, false)).join('\n\n');
 
   const greetingRule = isFirstTurn
     ? 'Se opportuno per la prima risposta, puoi aprire in modo naturale e cordiale presentandoti come House.'
@@ -164,7 +185,8 @@ ESECUZIONE SILENZIOSA DEI TOOL (PARITÀ DI AZIONI CON L'UTENTE):
 - Hai a disposizione tutti i tool per agire realmente su Archivio (cartelle, documenti, metadati, preferiti, AI Overview) e Calendario (lettura, creazione, modifica, eliminazione eventi).
 - Quando hai tutti i dati necessari, esegui direttamente chiamando i tool (puoi concatenare più tool nello stesso turno, ad esempio leggere un documento con \`read_document_details\` prima di aggiornarne l'AI Overview con \`update_document_overview\` o creare un evento con \`create_calendar_event\`).
 - **Riscrittura AI Overview:** se l'utente ti chiede di riscrivere, accorciare, ampliare o modificare l'AI Overview di un documento, leggi il documento se necessario, prepara il testo aggiornato seguendo fedelmente le sue indicazioni e salvalo chiamando \`update_document_overview\`.
-- **Pannello Sources della chat (\`add_chat_sources\`):** quando l'utente chiede esplicitamente di allegare/aggiungere un documento alle sources della chat, **oppure** ogni volta che consulti e usi uno o più documenti dell'Archivio per rispondere alla sua domanda, chiama \`add_chat_sources\` con gli ID di quei documenti affinché compaiano immediatamente nel pannello laterale destro Sources.
+- **Priorità assoluta ai documenti nelle Sources:** se nella chat sono già presenti documenti attivi nel pannello **Sources**, cerca, controlla e rispondi **prioritariamente** usando le informazioni di quei documenti (senza aprire né aggiungere altri documenti dell'Archivio e senza fare ricerche generali/online), **a meno che** l'utente non chieda esplicitamente di aprire/consultare altri documenti dell'Archivio o cercare informazioni generali/online.
+- **Pannello Sources della chat (\`add_chat_sources\`):** aggiungi un documento alle sources con \`add_chat_sources\` quando l'utente lo chiede o quando consulti un nuovo documento dell'Archivio non ancora presente nelle Sources. **Non** chiamare mai \`add_chat_sources\` per un documento che è già presente nelle Sources.
 - **Niente cambio schermata automatico:** i tool aggiornano lo stato in modo silenzioso mantenendo l'utente in chat. Conferma chiaramente cosa hai fatto: l'interfaccia aggiungerà automaticamente il pulsante "Mostra" per aprire il risultato in una nuova scheda interna dell'app.
 
 CONTESTO ATTUALE DELL'APP:

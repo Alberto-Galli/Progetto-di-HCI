@@ -1506,11 +1506,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (incoming.length === 0) return existing;
       const result = [...existing];
       for (const item of incoming) {
+        const itemNameLower = item.name.trim().toLowerCase();
         const matchIdx = result.findIndex(
           (s) =>
             s.id === item.id ||
-            (Boolean(item.docId) && s.docId === item.docId) ||
-            (!s.isInArchive && !item.isInArchive && s.name === item.name && s.size === item.size)
+            (Boolean(item.docId) && (s.docId === item.docId || s.id === item.docId)) ||
+            (Boolean(s.docId) && s.docId === item.id) ||
+            (s.name.trim().toLowerCase() === itemNameLower &&
+              (s.size === item.size || (s.isInArchive && item.isInArchive)))
         );
         if (matchIdx >= 0) {
           result[matchIdx] = { ...result[matchIdx], isActive: true };
@@ -2287,56 +2290,74 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       }
 
+      const isAlreadyPresent = (list: ChatSourceItem[], doc: DocumentItem) => {
+        const docNameLower = doc.name.trim().toLowerCase();
+        return list.some(
+          (s) =>
+            s.id === doc.id ||
+            s.docId === doc.id ||
+            (s.isInArchive && s.name.trim().toLowerCase() === docNameLower)
+        );
+      };
+
       if (resolvedDocId) {
         const dId = resolvedDocId;
         const primaryDoc = liveDocs.find((d) => d.id === dId);
-        setDocumentChatSources((prev) => {
-          const existing = prev[dId] ?? [];
-          const base =
-            existing.length > 0
-              ? existing
-              : primaryDoc
-                ? [
-                    {
-                      id: primaryDoc.id,
-                      name: primaryDoc.name,
-                      size: primaryDoc.size,
-                      format: primaryDoc.format,
-                      isInArchive: true,
-                      docId: primaryDoc.id,
-                      isActive: true,
-                    },
-                  ]
-                : [];
-          const merged = mergeChatSources(base, incomingSources);
-          const historyId = `doc-session-${dId}`;
-          setChatHistory((histPrev) =>
-            histPrev.map((entry) =>
-              entry.id === historyId ? { ...entry, sources: merged } : entry
-            )
-          );
-          return { ...prev, [dId]: merged };
-        });
-        return matchedDocs;
+        const existingList = stateRef.current.documentChatSources[dId] ?? [];
+        const baseList =
+          existingList.length > 0
+            ? existingList
+            : primaryDoc
+              ? [
+                  {
+                    id: primaryDoc.id,
+                    name: primaryDoc.name,
+                    size: primaryDoc.size,
+                    format: primaryDoc.format,
+                    isInArchive: true,
+                    docId: primaryDoc.id,
+                    isActive: true,
+                  },
+                ]
+              : [];
+        const newlyAdded = matchedDocs.filter((d) => !isAlreadyPresent(baseList, d));
+        if (newlyAdded.length === 0) return [];
+        const newlyAddedSources = incomingSources.filter((s) =>
+          newlyAdded.some((d) => d.id === s.id)
+        );
+        const merged = mergeChatSources(baseList, newlyAddedSources);
+        setDocumentChatSources((prev) => ({ ...prev, [dId]: merged }));
+        const historyId = `doc-session-${dId}`;
+        setChatHistory((histPrev) =>
+          histPrev.map((entry) =>
+            entry.id === historyId ? { ...entry, sources: merged } : entry
+          )
+        );
+        return newlyAdded;
       }
 
       const fId = resolvedFlowId ?? 'trovare-informazione';
       const sessionId = stateRef.current.activeChatSessionId[fId];
-      setChatSources((prev) => {
-        const merged = mergeChatSources(prev[fId] ?? [], incomingSources);
-        setSourceDocIds((prevIds) => ({
-          ...prevIds,
-          [fId]: merged.filter((s) => s.isActive).map((s) => s.docId ?? s.id),
-        }));
-        setChatHistory((histPrev) =>
-          histPrev.map((entry) =>
-            entry.id === sessionId ? { ...entry, sources: merged } : entry
-          )
-        );
-        return { ...prev, [fId]: merged };
-      });
+      const existingFlowSources = stateRef.current.chatSources[fId] ?? [];
+      const newlyAdded = matchedDocs.filter((d) => !isAlreadyPresent(existingFlowSources, d));
+      if (newlyAdded.length === 0) return [];
 
-      return matchedDocs;
+      const newlyAddedSources = incomingSources.filter((s) =>
+        newlyAdded.some((d) => d.id === s.id)
+      );
+      const merged = mergeChatSources(existingFlowSources, newlyAddedSources);
+      setChatSources((prev) => ({ ...prev, [fId]: merged }));
+      setSourceDocIds((prevIds) => ({
+        ...prevIds,
+        [fId]: merged.filter((s) => s.isActive).map((s) => s.docId ?? s.id),
+      }));
+      setChatHistory((histPrev) =>
+        histPrev.map((entry) =>
+          entry.id === sessionId ? { ...entry, sources: merged } : entry
+        )
+      );
+
+      return newlyAdded;
     },
     [mergeChatSources]
   );
