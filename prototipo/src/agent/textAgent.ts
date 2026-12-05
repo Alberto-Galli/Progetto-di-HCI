@@ -414,8 +414,8 @@ function buildSimulatedReply(
   }
 
   return {
-    text: `${intro}Ho analizzato la tua richiesta nel contesto attuale (${getAgentContext(state).screenTitle}). Configura \`GEMINI_API_KEY\` (su Vercel) o \`VITE_GEMINI_API_KEY\` (in \`.env.local\`) per risposte AI complete in tempo reale.`,
-    sourceBadge: 'House · Modalità locale',
+    text: 'House è temporaneamente occupato o lento, riprova tra qualche secondo.',
+    sourceBadge: 'House · Servizio temporaneamente occupato',
     executedActions: [],
     webCitations: [],
     searchQueries: [],
