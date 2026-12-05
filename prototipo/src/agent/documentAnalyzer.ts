@@ -40,6 +40,22 @@ export function cleanFileTitle(fileName: string): string {
   return fileName.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim() || fileName;
 }
 
+function extractFallbackExpiryDate(sourceText: string): string | null {
+  if (!sourceText) return null;
+  // Prefer ISO date YYYY-MM-DD near "scadenz" or anywhere in text
+  const isoNear = sourceText.match(/scadenz[^\n]{0,40}?(\d{4}-\d{2}-\d{2})/i);
+  if (isoNear?.[1]) return isoNear[1];
+  // Match Italian DD/MM/YYYY or DD-MM-YYYY near "scadenz" or "entro il"
+  const itNear = sourceText.match(/(?:scadenz|entro\s+il|valid[oa]\s+fino\s+al)[^\n]{0,40}?(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/i);
+  if (itNear) {
+    const [, dd, mm, yyyy] = itNear;
+    return `${yyyy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+  }
+  const anyIso = sourceText.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+  if (anyIso?.[1]) return anyIso[1];
+  return null;
+}
+
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -95,7 +111,7 @@ export async function analyzeUploadedFile(file: File): Promise<AnalyzedFileMetad
     summary: rawText
       ? rawText.replace(/\s+/g, ' ').trim().slice(0, 220)
       : `Documento ${format} (${sizeLabel}) caricato dal dispositivo locale.`,
-    expiryDate: null,
+    expiryDate: extractFallbackExpiryDate(`${file.name}\n${rawText ?? ''}`),
     extractedText: rawText ? rawText.slice(0, 1200) : undefined,
   };
 

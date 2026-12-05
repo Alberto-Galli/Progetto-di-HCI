@@ -499,7 +499,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
   const hiddenCount = showOverflowBadge ? attachedDocs.length - 2 : 0;
 
   return (
-    <div className="w-full max-w-[740px] mx-auto relative">
+    <div className="w-full max-w-[888px] mx-auto relative">
       {/* Hidden PC file input for "Da PC" attachment */}
       <input
         ref={pcFileInputRef}
@@ -513,7 +513,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
       {/* Main White Prompt Bar Container */}
       <form
         onSubmit={handleSubmit}
-        className={`relative w-full bg-white border rounded-[26px] px-3 py-2.5 shadow-[0_8px_32px_rgba(0,0,0,0.08)] transition-all ${
+        className={`relative w-full bg-white border rounded-[31px] px-4 py-3 shadow-[0_8px_32px_rgba(0,0,0,0.08)] transition-all ${
           isDictating
             ? 'border-[#0f6b52]/70 ring-4 ring-[#0f6b52]/14 shadow-[0_10px_36px_rgba(15,107,82,0.16)]'
             : 'border-[#e4e7e6] focus-within:border-[#28b28d]/60 focus-within:shadow-[0_12px_38px_rgba(15,107,82,0.12)]'
@@ -708,7 +708,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
         )}
 
         {/* Main Input Row (items-end keeps controls neatly aligned as textarea grows up to 5 lines) */}
-        <div className="flex items-end gap-2">
+        <div className="flex items-end gap-2.5">
           {/* Left: "+" Button */}
           <div className="shrink-0">
             <button
@@ -722,7 +722,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
                   setIsPlusMenuOpen((v) => !v);
                 }
               }}
-              className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                 isPlusMenuOpen || isArchivePickerOpen
                   ? 'bg-[#e7ecea] text-[#141414]'
                   : 'bg-[#f4f5f5] hover:bg-[#eaecec] text-[#333333]'
@@ -732,7 +732,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
               aria-expanded={isPlusMenuOpen || isArchivePickerOpen}
             >
               <Plus
-                className={`w-5 h-5 transition-transform duration-150 ${
+                className={`w-6 h-6 transition-transform duration-150 ${
                   isPlusMenuOpen || isArchivePickerOpen ? 'rotate-45' : ''
                 }`}
               />
@@ -763,16 +763,16 @@ export const PromptBar: React.FC<PromptBarProps> = ({
             placeholder={
               isDictating ? 'Dettatura vocale attiva... parla pure' : 'Chiedi qualcosa ad House'
             }
-            className="flex-1 bg-transparent outline-none resize-none text-[16px] leading-[24px] text-[#141414] placeholder:text-[#949494] px-1.5 py-[8px] min-w-0 overflow-y-hidden transition-[height] duration-150 prompt-textarea-scroll"
+            className="flex-1 bg-transparent outline-none resize-none text-[19px] leading-[28px] text-[#141414] placeholder:text-[#949494] px-2 py-[10px] min-w-0 overflow-y-hidden transition-[height] duration-150 prompt-textarea-scroll"
             aria-label="Chiedi qualcosa ad House"
           />
 
           {/* Right Controls: 1) Neutral Dictation Mic, 2) Single Highlighted Primary Action Button */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void toggleDictation()}
-              className={`w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-all ${
+              className={`w-12 h-12 rounded-full flex items-center justify-center cursor-pointer transition-all ${
                 isDictating
                   ? 'bg-[#0f6b52] hover:bg-[#0b5641] text-white shadow-[0_3px_12px_rgba(15,107,82,0.28)]'
                   : 'bg-[#f4f5f5] hover:bg-[#e9ebeb] text-[#4a4a4a]'
@@ -786,9 +786,9 @@ export const PromptBar: React.FC<PromptBarProps> = ({
               aria-pressed={isDictating}
             >
               {isDictating ? (
-                <Square className="w-3.5 h-3.5 fill-current" />
+                <Square className="w-4 h-4 fill-current" />
               ) : (
-                <Mic className="w-[18px] h-[18px]" />
+                <Mic className="w-[22px] h-[22px]" />
               )}
             </button>
 
@@ -796,7 +796,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
               type="button"
               disabled={!isAiBusy && isDictating && !hasText}
               onClick={handlePrimaryRightClick}
-              className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${
+              className={`w-12 h-12 rounded-full flex items-center justify-center transition-all ${
                 isAiBusy
                   ? 'bg-gray-200 hover:bg-gray-300 text-gray-600 shadow-none cursor-pointer'
                   : isDictating && !hasText
@@ -823,11 +823,11 @@ export const PromptBar: React.FC<PromptBarProps> = ({
               }
             >
               {isAiBusy ? (
-                <Square className="w-3.5 h-3.5 fill-current" />
+                <Square className="w-4 h-4 fill-current" />
               ) : hasText ? (
-                <ArrowUp className="w-[19px] h-[19px] stroke-[2.3]" />
+                <ArrowUp className="w-[23px] h-[23px] stroke-[2.3]" />
               ) : (
-                <AudioLines className="w-[19px] h-[19px]" />
+                <AudioLines className="w-[23px] h-[23px]" />
               )}
             </button>
           </div>
