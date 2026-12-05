@@ -203,15 +203,17 @@ function buildVisibleContent(
   if (route.startsWith('/chat/')) {
     const flowId = route.replace('/chat/', '') as ChatFlowId;
     const thread = state.chatThreads[flowId] ?? [];
-    const sourceIds = state.sourceDocIds[flowId] ?? [];
-    const activeSources = state.documents
-      .filter((d) => sourceIds.includes(d.id))
-      .map((d) => d.name);
+    const currentSources = state.chatSources[flowId] ?? [];
 
     return {
       section: `Conversazione AI (${flowId})`,
-      activeSources,
-      recentMessages: thread.slice(-3).map((m) => ({
+      attachedSources: currentSources.map((s) => ({
+        id: s.docId ?? s.id,
+        name: s.name,
+        isInArchive: s.isInArchive,
+        isActive: s.isActive,
+      })),
+      recentMessages: thread.slice(-4).map((m) => ({
         role: m.role,
         text: truncate(m.content, 180),
       })),
@@ -328,17 +330,17 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
       lastQuestion: state.voiceExchange.question,
     },
     visibleItems: {
-      documents: visibleDocuments.map((d) => ({
+      documents: state.documents.map((d) => ({
         id: d.id,
         name: d.name,
         folderId: d.folderId,
         isFavorite: d.isFavorite,
         status: d.status,
         archivedAt: d.archivedAt,
-        expirationDate: d.expirationDate ?? null,
-        ...(d.category ? { category: d.category } : {}),
+        expirationDate: d.expirationDate ?? d.expiryDate ?? null,
+        category: d.category ?? d.property,
         ...(d.expiryDate ? { expiryDate: d.expiryDate } : {}),
-        ...(d.summary ? { summary: truncate(d.summary, 140) } : {}),
+        summary: d.summary || truncate(d.excerptBody, 220),
         ...(d.isUserUploaded ? { isUserUploaded: true } : {}),
       })),
       folders: state.folders.map((f) => ({
@@ -349,7 +351,7 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
           state.folders.filter((sub) => sub.parentId === f.id).length +
           state.documents.filter((doc) => doc.folderId === f.id).length,
       })),
-      events: state.events.slice(0, 15).map((e) => ({
+      events: state.events.map((e) => ({
         id: e.id,
         title: e.title,
         date: e.date,

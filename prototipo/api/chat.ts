@@ -101,7 +101,7 @@ export default async function handler(
       config: {
         systemInstruction,
         ...(tools.length > 0 ? { tools } : {}),
-        temperature: 0.35,
+        temperature: 0.5,
       },
     });
   };

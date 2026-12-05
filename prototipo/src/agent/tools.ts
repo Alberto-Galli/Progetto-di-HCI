@@ -1,101 +1,150 @@
 import { getAgentContext } from './contextSnapshot';
 import type {
-  AgentStatus,
+  ActionLink,
   AgentToolDefinition,
   AppStateData,
-  AppTab,
-  ArchiveSortBy,
-  ArchiveSortOrder,
+  CalendarAttachment,
   CalendarEvent,
-  CalendarEventType,
-  CalendarViewMode,
-  ChatFlowId,
-  DocumentFormat,
+  DocumentItem,
   FolderItem,
   NewEventInput,
-  PendingUploadFile,
+  ToolExecutionResult,
 } from '../types/app';
 
 export interface AgentToolActionBridge {
-  navigateTo: (path: string, tabTitle?: string, icon?: AppTab['icon']) => void;
-  switchTab: (tabId: string) => void;
-  openNewTab: (initialRoute?: string) => AppTab;
-  closeTab: (tabId?: string) => void;
-  setLibrarySearchQuery: (query: string) => void;
-  setActiveFolderId: (folderId: string | null) => void;
-  openDocumentModal: (docId: string) => void;
-  closeDocumentModal: () => void;
-  toggleFavoriteDocument: (docId: string) => void;
   createFolder: (name: string, parentId: string | null, color?: string) => FolderItem;
+  renameFolder: (folderId: string, newName: string) => void;
   moveFolder: (folderId: string, targetParentId: string | null) => boolean;
-  moveDocument: (docId: string, targetFolderId: string | null) => void;
-  setArchiveSort: (sortBy: ArchiveSortBy, order: ArchiveSortOrder) => void;
-  openShareModal: (docIds: string[]) => void;
-  triggerPrintDocument: (docId: string) => void;
-  createDocumentNote: (name: string, content: string) => { id: string; name: string };
-  sendChatMessage: (flowId: ChatFlowId, text: string, attachmentName?: string) => void;
-  toggleSourceDocument: (flowId: ChatFlowId, docId: string) => void;
-  uploadCorrectedSubentroDocument: () => void;
-  setCalendarView: (view: CalendarViewMode) => void;
-  goToPreviousMonth: () => void;
-  goToNextMonth: () => void;
-  goToTodayMonth: () => void;
-  openEventModal: (type?: CalendarEventType, prefillDate?: string) => void;
-  closeEventModal: () => void;
+  deleteFolder: (folderId: string) => void;
+  moveDocuments: (docIds: string[], targetFolderId: string | null) => DocumentItem[];
+  renameDocument: (docId: string, newTitle: string) => DocumentItem | null;
+  updateDocumentMetadata: (
+    docId: string,
+    updates: {
+      expirationDate?: string | null;
+      category?: string;
+      iconType?: 'contract' | 'identity' | 'generic';
+      updatedAt?: string;
+    }
+  ) => DocumentItem | null;
+  updateDocumentOverview: (docId: string, newOverview: string) => DocumentItem | null;
+  setDocumentFavorite: (docId: string, isFavorite: boolean) => DocumentItem | null;
+  deleteDocuments: (docIds: string[]) => void;
   addCalendarEvent: (input: NewEventInput) => CalendarEvent;
+  updateCalendarEvent: (eventId: string, updates: NewEventInput) => void;
   deleteCalendarEvent: (eventId: string) => void;
-  selectFileForUpload: (file: PendingUploadFile) => void;
-  startUploadWithOcr: () => void;
-  uploadWithoutOcr: () => void;
-  confirmOcrIssue: (issueId: string) => void;
-  saveOcrManualCorrection: (issueId: string, correctedText: string) => void;
-  setOcrConfirmedCheckbox: (checked: boolean) => void;
-  completeOcrUpload: () => void;
-  askVoiceQuestion: (question: string) => void;
-  toggleSpeakVoiceAnswer: () => void;
-  setAgentStatus: (status: AgentStatus) => void;
+  addSourcesToChat: (docIds: string[]) => DocumentItem[];
+  persistNow: () => void;
 }
 
-const VALID_ROUTES = [
-  '/',
-  '/library',
-  '/calendario',
-  '/carica',
-  '/chat/capire-contratto',
-  '/chat/trovare-informazione',
-  '/chat/verificare-documenti',
-  '/voce',
-  '/voce-live',
-];
+function okResult(
+  message: string,
+  data?: unknown,
+  actionLink?: ActionLink
+): ToolExecutionResult {
+  return {
+    ok: true,
+    success: true,
+    message,
+    ...(data !== undefined ? { data } : {}),
+    ...(actionLink ? { actionLink } : {}),
+  };
+}
 
-const VALID_FLOWS: ChatFlowId[] = [
-  'capire-contratto',
-  'trovare-informazione',
-  'verificare-documenti',
-];
+function failResult(message: string): ToolExecutionResult {
+  return {
+    ok: false,
+    success: false,
+    message,
+  };
+}
 
-const VALID_AGENT_STATUSES: AgentStatus[] = [
-  'idle',
-  'listening',
-  'thinking',
-  'acting',
-  'speaking',
-];
+function findFolderByIdOrName(folders: FolderItem[], raw: unknown): FolderItem | null {
+  if (raw === null || raw === undefined) return null;
+  const query = String(raw).trim();
+  if (!query || query.toLowerCase() === 'root' || query.toLowerCase() === 'archivio') {
+    return null;
+  }
+  const lower = query.toLowerCase();
+  const exact =
+    folders.find((f) => f.id === query) ??
+    folders.find((f) => f.name.toLowerCase() === lower);
+  if (exact) return exact;
+  const partials = folders.filter((f) => f.name.toLowerCase().includes(lower));
+  return partials.length === 1 ? partials[0] : null;
+}
+
+function findAmbiguousFolders(folders: FolderItem[], raw: unknown): FolderItem[] {
+  if (raw === null || raw === undefined) return [];
+  const query = String(raw).trim().toLowerCase();
+  if (!query || query === 'root' || query === 'archivio') return [];
+  if (folders.some((f) => f.id === String(raw).trim() || f.name.toLowerCase() === query)) {
+    return [];
+  }
+  const partials = folders.filter((f) => f.name.toLowerCase().includes(query));
+  return partials.length > 1 ? partials : [];
+}
+
+function findDocumentByIdOrName(documents: DocumentItem[], raw: unknown): DocumentItem | null {
+  if (raw === null || raw === undefined) return null;
+  const query = String(raw).trim();
+  if (!query) return null;
+  const lower = query.toLowerCase();
+  const exact =
+    documents.find((d) => d.id === query) ??
+    documents.find((d) => d.name.toLowerCase() === lower);
+  if (exact) return exact;
+  const partials = documents.filter(
+    (d) => d.name.toLowerCase().includes(lower) || d.excerptTitle.toLowerCase().includes(lower)
+  );
+  return partials.length === 1 ? partials[0] : null;
+}
+
+function findEventByIdOrTitle(events: CalendarEvent[], raw: unknown): CalendarEvent | null {
+  if (raw === null || raw === undefined) return null;
+  const query = String(raw).trim();
+  if (!query) return null;
+  const lower = query.toLowerCase();
+  const exact =
+    events.find((e) => e.id === query) ??
+    events.find((e) => e.title.toLowerCase() === lower);
+  if (exact) return exact;
+  const partials = events.filter((e) => e.title.toLowerCase().includes(lower));
+  return partials.length === 1 ? partials[0] : null;
+}
+
+function resolveDocIdsArray(documents: DocumentItem[], raw: unknown): DocumentItem[] {
+  const arr = Array.isArray(raw) ? raw : raw !== undefined && raw !== null ? [raw] : [];
+  const found: DocumentItem[] = [];
+  const seen = new Set<string>();
+  for (const item of arr) {
+    const doc = findDocumentByIdOrName(documents, item);
+    if (doc && !seen.has(doc.id)) {
+      seen.add(doc.id);
+      found.push(doc);
+    }
+  }
+  return found;
+}
 
 /**
- * Centralized Client Tool Registry for an AI voice assistant.
- * Every tool exposes LLM-friendly metadata (name, description, JSON schema parameters)
- * and a pure execute(args) method returning { ok, message, data? }.
+ * Human-parity silent Client Tool Registry for House (Text & Voice agents).
+ * Tools mutate AppStateContext silently without forcing navigation away from chat,
+ * persisting state immediately to localStorage and returning structured actionLinks
+ * for the "Mostra" new-tab button.
  */
 export function createAgentTools(
   getState: () => AppStateData,
   actions: AgentToolActionBridge
 ): AgentToolDefinition[] {
   return [
+    // =========================================================================
+    // UTILITY
+    // =========================================================================
     {
       name: 'get_current_screen_info',
       description:
-        'Restituisce lo snapshot dettagliato della schermata corrente, data/ora attuale e di tutti i contenuti visibili a schermo in questo momento.',
+        'Restituisce lo snapshot completo dello stato attuale dell’app (data/ora, cartelle, documenti, eventi calendario, sources allegate alla chat).',
       parameters: {
         type: 'object',
         properties: {},
@@ -103,1212 +152,927 @@ export function createAgentTools(
       sampleArgs: {},
       execute: () => {
         const snapshot = getAgentContext(getState());
-        return {
-          ok: true,
-          message: `Schermata corrente: ${snapshot.screenTitle} (${snapshot.currentRoute}).`,
-          data: snapshot,
-        };
+        return okResult(`Contesto aggiornato (${snapshot.currentDateTime}).`, snapshot);
       },
     },
+
+    // =========================================================================
+    // ARCHIVIO — CARTELLE
+    // =========================================================================
     {
-      name: 'get_calendar_events',
+      name: 'create_folder',
       description:
-        'Legge gli eventi e le scadenze presenti nel Calendario filtrando per data esatta (YYYY-MM-DD) o intervallo (today, tomorrow, week, all). Di default restituisce gli eventi di oggi.',
+        'Crea una nuova cartella nell’Archivio (nella root Archivio se parentFolderId è omesso o null, oppure dentro una cartella esistente).',
       parameters: {
         type: 'object',
         properties: {
-          date: {
+          name: {
             type: 'string',
-            description: 'Data esatta opzionale in formato YYYY-MM-DD (ha priorità su range).',
+            description: 'Nome della nuova cartella da creare.',
           },
-          range: {
-            type: 'string',
-            description: 'Intervallo temporale: today (default), tomorrow, week (prossimi 7 giorni), oppure all (tutti gli eventi).',
-            enum: ['today', 'tomorrow', 'week', 'all'],
-          },
-        },
-      },
-      sampleArgs: { range: 'all' },
-      execute: (args) => {
-        const state = getState();
-        const now = new Date();
-        const toIso = (d: Date) =>
-          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
-        const todayIso = toIso(now);
-        const tomorrowDate = new Date(now);
-        tomorrowDate.setDate(now.getDate() + 1);
-        const tomorrowIso = toIso(tomorrowDate);
-
-        const weekEndDate = new Date(now);
-        weekEndDate.setDate(now.getDate() + 7);
-        const weekEndIso = toIso(weekEndDate);
-
-        const explicitDate = args.date ? String(args.date).trim() : '';
-        const range = explicitDate
-          ? 'date'
-          : ((args.range ? String(args.range) : 'today') as 'today' | 'tomorrow' | 'week' | 'all');
-
-        let matched = state.events;
-        if (explicitDate) {
-          matched = state.events.filter((e) => e.date === explicitDate);
-        } else if (range === 'today') {
-          matched = state.events.filter((e) => e.date === todayIso);
-        } else if (range === 'tomorrow') {
-          matched = state.events.filter((e) => e.date === tomorrowIso);
-        } else if (range === 'week') {
-          matched = state.events.filter((e) => e.date >= todayIso && e.date <= weekEndIso);
-        }
-
-        const nextUpcoming = state.events.find((e) => e.date >= todayIso) ?? null;
-
-        return {
-          ok: true,
-          message:
-            matched.length > 0
-              ? `Trovati ${matched.length} eventi per ${explicitDate || range}.`
-              : `Nessun evento trovato per ${explicitDate || range}.`,
-          data: {
-            filter: explicitDate ? { date: explicitDate } : { range },
-            todayIso,
-            count: matched.length,
-            events: matched.map((e) => ({
-              id: e.id,
-              date: e.date,
-              time: e.time ?? 'Tutto il giorno',
-              title: e.title,
-              subtitle: e.subtitle,
-              type: e.type,
-            })),
-            totalEventsInCalendar: state.events.length,
-            nextUpcomingEvent: nextUpcoming
-              ? {
-                  date: nextUpcoming.date,
-                  time: nextUpcoming.time ?? 'Tutto il giorno',
-                  title: nextUpcoming.title,
-                  type: nextUpcoming.type,
-                }
-              : null,
-          },
-        };
-      },
-    },
-    {
-      name: 'open_last_uploaded_document',
-      description:
-        'Apre nella modale di anteprima l’ultimo documento caricato dall’utente (via drag & drop o selettore file) e ne restituisce riassunto e metadati.',
-      parameters: {
-        type: 'object',
-        properties: {},
-      },
-      sampleArgs: {},
-      execute: () => {
-        const state = getState();
-        const doc = state.lastUploadedDocumentId
-          ? state.documents.find((d) => d.id === state.lastUploadedDocumentId)
-          : state.documents.find((d) => d.isUserUploaded);
-        if (!doc) {
-          return {
-            ok: false,
-            message: 'Non è stato ancora caricato alcun file locale in questa sessione.',
-          };
-        }
-        actions.openDocumentModal(doc.id);
-        return {
-          ok: true,
-          message: `Aperto l’ultimo documento caricato: "${doc.name}".`,
-          data: {
-            id: doc.id,
-            name: doc.name,
-            category: doc.category ?? doc.property,
-            expiryDate: doc.expiryDate ?? null,
-            summary: doc.summary || doc.excerptBody,
-          },
-        };
-      },
-    },
-    {
-      name: 'get_document_summary',
-      description:
-        'Legge titolo, categoria, eventuale data di scadenza, riassunto e testo estratto di un documento (passando documentId, nome parziale oppure "latest" per l’ultimo documento caricato).',
-      parameters: {
-        type: 'object',
-        properties: {
-          documentId: {
+          parentFolderId: {
             type: 'string',
             description:
-              'ID del documento, parte del nome file oppure "latest" per leggere l’ultimo documento caricato.',
+              'ID (o nome) della cartella padre opzionale. Omettere o passare null per creare nella root Archivio.',
+            nullable: true,
+          },
+          color: {
+            type: 'string',
+            description: 'Colore esadecimale opzionale della cartella (es. #0f6b52).',
           },
         },
+        required: ['name'],
       },
-      sampleArgs: { documentId: 'latest' },
+      sampleArgs: { name: 'Utenze 2027', parentFolderId: null },
       execute: (args) => {
+        const name = String(args.name ?? '').trim();
+        if (!name) return failResult('Specifica il nome della cartella da creare.');
         const state = getState();
-        const rawKey = String(args.documentId ?? 'latest').trim().toLowerCase();
-
-        const doc =
-          rawKey === '' || rawKey === 'latest'
-            ? (state.lastUploadedDocumentId
-                ? state.documents.find((d) => d.id === state.lastUploadedDocumentId)
-                : state.documents[0])
-            : state.documents.find(
-                (d) =>
-                  d.id.toLowerCase() === rawKey ||
-                  d.name.toLowerCase().includes(rawKey) ||
-                  d.excerptTitle.toLowerCase().includes(rawKey)
-              );
-
-        if (!doc) {
-          return { ok: false, message: `Documento "${args.documentId}" non trovato.` };
+        const rawParent = args.parentFolderId ?? args.parentId ?? null;
+        let parentId: string | null = null;
+        if (rawParent !== null && rawParent !== undefined && String(rawParent).trim() !== '') {
+          const parentFolder = findFolderByIdOrName(state.folders, rawParent);
+          if (!parentFolder && String(rawParent).toLowerCase() !== 'archivio' && String(rawParent).toLowerCase() !== 'root') {
+            return failResult(`Cartella padre "${String(rawParent)}" non trovata.`);
+          }
+          parentId = parentFolder?.id ?? null;
         }
-
-        return {
-          ok: true,
-          message: `Contenuto letto per "${doc.name}".`,
-          data: {
-            id: doc.id,
-            name: doc.name,
-            title: doc.excerptTitle,
-            category: doc.category ?? doc.property,
-            format: doc.format,
-            size: doc.size,
-            expiryDate: doc.expiryDate ?? null,
-            summary: doc.summary || doc.excerptBody,
-            excerpt: doc.extractedText || doc.excerptBody,
-            highlightedClause: doc.highlightedClause ?? null,
-          },
-        };
-      },
-    },
-    {
-      name: 'navigate_to_page',
-      description:
-        'Naviga verso una delle schermate principali della web app e apre o attiva la relativa scheda in alto.',
-      parameters: {
-        type: 'object',
-        properties: {
-          path: {
-            type: 'string',
-            description: 'Rotta di destinazione.',
-            enum: VALID_ROUTES,
-          },
-        },
-        required: ['path'],
-      },
-      sampleArgs: { path: '/calendario' },
-      execute: (args) => {
-        const path = String(args.path ?? '');
-        if (!VALID_ROUTES.includes(path)) {
-          return {
-            ok: false,
-            message: `Rotta non valida: "${path}". Rotte consentite: ${VALID_ROUTES.join(', ')}.`,
-          };
-        }
-        actions.navigateTo(path);
-        return { ok: true, message: `Navigato alla schermata ${path}.`, data: { path } };
-      },
-    },
-    {
-      name: 'open_new_tab',
-      description:
-        'Apre una nuova scheda nella barra in alto (default: Home) e la seleziona subito come attiva.',
-      parameters: {
-        type: 'object',
-        properties: {
-          route: {
-            type: 'string',
-            description: 'Rotta opzionale da aprire nella nuova scheda (default "/").',
-            enum: VALID_ROUTES,
-          },
-        },
-      },
-      sampleArgs: { route: '/' },
-      execute: (args) => {
-        const route = args.route ? String(args.route) : '/';
-        if (!VALID_ROUTES.includes(route)) {
-          return { ok: false, message: `Rotta non valida: "${route}".` };
-        }
-        const tab = actions.openNewTab(route);
-        return {
-          ok: true,
-          message: `Nuova scheda "${tab.title}" aperta.`,
-          data: { id: tab.id, title: tab.title, route: tab.route },
-        };
-      },
-    },
-    {
-      name: 'switch_tab',
-      description: 'Passa a un’altra scheda già aperta nella barra in alto tramite tabId o titolo.',
-      parameters: {
-        type: 'object',
-        properties: {
-          tabId: {
-            type: 'string',
-            description: 'ID della scheda o parte del titolo della scheda da attivare.',
-          },
-        },
-        required: ['tabId'],
-      },
-      sampleArgs: { tabId: 'tab-home' },
-      execute: (args) => {
-        const key = String(args.tabId ?? '').trim().toLowerCase();
-        const tab = getState().tabs.find(
-          (t) => t.id.toLowerCase() === key || t.title.toLowerCase().includes(key)
+        const color = args.color ? String(args.color) : undefined;
+        const created = actions.createFolder(name, parentId, color);
+        actions.persistNow();
+        const parentName = parentId
+          ? state.folders.find((f) => f.id === parentId)?.name ?? 'Archivio'
+          : 'Archivio';
+        return okResult(
+          `Cartella "${created.name}" creata dentro ${parentName}.`,
+          { id: created.id, name: created.name, parentFolderId: created.parentId },
+          {
+            label: 'Mostra in Archivio',
+            type: 'archive',
+            folderId: created.id,
+          }
         );
-        if (!tab) {
-          return { ok: false, message: `Scheda "${args.tabId}" non trovata.` };
-        }
-        actions.switchTab(tab.id);
-        return {
-          ok: true,
-          message: `Attivata scheda "${tab.title}".`,
-          data: { id: tab.id, title: tab.title, route: tab.route },
-        };
       },
     },
     {
-      name: 'close_tab',
-      description:
-        'Chiude una scheda aperta nella barra superiore dato il suo tabId (o la scheda attiva se omesso).',
-      parameters: {
-        type: 'object',
-        properties: {
-          tabId: {
-            type: 'string',
-            description: 'ID opzionale della scheda da chiudere; se omesso chiude la scheda attiva.',
-          },
-        },
-      },
-      sampleArgs: {},
-      execute: (args) => {
-        const state = getState();
-        const rawId = args.tabId ? String(args.tabId).trim() : state.activeTabId;
-        const target = state.tabs.find(
-          (t) => t.id === rawId || t.title.toLowerCase().includes(rawId.toLowerCase())
-        );
-        if (!target) {
-          return { ok: false, message: `Scheda "${rawId}" non trovata.` };
-        }
-        actions.closeTab(target.id);
-        return { ok: true, message: `Scheda "${target.title}" chiusa.` };
-      },
-    },
-    {
-      name: 'search_documents',
-      description:
-        'Imposta una ricerca testuale nella Libreria documenti e naviga automaticamente a /library.',
-      parameters: {
-        type: 'object',
-        properties: {
-          query: {
-            type: 'string',
-            description: 'Parola chiave o nome file da cercare (stringa vuota per azzerare).',
-          },
-        },
-        required: ['query'],
-      },
-      sampleArgs: { query: 'subentro' },
-      execute: (args) => {
-        const query = String(args.query ?? '');
-        actions.setLibrarySearchQuery(query);
-        actions.navigateTo('/library');
-        const matches = getState().documents.filter(
-          (d) =>
-            !query.trim() ||
-            d.name.toLowerCase().includes(query.toLowerCase()) ||
-            d.tags.some((t) => t.toLowerCase().includes(query.toLowerCase()))
-        );
-        return {
-          ok: true,
-          message: query.trim()
-            ? `Ricerca impostata su "${query}" (${matches.length} risultati).`
-            : 'Filtro di ricerca azzerato.',
-          data: { query, count: matches.length },
-        };
-      },
-    },
-    {
-      name: 'filter_documents_by_folder',
-      description:
-        'Filtra i documenti nella Libreria per cartella (folderId) oppure rimuove il filtro passando stringa vuota.',
+      name: 'rename_folder',
+      description: 'Rinomina una cartella esistente nell’Archivio.',
       parameters: {
         type: 'object',
         properties: {
           folderId: {
             type: 'string',
+            description: 'ID (o nome attuale) della cartella da rinominare.',
+          },
+          newName: {
+            type: 'string',
+            description: 'Nuovo nome da assegnare alla cartella.',
+          },
+        },
+        required: ['folderId', 'newName'],
+      },
+      sampleArgs: { folderId: 'folder-bollette', newName: 'Bollette e Utenze' },
+      execute: (args) => {
+        const state = getState();
+        const ambiguous = findAmbiguousFolders(state.folders, args.folderId);
+        if (ambiguous.length > 0) {
+          return failResult(
+            `Corrispondenza ambigua per "${String(args.folderId)}": ${ambiguous.map((f) => f.name).join(', ')}. Chiedi all’utente quale cartella intende.`
+          );
+        }
+        const folder = findFolderByIdOrName(state.folders, args.folderId);
+        const newName = String(args.newName ?? '').trim();
+        if (!folder) return failResult(`Cartella "${String(args.folderId ?? '')}" non trovata.`);
+        if (!newName) return failResult('Specifica il nuovo nome della cartella.');
+        actions.renameFolder(folder.id, newName);
+        actions.persistNow();
+        return okResult(
+          `Cartella "${folder.name}" rinominata in "${newName}".`,
+          { id: folder.id, oldName: folder.name, newName },
+          {
+            label: 'Mostra in Archivio',
+            type: 'archive',
+            folderId: folder.id,
+          }
+        );
+      },
+    },
+    {
+      name: 'move_folder',
+      description:
+        'Sposta una cartella dentro un’altra cartella o nella root Archivio (targetParentFolderId = null), prevenendo cicli.',
+      parameters: {
+        type: 'object',
+        properties: {
+          folderId: {
+            type: 'string',
+            description: 'ID (o nome) della cartella da spostare.',
+          },
+          targetParentFolderId: {
+            type: 'string',
             description:
-              'ID cartella ("folder-affitto", "folder-bollette", "folder-manutenzione") oppure "" per mostrare tutti.',
+              'ID (o nome) della cartella di destinazione, oppure null / "root" per spostarla nella root Archivio.',
             nullable: true,
           },
         },
         required: ['folderId'],
       },
-      sampleArgs: { folderId: 'folder-affitto' },
+      sampleArgs: { folderId: 'folder-bollette', targetParentFolderId: null },
       execute: (args) => {
-        const raw = args.folderId;
-        const folderId = raw === null || raw === undefined || String(raw).trim() === '' ? null : String(raw);
-        if (folderId && !getState().folders.some((f) => f.id === folderId)) {
-          return { ok: false, message: `Cartella "${folderId}" non trovata.` };
+        const state = getState();
+        const folder = findFolderByIdOrName(state.folders, args.folderId);
+        if (!folder) return failResult(`Cartella "${String(args.folderId ?? '')}" non trovata.`);
+        const rawTarget = args.targetParentFolderId ?? args.targetParentId ?? null;
+        let targetId: string | null = null;
+        if (rawTarget !== null && rawTarget !== undefined && String(rawTarget).trim() !== '') {
+          const dest = findFolderByIdOrName(state.folders, rawTarget);
+          if (!dest && String(rawTarget).toLowerCase() !== 'archivio' && String(rawTarget).toLowerCase() !== 'root') {
+            return failResult(`Cartella di destinazione "${String(rawTarget)}" non trovata.`);
+          }
+          targetId = dest?.id ?? null;
         }
-        actions.setActiveFolderId(folderId);
-        actions.navigateTo('/library');
-        return {
-          ok: true,
-          message: folderId ? `Filtro cartella applicato: ${folderId}.` : 'Filtro cartella rimosso.',
-          data: { folderId },
-        };
+        const ok = actions.moveFolder(folder.id, targetId);
+        if (!ok) {
+          return failResult('Impossibile spostare la cartella dentro sé stessa o una sua sottocartella.');
+        }
+        actions.persistNow();
+        const destName = targetId
+          ? state.folders.find((f) => f.id === targetId)?.name ?? 'Archivio'
+          : 'Archivio';
+        return okResult(
+          `Cartella "${folder.name}" spostata in ${destName}.`,
+          { id: folder.id, targetParentFolderId: targetId },
+          {
+            label: 'Mostra in Archivio',
+            type: 'archive',
+            folderId: folder.id,
+          }
+        );
       },
     },
     {
-      name: 'open_document',
-      description:
-        'Apre la modale di anteprima di un documento dato il suo documentId o una parte del nome file.',
+      name: 'delete_folder',
+      description: 'Elimina ricorsivamente una cartella e tutto il suo contenuto (con Undo disponibile).',
       parameters: {
         type: 'object',
         properties: {
-          documentId: {
+          folderId: {
             type: 'string',
-            description: 'ID del documento (es. "doc-contratto-locazione") oppure nome parziale.',
+            description: 'ID (o nome) della cartella da eliminare.',
           },
         },
-        required: ['documentId'],
+        required: ['folderId'],
       },
-      sampleArgs: { documentId: 'doc-contratto-locazione' },
+      sampleArgs: { folderId: 'folder-bollette' },
       execute: (args) => {
-        const key = String(args.documentId ?? '').trim().toLowerCase();
-        const doc = getState().documents.find(
-          (d) => d.id.toLowerCase() === key || d.name.toLowerCase().includes(key)
+        const state = getState();
+        const folder = findFolderByIdOrName(state.folders, args.folderId);
+        if (!folder) return failResult(`Cartella "${String(args.folderId ?? '')}" non trovata.`);
+        actions.deleteFolder(folder.id);
+        actions.persistNow();
+        return okResult(
+          `Cartella "${folder.name}" eliminata dall’Archivio.`,
+          { id: folder.id, name: folder.name },
+          {
+            label: 'Mostra in Archivio',
+            type: 'archive',
+            folderId: null,
+          }
         );
-        if (!doc) {
-          return { ok: false, message: `Documento "${args.documentId}" non trovato.` };
-        }
-        actions.openDocumentModal(doc.id);
-        return {
-          ok: true,
-          message: `Anteprima aperta per "${doc.name}".`,
-          data: { id: doc.id, name: doc.name },
-        };
+      },
+    },
+
+    // =========================================================================
+    // ARCHIVIO — DOCUMENTI
+    // =========================================================================
+    {
+      name: 'search_documents',
+      description:
+        'Cerca documenti in tutto l’Archivio per titolo, contenuto estratto, categoria, tipo o metadati.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: 'Parola chiave o frase da cercare nei documenti (lascia vuoto per elencare tutti i documenti).',
+          },
+        },
+        required: ['query'],
+      },
+      sampleArgs: { query: 'bolletta' },
+      execute: (args) => {
+        const state = getState();
+        const query = String(args.query ?? '').trim().toLowerCase();
+        const matched = !query
+          ? state.documents
+          : state.documents.filter((d) => {
+              const haystack = [
+                d.name,
+                d.category ?? '',
+                d.property,
+                d.excerptTitle,
+                d.summary ?? '',
+                d.excerptBody,
+                d.extractedText ?? '',
+                d.expirationDate ?? '',
+                ...(d.tags ?? []),
+              ]
+                .join(' ')
+                .toLowerCase();
+              return haystack.includes(query);
+            });
+
+        return okResult(
+          matched.length > 0
+            ? `Trovati ${matched.length} documenti corrispondenti a "${query || 'tutti'}".`
+            : `Nessun documento trovato per "${query}".`,
+          {
+            count: matched.length,
+            documents: matched.map((d) => ({
+              id: d.id,
+              name: d.name,
+              folderId: d.folderId,
+              folderName: d.folderId
+                ? state.folders.find((f) => f.id === d.folderId)?.name ?? 'Archivio'
+                : 'Archivio',
+              category: d.category ?? d.property,
+              iconType: d.iconType ?? 'generic',
+              expirationDate: d.expirationDate ?? d.expiryDate ?? null,
+              isFavorite: d.isFavorite,
+              overview: d.summary || d.excerptBody,
+            })),
+          }
+        );
       },
     },
     {
-      name: 'close_document',
-      description: 'Chiude la modale di anteprima documento attualmente aperta.',
+      name: 'read_document_details',
+      description:
+        'Legge il contenuto completo, i metadati, la scadenza, lo stato preferito e l’attuale AI Overview di un documento.',
       parameters: {
         type: 'object',
-        properties: {},
+        properties: {
+          docId: {
+            type: 'string',
+            description: 'ID (o nome parziale) del documento da leggere.',
+          },
+        },
+        required: ['docId'],
       },
-      sampleArgs: {},
-      execute: () => {
-        actions.closeDocumentModal();
-        return { ok: true, message: 'Modale anteprima documento chiusa.' };
+      sampleArgs: { docId: 'doc-bolletta-luce' },
+      execute: (args) => {
+        const state = getState();
+        const doc = findDocumentByIdOrName(state.documents, args.docId ?? args.documentId);
+        if (!doc) return failResult(`Documento "${String(args.docId ?? '')}" non trovato.`);
+        // Automatically attach the consulted Archive document to the active chat Sources panel
+        actions.addSourcesToChat([doc.id]);
+        const folderName = doc.folderId
+          ? state.folders.find((f) => f.id === doc.folderId)?.name ?? 'Archivio'
+          : 'Archivio';
+        return okResult(`Dettagli letti per "${doc.name}".`, {
+          id: doc.id,
+          name: doc.name,
+          format: doc.format,
+          size: doc.size,
+          folderId: doc.folderId,
+          folderName,
+          category: doc.category ?? doc.property,
+          iconType: doc.iconType ?? 'generic',
+          updatedAt: doc.updatedAt,
+          archivedAt: doc.archivedAt,
+          expirationDate: doc.expirationDate ?? doc.expiryDate ?? null,
+          isFavorite: doc.isFavorite,
+          currentOverview: doc.summary || doc.excerptBody,
+          highlightedClause: doc.highlightedClause ?? null,
+          extractedText: doc.extractedText || doc.excerptBody,
+        });
+      },
+    },
+    {
+      name: 'move_documents',
+      description:
+        'Sposta uno o più documenti in un’altra cartella dell’Archivio (o nella root Archivio se targetFolderId è null).',
+      parameters: {
+        type: 'object',
+        properties: {
+          docIds: {
+            type: 'array',
+            description: 'Lista di ID (o nomi) dei documenti da spostare.',
+            items: { type: 'string' },
+          },
+          targetFolderId: {
+            type: 'string',
+            description: 'ID (o nome) della cartella di destinazione, oppure null / "root" per la root Archivio.',
+            nullable: true,
+          },
+        },
+        required: ['docIds'],
+      },
+      sampleArgs: { docIds: ['doc-bolletta-luce'], targetFolderId: 'folder-affitto' },
+      execute: (args) => {
+        const state = getState();
+        const docs = resolveDocIdsArray(state.documents, args.docIds);
+        if (docs.length === 0) return failResult('Nessun documento valido trovato da spostare.');
+        const rawTarget = args.targetFolderId ?? null;
+        let targetId: string | null = null;
+        if (rawTarget !== null && rawTarget !== undefined && String(rawTarget).trim() !== '') {
+          const dest = findFolderByIdOrName(state.folders, rawTarget);
+          if (!dest && String(rawTarget).toLowerCase() !== 'archivio' && String(rawTarget).toLowerCase() !== 'root') {
+            return failResult(`Cartella di destinazione "${String(rawTarget)}" non trovata.`);
+          }
+          targetId = dest?.id ?? null;
+        }
+        actions.moveDocuments(
+          docs.map((d) => d.id),
+          targetId
+        );
+        actions.persistNow();
+        const destName = targetId
+          ? state.folders.find((f) => f.id === targetId)?.name ?? 'Archivio'
+          : 'Archivio';
+        return okResult(
+          docs.length === 1
+            ? `Documento "${docs[0].name}" spostato in ${destName}.`
+            : `${docs.length} documenti spostati in ${destName}.`,
+          { movedDocIds: docs.map((d) => d.id), targetFolderId: targetId },
+          {
+            label: 'Mostra in Archivio',
+            type: 'archive',
+            folderId: targetId,
+          }
+        );
+      },
+    },
+    {
+      name: 'rename_document',
+      description: 'Rinomina un documento nell’Archivio.',
+      parameters: {
+        type: 'object',
+        properties: {
+          docId: {
+            type: 'string',
+            description: 'ID (o nome attuale) del documento da rinominare.',
+          },
+          newTitle: {
+            type: 'string',
+            description: 'Nuovo titolo/nome del documento.',
+          },
+        },
+        required: ['docId', 'newTitle'],
+      },
+      sampleArgs: { docId: 'doc-bolletta-luce', newTitle: 'Bolletta Luce Dicembre 2026.pdf' },
+      execute: (args) => {
+        const state = getState();
+        const doc = findDocumentByIdOrName(state.documents, args.docId);
+        const newTitle = String(args.newTitle ?? '').trim();
+        if (!doc) return failResult(`Documento "${String(args.docId ?? '')}" non trovato.`);
+        if (!newTitle) return failResult('Specifica il nuovo titolo del documento.');
+        actions.renameDocument(doc.id, newTitle);
+        actions.persistNow();
+        return okResult(
+          `Documento "${doc.name}" rinominato in "${newTitle}".`,
+          { id: doc.id, oldName: doc.name, newTitle },
+          {
+            label: 'Mostra documento',
+            type: 'document',
+            docId: doc.id,
+          }
+        );
+      },
+    },
+    {
+      name: 'update_document_metadata',
+      description:
+        'Aggiorna i metadati di un documento (scadenza YYYY-MM-DD, categoria, tipo icona contract|identity|generic, data emissione).',
+      parameters: {
+        type: 'object',
+        properties: {
+          docId: {
+            type: 'string',
+            description: 'ID (o nome) del documento da aggiornare.',
+          },
+          expirationDate: {
+            type: 'string',
+            description: 'Nuova data di scadenza in formato YYYY-MM-DD (oppure null per rimuoverla).',
+            nullable: true,
+          },
+          category: {
+            type: 'string',
+            description: 'Nuova categoria/etichetta immobile del documento.',
+          },
+          iconType: {
+            type: 'string',
+            description: 'Tipo icona visuale del documento.',
+            enum: ['contract', 'identity', 'generic'],
+          },
+          issueDate: {
+            type: 'string',
+            description: 'Data di emissione o aggiornamento leggibile (es. "05 dic 2026").',
+          },
+        },
+        required: ['docId'],
+      },
+      sampleArgs: { docId: 'doc-bolletta-luce', expirationDate: '2026-12-28', category: 'Utenze Luce' },
+      execute: (args) => {
+        const state = getState();
+        const doc = findDocumentByIdOrName(state.documents, args.docId);
+        if (!doc) return failResult(`Documento "${String(args.docId ?? '')}" non trovato.`);
+        const nested =
+          args.updates && typeof args.updates === 'object'
+            ? (args.updates as Record<string, unknown>)
+            : args;
+
+        const updates: {
+          expirationDate?: string | null;
+          category?: string;
+          iconType?: 'contract' | 'identity' | 'generic';
+          updatedAt?: string;
+        } = {};
+
+        if ('expirationDate' in nested) {
+          updates.expirationDate =
+            nested.expirationDate === null || String(nested.expirationDate).trim() === ''
+              ? null
+              : String(nested.expirationDate).trim();
+        }
+        if (nested.category) updates.category = String(nested.category).trim();
+        if (
+          nested.iconType === 'contract' ||
+          nested.iconType === 'identity' ||
+          nested.iconType === 'generic'
+        ) {
+          updates.iconType = nested.iconType;
+        }
+        if (nested.issueDate || nested.updatedAt) {
+          updates.updatedAt = String(nested.issueDate ?? nested.updatedAt).trim();
+        }
+
+        actions.updateDocumentMetadata(doc.id, updates);
+        actions.persistNow();
+        return okResult(
+          `Metadati aggiornati per "${doc.name}".`,
+          { id: doc.id, updates },
+          {
+            label: 'Mostra documento',
+            type: 'document',
+            docId: doc.id,
+          }
+        );
       },
     },
     {
       name: 'toggle_favorite_document',
-      description: 'Aggiunge o rimuove un documento dai Preferiti.',
+      description: 'Aggiunge o rimuove la stella Preferiti da un documento.',
       parameters: {
         type: 'object',
         properties: {
-          documentId: {
+          docId: {
             type: 'string',
-            description: 'ID del documento da aggiungere/rimuovere dai preferiti.',
+            description: 'ID (o nome) del documento.',
+          },
+          isFavorite: {
+            type: 'boolean',
+            description: 'true per aggiungere ai preferiti, false per rimuovere. Se omesso inverte lo stato attuale.',
           },
         },
-        required: ['documentId'],
+        required: ['docId'],
       },
-      sampleArgs: { documentId: 'doc-bolletta-luce' },
+      sampleArgs: { docId: 'doc-contratto-locazione', isFavorite: true },
       execute: (args) => {
-        const docId = String(args.documentId ?? '');
-        const doc = getState().documents.find((d) => d.id === docId);
-        if (!doc) {
-          return { ok: false, message: `Documento "${docId}" non trovato.` };
-        }
-        actions.toggleFavoriteDocument(doc.id);
-        return {
-          ok: true,
-          message: doc.isFavorite
-            ? `"${doc.name}" rimosso dai preferiti.`
-            : `"${doc.name}" aggiunto ai preferiti.`,
-          data: { id: doc.id, isFavorite: !doc.isFavorite },
-        };
+        const state = getState();
+        const doc = findDocumentByIdOrName(state.documents, args.docId);
+        if (!doc) return failResult(`Documento "${String(args.docId ?? '')}" non trovato.`);
+        const nextFav =
+          typeof args.isFavorite === 'boolean' ? args.isFavorite : !doc.isFavorite;
+        actions.setDocumentFavorite(doc.id, nextFav);
+        actions.persistNow();
+        return okResult(
+          nextFav
+            ? `"${doc.name}" aggiunto ai Preferiti.`
+            : `"${doc.name}" rimosso dai Preferiti.`,
+          { id: doc.id, isFavorite: nextFav },
+          {
+            label: 'Mostra documento',
+            type: 'document',
+            docId: doc.id,
+          }
+        );
       },
     },
     {
-      name: 'send_chat_message',
-      description:
-        'Invia una domanda testuale in uno dei percorsi di chat AI e apre automaticamente quella schermata.',
+      name: 'delete_documents',
+      description: 'Elimina uno o più documenti dall’Archivio (con Undo disponibile).',
       parameters: {
         type: 'object',
         properties: {
-          flowId: {
-            type: 'string',
-            description: 'Percorso chat di destinazione.',
-            enum: VALID_FLOWS,
-          },
-          text: {
-            type: 'string',
-            description: 'Testo della domanda da inviare.',
+          docIds: {
+            type: 'array',
+            description: 'Lista di ID (o nomi) dei documenti da eliminare.',
+            items: { type: 'string' },
           },
         },
-        required: ['flowId', 'text'],
+        required: ['docIds'],
+      },
+      sampleArgs: { docIds: ['doc-bolletta-luce'] },
+      execute: (args) => {
+        const state = getState();
+        const docs = resolveDocIdsArray(state.documents, args.docIds);
+        if (docs.length === 0) return failResult('Nessun documento valido trovato da eliminare.');
+        actions.deleteDocuments(docs.map((d) => d.id));
+        actions.persistNow();
+        return okResult(
+          docs.length === 1
+            ? `Documento "${docs[0].name}" eliminato dall’Archivio.`
+            : `${docs.length} documenti eliminati dall’Archivio.`,
+          { deletedDocIds: docs.map((d) => d.id) },
+          {
+            label: 'Mostra in Archivio',
+            type: 'archive',
+            folderId: null,
+          }
+        );
+      },
+    },
+    {
+      name: 'update_document_overview',
+      description:
+        'Riscrive o aggiorna l’AI Overview (riassunto/panoramica) di un documento su richiesta dell’utente e la salva immediatamente.',
+      parameters: {
+        type: 'object',
+        properties: {
+          docId: {
+            type: 'string',
+            description: 'ID (o nome) del documento di cui aggiornare l’AI Overview.',
+          },
+          newOverview: {
+            type: 'string',
+            description: 'Il nuovo testo completo dell’AI Overview da salvare sul documento.',
+          },
+        },
+        required: ['docId', 'newOverview'],
       },
       sampleArgs: {
-        flowId: 'trovare-informazione',
-        text: 'A quanto ammontano le spese condominiali ordinarie?',
+        docId: 'doc-bolletta-luce',
+        newOverview: 'Fattura Elettra Energia € 118,45 in scadenza il 21/12/2026 (PagoPA 3010 0000 0123 4567 89).',
       },
       execute: (args) => {
-        const flowId = String(args.flowId ?? '') as ChatFlowId;
-        const text = String(args.text ?? '').trim();
-        if (!VALID_FLOWS.includes(flowId)) {
-          return { ok: false, message: `Flow non valido: "${flowId}".` };
-        }
-        if (!text) {
-          return { ok: false, message: 'Il testo del messaggio non può essere vuoto.' };
-        }
-        actions.navigateTo(`/chat/${flowId}`);
-        actions.sendChatMessage(flowId, text);
-        return {
-          ok: true,
-          message: `Messaggio inviato nel percorso "${flowId}".`,
-          data: { flowId, text },
-        };
+        const state = getState();
+        const doc = findDocumentByIdOrName(state.documents, args.docId);
+        const newOverview = String(args.newOverview ?? '').trim();
+        if (!doc) return failResult(`Documento "${String(args.docId ?? '')}" non trovato.`);
+        if (!newOverview) return failResult('Il nuovo testo dell’AI Overview non può essere vuoto.');
+        actions.updateDocumentOverview(doc.id, newOverview);
+        actions.persistNow();
+        return okResult(
+          `AI Overview aggiornata per "${doc.name}".`,
+          { id: doc.id, name: doc.name, newOverview },
+          {
+            label: 'Mostra documento',
+            type: 'document',
+            docId: doc.id,
+          }
+        );
       },
     },
+
     {
-      name: 'toggle_source_document',
+      name: 'add_chat_sources',
       description:
-        'Attiva o disattiva un documento sorgente nella barra laterale Source di un percorso chat.',
+        'Aggiunge uno o più documenti dell’Archivio al pannello laterale destro Sources della chat attiva (senza duplicati, risultando già in Archivio). Usalo sia quando l’utente chiede esplicitamente di aggiungerli alle sources sia quando consulti/usi documenti dell’Archivio per rispondere.',
       parameters: {
         type: 'object',
         properties: {
-          flowId: {
-            type: 'string',
-            description: 'Percorso chat.',
-            enum: VALID_FLOWS,
-          },
-          documentId: {
-            type: 'string',
-            description: 'ID del documento sorgente.',
+          docIds: {
+            type: 'array',
+            description: 'Lista di ID (o nomi) dei documenti dell’Archivio da aggiungere alle Sources della chat.',
+            items: { type: 'string' },
           },
         },
-        required: ['flowId', 'documentId'],
+        required: ['docIds'],
       },
-      sampleArgs: { flowId: 'verificare-documenti', documentId: 'doc-manutenzione-caldaia' },
+      sampleArgs: { docIds: ['doc-bolletta-luce'] },
       execute: (args) => {
-        const flowId = String(args.flowId ?? '') as ChatFlowId;
-        const docId = String(args.documentId ?? '');
-        if (!VALID_FLOWS.includes(flowId)) {
-          return { ok: false, message: `Flow non valido: "${flowId}".` };
+        const state = getState();
+        const docs = resolveDocIdsArray(state.documents, args.docIds);
+        if (docs.length === 0) {
+          return failResult('Nessun documento valido trovato in Archivio da aggiungere alle Sources.');
         }
-        if (!getState().documents.some((d) => d.id === docId)) {
-          return { ok: false, message: `Documento "${docId}" non trovato.` };
-        }
-        actions.toggleSourceDocument(flowId, docId);
-        return {
-          ok: true,
-          message: `Sorgente "${docId}" aggiornata in "${flowId}".`,
-          data: { flowId, docId },
-        };
+        actions.addSourcesToChat(docs.map((d) => d.id));
+        return okResult(
+          docs.length === 1
+            ? `"${docs[0].name}" aggiunto alle Sources della chat.`
+            : `${docs.length} documenti aggiunti alle Sources della chat: ${docs.map((d) => d.name).join(', ')}.`,
+          { addedDocIds: docs.map((d) => d.id), addedNames: docs.map((d) => d.name) }
+        );
       },
     },
+
+    // =========================================================================
+    // CALENDARIO
+    // =========================================================================
     {
-      name: 'upload_corrected_subentro',
+      name: 'list_calendar_events',
       description:
-        'Carica il file corretto Allegati_Luca_Bianchi_CORRETTI.pdf nella chat Verificare i documenti ed esegue la riverifica.',
+        'Legge e filtra gli eventi in programma nel Calendario per intervallo di date (fromDate, toDate in YYYY-MM-DD) o parola chiave (query).',
       parameters: {
         type: 'object',
-        properties: {},
+        properties: {
+          fromDate: {
+            type: 'string',
+            description: 'Data di inizio filtro (YYYY-MM-DD), opzionale.',
+          },
+          toDate: {
+            type: 'string',
+            description: 'Data di fine filtro (YYYY-MM-DD), opzionale.',
+          },
+          query: {
+            type: 'string',
+            description: 'Parola chiave opzionale per filtrare titolo, luogo o descrizione.',
+          },
+        },
       },
       sampleArgs: {},
-      execute: () => {
-        actions.navigateTo('/chat/verificare-documenti');
-        actions.uploadCorrectedSubentroDocument();
-        return {
-          ok: true,
-          message: 'Documenti corretti di Luca Bianchi caricati e pratica riverificata senza incongruenze.',
-        };
-      },
-    },
-    {
-      name: 'change_calendar_month',
-      description: 'Naviga tra i mesi del Calendario (mese precedente, successivo oppure torna a Oggi).',
-      parameters: {
-        type: 'object',
-        properties: {
-          direction: {
-            type: 'string',
-            description: 'Direzione di navigazione del mese.',
-            enum: ['previous', 'next', 'today'],
-          },
-        },
-        required: ['direction'],
-      },
-      sampleArgs: { direction: 'next' },
       execute: (args) => {
-        const dir = String(args.direction ?? '');
-        actions.navigateTo('/calendario');
-        if (dir === 'previous') {
-          actions.goToPreviousMonth();
-          return { ok: true, message: 'Passato al mese precedente.' };
-        }
-        if (dir === 'next') {
-          actions.goToNextMonth();
-          return { ok: true, message: 'Passato al mese successivo.' };
-        }
-        if (dir === 'today') {
-          actions.goToTodayMonth();
-          return { ok: true, message: 'Calendario centrato su Oggi.' };
-        }
-        return { ok: false, message: `Direzione non valida: "${dir}".` };
-      },
-    },
-    {
-      name: 'change_calendar_view',
-      description: 'Cambia la vista del Calendario tra Settimana (week) e Mese (month).',
-      parameters: {
-        type: 'object',
-        properties: {
-          view: {
-            type: 'string',
-            description: 'Vista da attivare.',
-            enum: ['week', 'month'],
-          },
-        },
-        required: ['view'],
-      },
-      sampleArgs: { view: 'month' },
-      execute: (args) => {
-        const view = String(args.view ?? '') as CalendarViewMode;
-        if (view !== 'week' && view !== 'month') {
-          return { ok: false, message: `Vista non valida: "${view}". Usa "week" o "month".` };
-        }
-        actions.setCalendarView(view);
-        actions.navigateTo('/calendario');
-        return {
-          ok: true,
-          message: `Vista calendario impostata su ${view === 'week' ? 'Settimana' : 'Mese'}.`,
-          data: { view },
-        };
-      },
-    },
-    {
-      name: 'open_new_event_modal',
-      description: 'Apre la modale Nuovo evento (Appuntamento o Scadenza) nel Calendario.',
-      parameters: {
-        type: 'object',
-        properties: {
-          type: {
-            type: 'string',
-            description: 'Tipo di evento da pre-selezionare.',
-            enum: ['appuntamento', 'scadenza'],
-          },
-          date: {
-            type: 'string',
-            description: 'Data opzionale in formato YYYY-MM-DD.',
-          },
-        },
-      },
-      sampleArgs: { type: 'scadenza', date: '2026-11-27' },
-      execute: (args) => {
-        const type: CalendarEventType =
-          args.type === 'scadenza' ? 'scadenza' : 'appuntamento';
-        const date = args.date ? String(args.date) : undefined;
-        actions.navigateTo('/calendario');
-        actions.openEventModal(type, date);
-        return {
-          ok: true,
-          message: `Modale nuovo evento aperta (${type}).`,
-          data: { type, date },
-        };
+        const state = getState();
+        const fromDate = args.fromDate ? String(args.fromDate).trim() : '';
+        const toDate = args.toDate ? String(args.toDate).trim() : '';
+        const query = args.query ? String(args.query).trim().toLowerCase() : '';
+
+        const matched = state.events.filter((ev) => {
+          if (fromDate && ev.date < fromDate) return false;
+          if (toDate && ev.date > toDate) return false;
+          if (query) {
+            const hay = [ev.title, ev.subtitle, ev.description ?? '', ev.location ?? '']
+              .join(' ')
+              .toLowerCase();
+            if (!hay.includes(query)) return false;
+          }
+          return true;
+        });
+
+        return okResult(
+          matched.length > 0
+            ? `Trovati ${matched.length} eventi in calendario.`
+            : 'Nessun evento trovato con i criteri indicati.',
+          {
+            count: matched.length,
+            events: matched.map((e) => ({
+              id: e.id,
+              title: e.title,
+              date: e.date,
+              isAllDay: e.isAllDay,
+              startTime: e.startTime ?? null,
+              endTime: e.endTime ?? null,
+              time: e.time ?? 'Tutto il giorno',
+              location: e.location ?? null,
+              description: e.description ?? null,
+              type: e.type,
+              color: e.color,
+            })),
+          }
+        );
       },
     },
     {
       name: 'create_calendar_event',
       description:
-        'Crea direttamente un nuovo appuntamento o una nuova scadenza nel Calendario senza passare dalla modale.',
+        'Crea un nuovo evento o scadenza nel Calendario senza uscire dalla chat. Richiede obbligatoriamente titolo, data (YYYY-MM-DD) e orario (startTime HH:MM) oppure conferma esplicita isAllDay=true.',
       parameters: {
         type: 'object',
         properties: {
-          title: { type: 'string', description: 'Titolo dell’evento.' },
-          date: { type: 'string', description: 'Data in formato YYYY-MM-DD.' },
-          type: {
+          title: {
             type: 'string',
-            description: 'Tipo di evento.',
-            enum: ['appuntamento', 'scadenza'],
+            description: 'Titolo breve e chiaro dell’evento (max 40 caratteri).',
           },
-          description: { type: 'string', description: 'Descrizione opzionale dell’evento.' },
-          isAllDay: { type: 'boolean', description: 'True se l’evento dura tutto il giorno.' },
-          startTime: { type: 'string', description: 'Orario di inizio HH:MM (es. "09:00").' },
-          endTime: { type: 'string', description: 'Orario di fine HH:MM (es. "10:00").' },
-          time: { type: 'string', description: 'Orario testuale opzionale (es. "10:00 – 11:00").' },
-          color: { type: 'string', description: 'Colore hex opzionale (es. "#0f6b52").' },
-          location: { type: 'string', description: 'Luogo opzionale.' },
-          linkedPractice: { type: 'string', description: 'Pratica collegata.' },
-          reminder: { type: 'string', description: 'Promemoria (es. "1 giorno prima").' },
+          date: {
+            type: 'string',
+            description: 'Data dell’evento in formato YYYY-MM-DD.',
+          },
+          startTime: {
+            type: 'string',
+            description: 'Orario di inizio in formato 24h HH:MM (es. "10:30"). Obbligatorio a meno che isAllDay sia true.',
+          },
+          endTime: {
+            type: 'string',
+            description: 'Orario di fine opzionale in formato 24h HH:MM (es. "11:30").',
+          },
+          isAllDay: {
+            type: 'boolean',
+            description: 'Imposta true SOLO se l’utente ha confermato esplicitamente un evento tutto il giorno o una scadenza senza orario.',
+          },
+          description: {
+            type: 'string',
+            description: 'Note o descrizione opzionale dell’evento.',
+          },
+          location: {
+            type: 'string',
+            description: 'Luogo opzionale dell’evento.',
+          },
+          color: {
+            type: 'string',
+            description: 'Colore esadecimale opzionale (es. #0f6b52).',
+          },
+          linkedDocIds: {
+            type: 'array',
+            description: 'ID (o nomi) opzionali di documenti dell’Archivio da allegare all’evento.',
+            items: { type: 'string' },
+          },
         },
         required: ['title', 'date'],
       },
       sampleArgs: {
-        title: 'Incontro con l’inquilino',
-        date: '2026-12-08',
-        type: 'appuntamento',
+        title: 'Controllo caldaia annuale',
+        date: '2027-12-04',
         startTime: '10:00',
         endTime: '11:00',
-        location: 'Casa in via Verdi',
-        reminder: '1 giorno prima',
       },
       execute: (args) => {
         const title = String(args.title ?? '').trim();
         const date = String(args.date ?? '').trim();
-        const type: CalendarEventType =
-          args.type === 'scadenza' ? 'scadenza' : 'appuntamento';
-        if (!title || !date) {
-          return { ok: false, message: 'Titolo e data (YYYY-MM-DD) sono obbligatori.' };
+        if (!title) {
+          return failResult('Manca il titolo dell’evento. Chiedi all’utente il titolo prima di crearlo.');
         }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+          return failResult('Manca una data valida (YYYY-MM-DD). Chiedi all’utente la data prima di creare l’evento.');
+        }
+
+        const startTime = args.startTime ? String(args.startTime).trim() : undefined;
+        const explicitAllDay = args.isAllDay === true;
+        if (!startTime && !explicitAllDay) {
+          return failResult(
+            'Manca l’orario dell’evento (startTime in HH:MM, oppure conferma che sia tutto il giorno). Chiedi all’utente a che ora fissarlo.'
+          );
+        }
+
+        const state = getState();
+        const linkedDocs = resolveDocIdsArray(state.documents, args.linkedDocIds);
+        const attachments: CalendarAttachment[] = linkedDocs.map((d) => ({
+          id: `att-${d.id}`,
+          name: d.name,
+          documentId: d.id,
+          size: d.size,
+        }));
+
+        const endTime = args.endTime ? String(args.endTime).trim() : undefined;
+        const isAllDay = explicitAllDay && !startTime;
+
         const created = actions.addCalendarEvent({
           title,
           date,
-          type,
-          description: args.description ? String(args.description) : undefined,
-          isAllDay: typeof args.isAllDay === 'boolean' ? args.isAllDay : undefined,
-          startTime: args.startTime ? String(args.startTime) : undefined,
-          endTime: args.endTime ? String(args.endTime) : undefined,
-          time: args.time ? String(args.time) : undefined,
-          color: args.color ? String(args.color) : undefined,
-          location: args.location ? String(args.location) : undefined,
-          linkedPractice: args.linkedPractice ? String(args.linkedPractice) : undefined,
-          reminder: args.reminder ? String(args.reminder) : '1 giorno prima',
+          isAllDay,
+          startTime,
+          endTime,
+          description: args.description ? String(args.description).trim() : undefined,
+          location: args.location ? String(args.location).trim() : undefined,
+          color: args.color ? String(args.color).trim() : undefined,
+          attachments,
+          type: isAllDay ? 'scadenza' : 'appuntamento',
         });
-        actions.navigateTo('/calendario');
-        return {
-          ok: true,
-          message: `Evento "${created.title}" salvato per il ${created.date}.`,
-          data: created,
-        };
+        actions.persistNow();
+
+        return okResult(
+          `Evento "${created.title}" salvato nel Calendario per il ${created.date}${created.time ? ` (${created.time})` : ''}.`,
+          { id: created.id, title: created.title, date: created.date, time: created.time ?? 'Tutto il giorno' },
+          {
+            label: 'Mostra nel Calendario',
+            type: 'calendar',
+            eventId: created.id,
+            date: created.date,
+          }
+        );
       },
     },
     {
-      name: 'delete_calendar_event',
-      description: 'Elimina un evento esistente dal Calendario dato il suo eventId.',
+      name: 'update_calendar_event',
+      description: 'Modifica qualsiasi campo di un evento esistente nel Calendario.',
       parameters: {
         type: 'object',
         properties: {
           eventId: {
             type: 'string',
-            description: 'ID dell’evento da eliminare (es. "ev-1").',
+            description: 'ID (o titolo) dell’evento da modificare.',
+          },
+          title: {
+            type: 'string',
+            description: 'Nuovo titolo opzionale.',
+          },
+          date: {
+            type: 'string',
+            description: 'Nuova data opzionale (YYYY-MM-DD).',
+          },
+          startTime: {
+            type: 'string',
+            description: 'Nuovo orario di inizio opzionale (HH:MM).',
+          },
+          endTime: {
+            type: 'string',
+            description: 'Nuovo orario di fine opzionale (HH:MM).',
+          },
+          description: {
+            type: 'string',
+            description: 'Nuova descrizione opzionale.',
+          },
+          location: {
+            type: 'string',
+            description: 'Nuovo luogo opzionale.',
+          },
+          color: {
+            type: 'string',
+            description: 'Nuovo colore esadecimale opzionale.',
           },
         },
         required: ['eventId'],
       },
-      sampleArgs: { eventId: 'ev-4' },
-      execute: (args) => {
-        const eventId = String(args.eventId ?? '');
-        const existing = getState().events.find((e) => e.id === eventId);
-        if (!existing) {
-          return { ok: false, message: `Evento "${eventId}" non trovato.` };
-        }
-        actions.deleteCalendarEvent(eventId);
-        return {
-          ok: true,
-          message: `Evento "${existing.title}" eliminato dal calendario.`,
-          data: { eventId },
-        };
-      },
-    },
-    {
-      name: 'select_upload_file',
-      description:
-        'Seleziona un file JPEG o PDF per il caricamento nella schermata /carica e passa alla scelta OCR.',
-      parameters: {
-        type: 'object',
-        properties: {
-          name: { type: 'string', description: 'Nome del file (es. "Contratto_affitto.pdf").' },
-          format: { type: 'string', description: 'Formato del file.', enum: ['PDF', 'JPEG'] },
-          size: { type: 'string', description: 'Dimensione leggibile (es. "1,2 MB").' },
-        },
-        required: ['name'],
-      },
-      sampleArgs: { name: 'Contratto_affitto.pdf', format: 'PDF', size: '1,2 MB' },
-      execute: (args) => {
-        const name = String(args.name ?? '').trim();
-        if (!name) {
-          return { ok: false, message: 'Il nome del file è obbligatorio.' };
-        }
-        const format: DocumentFormat =
-          args.format === 'JPEG' || name.toLowerCase().endsWith('.jpeg') ? 'JPEG' : 'PDF';
-        const size = args.size ? String(args.size) : '1,2 MB';
-        actions.navigateTo('/carica');
-        actions.selectFileForUpload({ name, format, size });
-        return {
-          ok: true,
-          message: `File "${name}" selezionato. In attesa di scelta OCR.`,
-          data: { name, format, size },
-        };
-      },
-    },
-    {
-      name: 'choose_upload_ocr_mode',
-      description:
-        'Avvia la scansione OCR oppure carica senza OCR il documento attualmente selezionato in /carica.',
-      parameters: {
-        type: 'object',
-        properties: {
-          mode: {
-            type: 'string',
-            description: 'Modalità di caricamento.',
-            enum: ['with_ocr', 'without_ocr'],
-          },
-        },
-        required: ['mode'],
-      },
-      sampleArgs: { mode: 'with_ocr' },
-      execute: (args) => {
-        const mode = String(args.mode ?? '');
-        actions.navigateTo('/carica');
-        if (mode === 'with_ocr') {
-          actions.startUploadWithOcr();
-          return { ok: true, message: 'Scansione OCR avviata.' };
-        }
-        if (mode === 'without_ocr') {
-          actions.uploadWithoutOcr();
-          return { ok: true, message: 'Caricamento senza OCR avviato.' };
-        }
-        return { ok: false, message: `Modalità non valida: "${mode}".` };
-      },
-    },
-    {
-      name: 'confirm_ocr_issue',
-      description: 'Conferma la parola proposta dall’OCR per un elemento incerto dato il suo issueId.',
-      parameters: {
-        type: 'object',
-        properties: {
-          issueId: {
-            type: 'string',
-            description: 'ID dell’elemento OCR (es. "ocr-1", "ocr-2").',
-          },
-        },
-        required: ['issueId'],
-      },
-      sampleArgs: { issueId: 'ocr-1' },
-      execute: (args) => {
-        const issueId = String(args.issueId ?? '');
-        const item = getState().ocrIssues.find((i) => i.id === issueId);
-        if (!item) {
-          return { ok: false, message: `Elemento OCR "${issueId}" non trovato.` };
-        }
-        actions.confirmOcrIssue(issueId);
-        return {
-          ok: true,
-          message: `Elemento OCR "${issueId}" confermato come "${item.proposal ?? item.detectedText}".`,
-        };
-      },
-    },
-    {
-      name: 'correct_ocr_issue',
-      description: 'Salva una correzione manuale per un elemento OCR incerto o illeggibile.',
-      parameters: {
-        type: 'object',
-        properties: {
-          issueId: {
-            type: 'string',
-            description: 'ID dell’elemento OCR (es. "ocr-3").',
-          },
-          correctedText: {
-            type: 'string',
-            description: 'Testo corretto da sostituire.',
-          },
-        },
-        required: ['issueId', 'correctedText'],
-      },
-      sampleArgs: { issueId: 'ocr-3', correctedText: 'della locazione' },
-      execute: (args) => {
-        const issueId = String(args.issueId ?? '');
-        const correctedText = String(args.correctedText ?? '').trim();
-        if (!getState().ocrIssues.some((i) => i.id === issueId)) {
-          return { ok: false, message: `Elemento OCR "${issueId}" non trovato.` };
-        }
-        if (!correctedText) {
-          return { ok: false, message: 'Il testo corretto non può essere vuoto.' };
-        }
-        actions.saveOcrManualCorrection(issueId, correctedText);
-        return {
-          ok: true,
-          message: `Elemento OCR "${issueId}" corretto in "${correctedText}".`,
-          data: { issueId, correctedText },
-        };
-      },
-    },
-    {
-      name: 'complete_ocr_upload',
-      description:
-        'Spunta la conferma OCR e completa il caricamento del documento in libreria (richiede che tutti gli elementi OCR siano verificati).',
-      parameters: {
-        type: 'object',
-        properties: {},
-      },
-      sampleArgs: {},
-      execute: () => {
-        const pendingCount = getState().ocrIssues.filter((i) => i.status === 'pending').length;
-        if (pendingCount > 0) {
-          return {
-            ok: false,
-            message: `Impossibile completare: restano ${pendingCount} elementi OCR da verificare.`,
-          };
-        }
-        actions.setOcrConfirmedCheckbox(true);
-        actions.completeOcrUpload();
-        return { ok: true, message: 'Documento OCR verificato e salvato nella libreria.' };
-      },
-    },
-    {
-      name: 'ask_voice_assistant',
-      description: 'Invia una domanda trascritta nella schermata Chat vocale (/voce) e mostra la risposta.',
-      parameters: {
-        type: 'object',
-        properties: {
-          question: {
-            type: 'string',
-            description: 'Domanda vocale dell’utente.',
-          },
-        },
-        required: ['question'],
-      },
-      sampleArgs: {
-        question:
-          "Nella polizza dell'assicurazione della casa in via Verdi, quali danni sono coperti?",
-      },
-      execute: (args) => {
-        const question = String(args.question ?? '').trim();
-        actions.navigateTo('/voce');
-        actions.askVoiceQuestion(question);
-        return {
-          ok: true,
-          message: 'Risposta vocale generata nella schermata /voce.',
-          data: { question },
-        };
-      },
-    },
-    {
-      name: 'toggle_voice_playback',
-      description: 'Avvia o mette in pausa la lettura vocale della risposta nella schermata /voce.',
-      parameters: {
-        type: 'object',
-        properties: {},
-      },
-      sampleArgs: {},
-      execute: () => {
-        actions.navigateTo('/voce');
-        actions.toggleSpeakVoiceAnswer();
-        return { ok: true, message: 'Stato riproduzione audio risposta aggiornato.' };
-      },
-    },
-    {
-      name: 'set_agent_status',
-      description: 'Aggiorna lo stato visivo globale dell’assistente vocale AI.',
-      parameters: {
-        type: 'object',
-        properties: {
-          status: {
-            type: 'string',
-            description: 'Nuovo stato dell’agente.',
-            enum: VALID_AGENT_STATUSES,
-          },
-        },
-        required: ['status'],
-      },
-      sampleArgs: { status: 'listening' },
-      execute: (args) => {
-        const status = String(args.status ?? '') as AgentStatus;
-        if (!VALID_AGENT_STATUSES.includes(status)) {
-          return { ok: false, message: `Stato agente non valido: "${status}".` };
-        }
-        actions.setAgentStatus(status);
-        return { ok: true, message: `Stato agente aggiornato a "${status}".`, data: { status } };
-      },
-    },
-    {
-      name: 'create_folder',
-      description:
-        'Crea una nuova cartella nell’Archivio (nella root o dentro una cartella padre) e naviga in /library.',
-      parameters: {
-        type: 'object',
-        properties: {
-          name: {
-            type: 'string',
-            description: 'Nome della nuova cartella (es. "Bollette 2026").',
-          },
-          parentId: {
-            type: 'string',
-            description: 'ID o nome opzionale della cartella padre (omesso o null per root).',
-            nullable: true,
-          },
-          color: {
-            type: 'string',
-            description: 'Colore hex opzionale (es. "#0f6b52").',
-          },
-        },
-        required: ['name'],
-      },
-      sampleArgs: { name: 'Bollette 2026', parentId: null, color: '#0f6b52' },
-      execute: (args) => {
-        const name = String(args.name ?? '').trim();
-        if (!name) {
-          return { ok: false, message: 'Il nome della cartella è obbligatorio.' };
-        }
-        const state = getState();
-        let parentId: string | null = null;
-        if (args.parentId !== undefined && args.parentId !== null && String(args.parentId).trim() !== '') {
-          const raw = String(args.parentId).trim().toLowerCase();
-          const parent = state.folders.find(
-            (f) => f.id.toLowerCase() === raw || f.name.toLowerCase().includes(raw)
-          );
-          if (!parent) {
-            return { ok: false, message: `Cartella padre "${args.parentId}" non trovata.` };
-          }
-          parentId = parent.id;
-        } else {
-          parentId = state.activeFolderId;
-        }
-        const color = args.color ? String(args.color) : undefined;
-        const created = actions.createFolder(name, parentId, color);
-        actions.navigateTo('/library');
-        return {
-          ok: true,
-          message: `Cartella "${created.name}" creata nell’Archivio.`,
-          data: created,
-        };
-      },
-    },
-    {
-      name: 'move_archive_item',
-      description:
-        'Sposta un documento o una cartella dentro un’altra cartella di destinazione (o nella root dell’Archivio pasando targetFolderId null/vuoto).',
-      parameters: {
-        type: 'object',
-        properties: {
-          itemType: {
-            type: 'string',
-            description: 'Tipo di elemento da spostare.',
-            enum: ['document', 'folder'],
-          },
-          itemId: {
-            type: 'string',
-            description: 'ID o parte del nome del documento o della cartella da spostare.',
-          },
-          targetFolderId: {
-            type: 'string',
-            description: 'ID o nome della cartella di destinazione, oppure null/"" per la root.',
-            nullable: true,
-          },
-        },
-        required: ['itemType', 'itemId'],
-      },
-      sampleArgs: {
-        itemType: 'document',
-        itemId: 'doc-contratto-locazione',
-        targetFolderId: 'folder-affitto',
-      },
+      sampleArgs: { eventId: 'ev-1', startTime: '11:00', endTime: '12:00' },
       execute: (args) => {
         const state = getState();
-        const itemType = String(args.itemType ?? '') as 'document' | 'folder';
-        const rawItem = String(args.itemId ?? '').trim().toLowerCase();
+        const existing = findEventByIdOrTitle(state.events, args.eventId);
+        if (!existing) return failResult(`Evento "${String(args.eventId ?? '')}" non trovato.`);
+        const nested =
+          args.updates && typeof args.updates === 'object'
+            ? (args.updates as Record<string, unknown>)
+            : args;
 
-        let targetFolderId: string | null = null;
-        if (
-          args.targetFolderId !== undefined &&
-          args.targetFolderId !== null &&
-          String(args.targetFolderId).trim() !== '' &&
-          String(args.targetFolderId).trim().toLowerCase() !== 'root' &&
-          String(args.targetFolderId).trim().toLowerCase() !== 'archivio'
-        ) {
-          const rawTarget = String(args.targetFolderId).trim().toLowerCase();
-          const target = state.folders.find(
-            (f) => f.id.toLowerCase() === rawTarget || f.name.toLowerCase().includes(rawTarget)
-          );
-          if (!target) {
-            return {
-              ok: false,
-              message: `Cartella di destinazione "${args.targetFolderId}" non trovata.`,
-            };
-          }
-          targetFolderId = target.id;
-        }
+        const nextTitle = nested.title ? String(nested.title).trim() : existing.title;
+        const nextDate = nested.date ? String(nested.date).trim() : existing.date;
+        const nextStart =
+          'startTime' in nested
+            ? nested.startTime
+              ? String(nested.startTime).trim()
+              : undefined
+            : existing.startTime;
+        const nextEnd =
+          'endTime' in nested
+            ? nested.endTime
+              ? String(nested.endTime).trim()
+              : undefined
+            : existing.endTime;
 
-        if (itemType === 'document') {
-          const doc = state.documents.find(
-            (d) => d.id.toLowerCase() === rawItem || d.name.toLowerCase().includes(rawItem)
-          );
-          if (!doc) {
-            return { ok: false, message: `Documento "${args.itemId}" non trovato.` };
-          }
-          actions.moveDocument(doc.id, targetFolderId);
-          actions.navigateTo('/library');
-          return {
-            ok: true,
-            message: `Documento "${doc.name}" spostato.`,
-            data: { docId: doc.id, targetFolderId },
-          };
-        }
+        actions.updateCalendarEvent(existing.id, {
+          title: nextTitle,
+          date: nextDate,
+          isAllDay: !nextStart,
+          startTime: nextStart,
+          endTime: nextEnd,
+          description:
+            'description' in nested
+              ? nested.description
+                ? String(nested.description).trim()
+                : undefined
+              : existing.description,
+          location:
+            'location' in nested
+              ? nested.location
+                ? String(nested.location).trim()
+                : undefined
+              : existing.location,
+          color: nested.color ? String(nested.color).trim() : existing.color,
+          attachments: existing.attachments,
+          reminder: existing.reminder,
+          type: !nextStart ? 'scadenza' : 'appuntamento',
+        });
+        actions.persistNow();
 
-        if (itemType === 'folder') {
-          const folder = state.folders.find(
-            (f) => f.id.toLowerCase() === rawItem || f.name.toLowerCase().includes(rawItem)
-          );
-          if (!folder) {
-            return { ok: false, message: `Cartella "${args.itemId}" non trovata.` };
+        return okResult(
+          `Evento "${nextTitle}" aggiornato per il ${nextDate}.`,
+          { id: existing.id, title: nextTitle, date: nextDate },
+          {
+            label: 'Mostra nel Calendario',
+            type: 'calendar',
+            eventId: existing.id,
+            date: nextDate,
           }
-          const moved = actions.moveFolder(folder.id, targetFolderId);
-          if (!moved) {
-            return {
-              ok: false,
-              message: 'Impossibile spostare una cartella dentro sé stessa o una sua sottocartella.',
-            };
-          }
-          actions.navigateTo('/library');
-          return {
-            ok: true,
-            message: `Cartella "${folder.name}" spostata.`,
-            data: { folderId: folder.id, targetFolderId },
-          };
-        }
-
-        return { ok: false, message: `itemType non valido: "${itemType}".` };
-      },
-    },
-    {
-      name: 'sort_archive',
-      description:
-        'Ordina i documenti nell’Archivio per data di archiviazione (archivedAt), data di scadenza (expirationDate) o nome (name) in ordine crescente o decrescente.',
-      parameters: {
-        type: 'object',
-        properties: {
-          sortBy: {
-            type: 'string',
-            description: 'Criterio di ordinamento.',
-            enum: ['archivedAt', 'expirationDate', 'name'],
-          },
-          order: {
-            type: 'string',
-            description: 'Direzione dell’ordinamento (asc o desc).',
-            enum: ['asc', 'desc'],
-          },
-        },
-        required: ['sortBy'],
-      },
-      sampleArgs: { sortBy: 'expirationDate', order: 'asc' },
-      execute: (args) => {
-        const sortBy = String(args.sortBy ?? '') as ArchiveSortBy;
-        if (!['archivedAt', 'expirationDate', 'name'].includes(sortBy)) {
-          return { ok: false, message: `Criterio di ordinamento non valido: "${sortBy}".` };
-        }
-        const order = args.order
-          ? (String(args.order) as ArchiveSortOrder)
-          : sortBy === 'name' || sortBy === 'expirationDate'
-            ? 'asc'
-            : 'desc';
-        actions.setArchiveSort(sortBy, order);
-        actions.navigateTo('/library');
-        return {
-          ok: true,
-          message: `Archivio ordinato per ${sortBy} (${order}).`,
-          data: { sortBy, order },
-        };
-      },
-    },
-    {
-      name: 'share_document',
-      description: 'Apre la modale di condivisione per un documento dell’Archivio.',
-      parameters: {
-        type: 'object',
-        properties: {
-          documentId: {
-            type: 'string',
-            description: 'ID o nome parziale del documento da condividere.',
-          },
-        },
-        required: ['documentId'],
-      },
-      sampleArgs: { documentId: 'doc-contratto-locazione' },
-      execute: (args) => {
-        const raw = String(args.documentId ?? '').trim().toLowerCase();
-        const doc = getState().documents.find(
-          (d) => d.id.toLowerCase() === raw || d.name.toLowerCase().includes(raw)
         );
-        if (!doc) {
-          return { ok: false, message: `Documento "${args.documentId}" non trovato.` };
-        }
-        actions.openShareModal([doc.id]);
-        return {
-          ok: true,
-          message: `Modale di condivisione aperta per "${doc.name}".`,
-          data: { docId: doc.id, name: doc.name },
-        };
       },
     },
     {
-      name: 'print_document',
-      description: 'Avvia la stampa di un documento dell’Archivio tramite finestra di stampa del browser.',
+      name: 'delete_calendar_event',
+      description: 'Elimina un evento dal Calendario (con Undo disponibile).',
       parameters: {
         type: 'object',
         properties: {
-          documentId: {
+          eventId: {
             type: 'string',
-            description: 'ID o nome parziale del documento da stampare.',
+            description: 'ID (o titolo) dell’evento da eliminare.',
           },
         },
-        required: ['documentId'],
+        required: ['eventId'],
       },
-      sampleArgs: { documentId: 'doc-contratto-locazione' },
+      sampleArgs: { eventId: 'ev-1' },
       execute: (args) => {
-        const raw = String(args.documentId ?? '').trim().toLowerCase();
-        const doc = getState().documents.find(
-          (d) => d.id.toLowerCase() === raw || d.name.toLowerCase().includes(raw)
+        const state = getState();
+        const existing = findEventByIdOrTitle(state.events, args.eventId);
+        if (!existing) return failResult(`Evento "${String(args.eventId ?? '')}" non trovato.`);
+        actions.deleteCalendarEvent(existing.id);
+        actions.persistNow();
+        return okResult(
+          `Evento "${existing.title}" (${existing.date}) eliminato dal Calendario.`,
+          { id: existing.id, title: existing.title },
+          {
+            label: 'Mostra nel Calendario',
+            type: 'calendar',
+          }
         );
-        if (!doc) {
-          return { ok: false, message: `Documento "${args.documentId}" non trovato.` };
-        }
-        actions.triggerPrintDocument(doc.id);
-        return {
-          ok: true,
-          message: `Stampa avviata per "${doc.name}".`,
-          data: { docId: doc.id, name: doc.name },
-        };
-      },
-    },
-    {
-      name: 'create_document_note',
-      description:
-        'Salva un nuovo riepilogo o nota testuale generata dall’assistente come documento .txt direttamente nell’Archivio.',
-      parameters: {
-        type: 'object',
-        properties: {
-          name: {
-            type: 'string',
-            description: 'Nome del file nota (es. "Riepilogo_contratto.txt").',
-          },
-          content: {
-            type: 'string',
-            description: 'Testo completo della nota o del riepilogo da salvare.',
-          },
-        },
-        required: ['name', 'content'],
-      },
-      sampleArgs: {
-        name: 'Riepilogo_contratto.txt',
-        content: 'Contratto di locazione 4+4: preavviso 6 mesi, spese condominiali ordinarie 120 EUR/mese.',
-      },
-      execute: (args) => {
-        const name = String(args.name ?? '').trim() || `Nota_House_${Date.now()}.txt`;
-        const content = String(args.content ?? '').trim();
-        if (!content) {
-          return { ok: false, message: 'Il contenuto della nota non può essere vuoto.' };
-        }
-        const created = actions.createDocumentNote(name, content);
-        return {
-          ok: true,
-          message: `Documento "${created.name}" salvato nell’Archivio.`,
-          data: { id: created.id, name: created.name },
-        };
       },
     },
   ];

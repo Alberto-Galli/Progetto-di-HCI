@@ -83,6 +83,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
     toggleChatSource,
     saveChatSourceToArchive,
     openDocumentModal,
+    openActionLinkInNewTab,
     navigateTo,
     goBack,
     showToast,
@@ -239,10 +240,56 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
         </div>
       </div>
 
-      {/* Center Conversation + Optional Right Source Sidebar */}
-      <div className="flex-1 flex min-h-0 relative">
-        <div ref={scrollRef} className="flex-1 overflow-y-auto prompt-textarea-scroll px-6 pb-28 pt-4">
-          <div className="max-w-[750px] mx-auto space-y-7">
+      {/* Center Conversation (permanently centered to viewport) + Out-of-Flow Right Sources Panel */}
+      <div className="flex-1 min-h-0 relative">
+        <div
+          ref={scrollRef}
+          className="w-full h-full overflow-y-auto prompt-textarea-scroll px-6 pb-28 pt-4"
+        >
+          <div className="max-w-[740px] mx-auto space-y-7">
+            {/* Compact inline Sources bar on narrow viewports (<1280px) so it never overlaps the centered chat */}
+            {currentSources.length > 0 && (
+              <div className="xl:hidden bg-[#f7f7f7] rounded-[16px] p-2.5 border border-[#ecefef] space-y-2">
+                <span className="block text-[13px] font-semibold text-[#141414] px-1">
+                  Sources ({currentSources.length})
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {currentSources.map((source) => {
+                    const targetDocId = source.docId ?? source.id;
+                    const isInArchive =
+                      source.isInArchive || documents.some((d) => d.id === targetDocId);
+                    return (
+                      <div
+                        key={`compact-${source.id}`}
+                        className="inline-flex items-center gap-1.5 bg-[#e9eceb] rounded-[10px] px-2.5 py-1.5 max-w-[240px]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => openDocumentModal(targetDocId)}
+                          className="flex items-center gap-1.5 min-w-0 cursor-pointer text-left"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-[#d13b3b] shrink-0" />
+                          <span className="text-[12px] font-medium text-[#141414] truncate">
+                            {source.name}
+                          </span>
+                        </button>
+                        {!isInArchive && (
+                          <button
+                            type="button"
+                            onClick={() => setSourcePendingArchive(source)}
+                            className="w-5 h-5 rounded-full bg-white hover:bg-[#0f6b52] text-[#0f6b52] hover:text-white border border-[#cde0d7] flex items-center justify-center shrink-0 cursor-pointer"
+                            title="Salva in Archivio"
+                            aria-label={`Salva ${source.name} in Archivio`}
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             {/* Clean empty state for a brand new chat */}
             {messages.length === 0 && !isChatProcessing && (
               <div className="py-16 flex flex-col items-center text-center space-y-5">
@@ -361,44 +408,35 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
                       )}
                     </div>
 
-                    {/* Executed Client Tool Actions Pills (from unified text+voice tool calling) */}
+                    {/* Executed Client Tool Actions Pills (silent execution in chat) */}
                     {msg.executedActions && msg.executedActions.length > 0 && (
                       <div className="flex flex-wrap gap-2 pt-1">
                         {msg.executedActions.map((act, idx) => (
                           <div
                             key={`${msg.id}-act-${idx}`}
-                            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#def0e5]/75 border border-[#28b28d]/30 text-[12.5px] text-[#0f6b52] font-medium"
+                            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#edf5f1] border border-[#cde3d8] text-[12.5px] text-[#0f6b52] font-medium"
                           >
                             <Check className="w-3.5 h-3.5 shrink-0" />
                             <span>{act.summary}</span>
-                            {act.ctaType === 'calendar' && (
-                              <button
-                                type="button"
-                                onClick={() => navigateTo('/calendario', 'Calendario', 'calendar')}
-                                className="font-semibold underline hover:text-[#094a38] cursor-pointer ml-1"
-                              >
-                                Apri calendario →
-                              </button>
-                            )}
-                            {act.ctaType === 'doc' && act.docId && (
-                              <button
-                                type="button"
-                                onClick={() => openDocumentModal(act.docId!)}
-                                className="font-semibold underline hover:text-[#094a38] cursor-pointer ml-1"
-                              >
-                                Apri documento →
-                              </button>
-                            )}
-                            {act.ctaType === 'library' && (
-                              <button
-                                type="button"
-                                onClick={() => navigateTo('/library', 'Library', 'library')}
-                                className="font-semibold underline hover:text-[#094a38] cursor-pointer ml-1"
-                              >
-                                Apri archivio →
-                              </button>
-                            )}
                           </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* "Mostra" Buttons: open target section/item in a NEW internal prototype tab, keeping chat intact */}
+                    {msg.actionLinks && msg.actionLinks.length > 0 && !msg.isStreaming && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {msg.actionLinks.map((link, idx) => (
+                          <button
+                            key={`${link.type}-${link.eventId ?? link.docId ?? link.folderId ?? idx}`}
+                            type="button"
+                            onClick={() => openActionLinkInNewTab(link)}
+                            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13px] font-semibold shadow-xs transition-colors cursor-pointer"
+                            title={`${link.label} (apre in una nuova scheda dell’app)`}
+                          >
+                            <span>{link.label || 'Mostra'}</span>
+                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                          </button>
                         ))}
                       </div>
                     )}
@@ -523,10 +561,10 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
           </div>
         </div>
 
-        {/* Right Source Sidebar: accumulates all documents attached in this conversation */}
+        {/* Out-of-Flow Right Sources Sidebar on Desktop (0px horizontal shift on center chat & PromptBar) */}
         {currentSources.length > 0 && (
-          <aside className="hidden lg:block w-[310px] shrink-0 pr-5 pt-4">
-            <div className="bg-[#f7f7f7] rounded-[16px] p-2.5 space-y-2 border border-[#ecefef]">
+          <aside className="hidden xl:block absolute right-4 top-4 z-20 w-[236px] 2xl:w-[276px] max-h-[calc(100%-116px)] overflow-y-auto prompt-textarea-scroll">
+            <div className="bg-[#f7f7f7]/95 backdrop-blur-xs rounded-[16px] p-2.5 space-y-2 border border-[#ecefef] shadow-[0_4px_18px_rgba(0,0,0,0.04)]">
               <div className="flex items-center justify-between px-1.5 py-0.5">
                 <span className="text-[14.5px] font-semibold text-[#141414]">
                   Sources ({currentSources.length})

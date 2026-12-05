@@ -494,7 +494,7 @@ export const CalendarPage: React.FC = () => {
                   isAllDay: false,
                 })
               }
-              className="inline-flex items-center gap-1.5 h-9 px-5 rounded-full bg-[#13a10e] hover:bg-[#0f8a0b] text-[14px] font-semibold text-white shadow-sm transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-5 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-[14px] font-semibold text-white shadow-sm transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               Nuovo evento

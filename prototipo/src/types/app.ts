@@ -32,6 +32,7 @@ export interface DocumentItem {
   fileUrl?: string;
   mimeType?: string;
   category?: string;
+  iconType?: 'contract' | 'identity' | 'generic';
   expiryDate?: string | null;
   summary?: string;
   extractedText?: string;
@@ -141,6 +142,15 @@ export interface ChatHistoryEntry {
   sources: ChatSourceItem[];
 }
 
+export interface ActionLink {
+  label: string;
+  type: 'calendar' | 'archive' | 'document';
+  eventId?: string;
+  date?: string; // YYYY-MM-DD
+  folderId?: string | null;
+  docId?: string;
+}
+
 export interface ExecutedActionPill {
   summary: string;
   ctaType?: 'calendar' | 'doc' | 'library';
@@ -164,6 +174,7 @@ export interface ChatMessage {
   timestamp: string;
   sourceBadge?: string;
   executedActions?: ExecutedActionPill[];
+  actionLinks?: ActionLink[];
   webCitations?: WebCitation[];
   searchQueries?: string[];
   modality?: 'text' | 'voice';
@@ -271,8 +282,10 @@ export interface LiveEventLogEntry {
 
 export interface ToolExecutionResult {
   ok: boolean;
+  success?: boolean;
   message: string;
   data?: unknown;
+  actionLink?: ActionLink;
 }
 
 export interface JsonSchemaProperty {
@@ -280,6 +293,10 @@ export interface JsonSchemaProperty {
   description: string;
   enum?: string[];
   nullable?: boolean;
+  items?: {
+    type: 'string' | 'number' | 'boolean' | 'object';
+  };
+  properties?: Record<string, JsonSchemaProperty>;
 }
 
 export interface ToolParametersSchema {

@@ -98,45 +98,36 @@ Restituisce un oggetto JSON compatto e serializzabile (`AgentContextSnapshot`) c
 - `visibleItems` (liste sintetiche con `id` e `title`/`name` di documenti, cartelle, eventi e issue OCR)
 
 ### Registro Client Tools — `src/agent/tools.ts`
-Ogni tool rispetta il contratto `AgentToolDefinition` (`name`, `description`, `parameters`, `sampleArgs`, `execute`) e restituisce sempre `{ ok: boolean; message: string; data?: unknown }`.
+Ogni tool rispetta il contratto `AgentToolDefinition` (`name`, `description`, `parameters`, `sampleArgs`, `execute`) e restituisce sempre `{ ok: boolean; success: boolean; message: string; data?: unknown; actionLink?: ActionLink }`. Tutti i tool operano **silenziosamente in background** senza mai uscire dalla chat e persistono immediatamente su `localStorage` (`homedoc_shared_state_v1`, con sincronizzazione cross-tab tramite evento `storage`), allegando un `actionLink` per il pulsante **"Mostra"** in nuova scheda.
 
 | Tool Name | Parametri principali | Descrizione |
 | :--- | :--- | :--- |
-| `get_current_screen_info` | *(nessuno)* | Restituisce lo snapshot dettagliato di dove si trova l’utente e cosa è mostrato a schermo |
-| `get_calendar_events` | `date?` (`YYYY-MM-DD`), `range?` (`today` \| `tomorrow` \| `week` \| `all`) | Legge gli eventi e le scadenze dal Calendario (default: oggi) |
-| `open_last_uploaded_document` | *(nessuno)* | Apre nella modale di anteprima l’ultimo documento caricato via drag & drop / PC |
-| `get_document_summary` | `documentId?` (ID, nome o `"latest"`) | Legge titolo, categoria, scadenza, riassunto e testo estratto di un documento |
-| `navigate_to_page` | `path` (enum rotte) | Naviga verso una schermata aggiornando la scheda attiva |
-| `open_new_tab` | `route?` (default `"/"`) | Apre una nuova scheda (default Home) e la seleziona come attiva |
-| `switch_tab` | `tabId` (ID o titolo) | Passa a una scheda già aperta nella tab bar |
-| `close_tab` | `tabId?` (default attiva) | Chiude una scheda (o la scheda attiva se omesso) |
-| `search_documents` | `query` | Imposta la ricerca in Libreria e apre `/library` |
-| `filter_documents_by_folder` | `folderId` (nullable) | Filtra la Libreria per cartella o azzera il filtro |
-| `open_document` | `documentId` | Apre la modale di anteprima di un documento (per ID o nome parziale) |
-| `close_document` | *(nessuno)* | Chiude la modale di anteprima documento |
-| `toggle_favorite_document` | `documentId` | Aggiunge o rimuove un documento dai Preferiti |
-| `send_chat_message` | `flowId`, `text` | Invia una domanda in un percorso chat AI e apre quella schermata |
-| `toggle_source_document` | `flowId`, `documentId` | Attiva/disattiva un documento nella sidebar `Source` |
-| `upload_corrected_subentro` | *(nessuno)* | Carica `Allegati_Luca_Bianchi_CORRETTI.pdf` e avvia la riverifica |
-| `change_calendar_month` | `direction` (`previous` \| `next` \| `today`) | Cambia mese nel Calendario o torna a Oggi |
-| `change_calendar_view` | `view` (`week` \| `month`) | Cambia la vista del Calendario tra Settimana e Mese |
-| `open_new_event_modal` | `type?`, `date?` | Apre la modale Nuovo evento (Appuntamento o Scadenza) |
-| `create_calendar_event` | `title`, `date`, `type`, `time?`, `location?`, `linkedPractice?`, `reminder?` | Crea direttamente un nuovo evento nel Calendario |
-| `delete_calendar_event` | `eventId` | Elimina un evento dal Calendario |
-| `select_upload_file` | `name`, `format?`, `size?` | Seleziona un file in `/carica` e passa allo step scelta OCR |
-| `choose_upload_ocr_mode` | `mode` (`with_ocr` \| `without_ocr`) | Avvia la scansione OCR o il caricamento diretto senza OCR |
-| `confirm_ocr_issue` | `issueId` | Conferma la parola proposta dall’OCR per un elemento incerto |
-| `correct_ocr_issue` | `issueId`, `correctedText` | Salva una correzione manuale per un elemento OCR |
-| `complete_ocr_upload` | *(nessuno)* | Conferma il checkbox e completa il caricamento OCR in libreria |
-| `ask_voice_assistant` | `question` | Invia una domanda vocale alla vista `/voce` |
-| `toggle_voice_playback` | *(nessuno)* | Avvia o mette in pausa la lettura audio della risposta in `/voce` |
-| `set_agent_status` | `status` (`idle` \| `listening` \| `thinking` \| `acting` \| `speaking`) | Aggiorna lo stato visivo dell’agente |
-| `create_folder` | `name`, `parentId?`, `color?` | Crea una nuova cartella nell’Archivio (root o sottocartella) |
-| `move_archive_item` | `itemType` (`document` \| `folder`), `itemId`, `targetFolderId?` | Sposta un documento o una cartella in un’altra cartella (con protezione anti-ciclo) |
-| `sort_archive` | `sortBy` (`archivedAt` \| `expirationDate` \| `name`), `order?` (`asc` \| `desc`) | Ordina l’Archivio mantenendo le cartelle prima dei documenti e scadenze nulle in fondo |
-| `share_document` | `documentId` | Apre la modale di condivisione per un documento |
-| `print_document` | `documentId` | Avvia la stampa di un documento tramite finestra di stampa del browser |
-| `create_document_note` | `name`, `content` | Salva un riepilogo o nota testuale generata dall’AI come documento `.txt` nell’Archivio |
+| `get_current_screen_info` | *(nessuno)* | Restituisce lo snapshot completo dello stato attuale (data/ora, cartelle, documenti, calendario, sources chat) |
+| `create_folder` | `name`, `parentFolderId?`, `color?` | Crea una nuova cartella nell’Archivio (root o sottocartella) |
+| `rename_folder` | `folderId`, `newName` | Rinomina una cartella esistente |
+| `move_folder` | `folderId`, `targetParentFolderId?` | Sposta una cartella (con protezione anti-ciclo) |
+| `delete_folder` | `folderId` | Elimina ricorsivamente la cartella e il suo contenuto (con Undo) |
+| `search_documents` | `query` | Cerca documenti in tutto l’Archivio per titolo, contenuto, categoria o metadati |
+| `read_document_details` | `docId` | Legge testo estratto completo, metadati, scadenza, preferito e AI Overview attuale |
+| `move_documents` | `docIds[]`, `targetFolderId?` | Sposta uno o più documenti in un’altra cartella o nella root `Archivio` |
+| `rename_document` | `docId`, `newTitle` | Rinomina un documento |
+| `update_document_metadata` | `docId`, `expirationDate?`, `category?`, `iconType?`, `issueDate?` | Aggiorna metadati del documento (`contract` \| `identity` \| `generic`, scadenza, categoria) |
+| `toggle_favorite_document` | `docId`, `isFavorite?` | Aggiunge o rimuove la stella Preferiti dal documento |
+| `delete_documents` | `docIds[]` | Elimina uno o più documenti (con Undo) |
+| `update_document_overview` | `docId`, `newOverview` | Riscrive/aggiorna l’AI Overview del documento su richiesta dell’utente |
+| `add_chat_sources` | `docIds[]` | Aggiunge uno o più documenti dell’Archivio al pannello laterale destro `Sources` della chat attiva |
+| `list_calendar_events` | `fromDate?`, `toDate?`, `query?` | Legge e filtra gli eventi in programma nel Calendario |
+| `create_calendar_event` | `title`, `date`, `startTime?`, `endTime?`, `description?`, `location?`, `color?`, `linkedDocIds?` | Crea un nuovo evento o scadenza nel Calendario |
+| `update_calendar_event` | `eventId`, `title?`, `date?`, `startTime?`, `endTime?`, `description?`, `location?`, `color?` | Modifica qualsiasi campo di un evento esistente |
+| `delete_calendar_event` | `eventId` | Elimina un evento dal Calendario (con Undo) |
+
+### Pulsante "Mostra" in nuova scheda interna del prototipo
+Le risposte dell’AI che eseguono azioni sull’app includono il pulsante **"Mostra"** che chiama `openActionLinkInNewTab(link)` in `AppStateContext`:
+- Mantiene aperta e intatta la scheda corrente della Chat nella `ChromeTabBar` interna.
+- Crea e attiva una nuova scheda interna direttamente sul punto di destinazione:
+  - `type: 'calendar'` → nuova scheda **Calendario** sulla data dell’evento, aprendo subito la modale dell’evento se presente.
+  - `type: 'archive'` → nuova scheda **Archivio** già posizionata dentro `folderId` (o root).
+  - `type: 'document'` → nuova scheda **Archivio** nella cartella del documento con il pannello dettaglio già aperto (mostrando subito l’AI Overview aggiornata).
 
 ---
 
@@ -144,7 +135,7 @@ Ogni tool rispetta il contratto `AgentToolDefinition` (`name`, `description`, `p
 
 ### Architettura vocale e Text-to-Speech
 1. **`VoiceAgentProvider` (`src/context/VoiceAgentContext.tsx`)**: avvolge l’intera app in `App.tsx` ed espone un unico stato globale: `agentStatus`, `isConnected`, `isSpeaking`, `isTtsSpeaking`, `ttsSourceId`, `micVolume` (`0..1` calcolato in tempo reale con `AnalyserNode` in `AudioManager`), `liveTranscript` (`user`, `assistant`, `actionLabel`), `startVoiceSession()`, `stopVoiceSession()`, `toggleVoiceSession()`, `interruptAgent()`, `speakText()`, `stopSpeaking()` e `sendPromptToVoice()`.
-2. **Text-to-Speech italiano (`src/agent/ttsManager.ts`)**: usa `window.speechSynthesis` selezionando automaticamente la migliore voce `it-IT` (preferendo voci Google/Natural su Chrome). Garantisce **esclusione reciproca** con la coda audio Live API: avviare il TTS ferma subito la Live API e viceversa; dire `"House"` o cliccare Stop cancella entrambi. Funge anche da **fallback automatico** (insieme alla Web Speech Recognition locale) se la Live API non è raggiungibile o manca la API key.
+2. **Text-to-Speech italiano femminile uniforme (`src/agent/ttsManager.ts`)**: `getConsistentFemaleItalianVoice()` seleziona e blocca in cache una sola voce femminile `it-IT` (con priorità esplicita ed esclusione delle voci maschili, gestendo `voiceschanged`) con `FIXED_TTS_RATE` e `FIXED_TTS_PITCH` costanti, e condivide `GEMINI_LIVE_FEMALE_VOICE_NAME` (`Aoede`) con la Live API. Garantisce **esclusione reciproca** con la coda audio Live API e funge da **fallback automatico** se la Live API non è raggiungibile.
 3. **Feedback HCI (`VoiceCaptionsOverlay.tsx`)**: sostituisce il vecchio badge flottante ridondante con una barra sottotitoli live non invasiva (attivabile/nascondibile), micro-barre animate dal `micVolume` reale, etichette trasparenti di stato/azione (`Sto ordinando l'archivio...`, `Dì «House» o clicca per fermare`) e chip contestuali cliccabili per la schermata corrente.
 4. **Gating microfono, Stop-word `"House"` e politica solo Italiano**: invariati — `ActivityHandling.NO_INTERRUPTION`, gating PCM lato client mentre parla, interruzione solo con `"House"` o clic manuale, risposta sempre ed esclusivamente in italiano.
 5. **Agente Testuale Unificato (`src/agent/textAgent.ts` + `api/chat.ts`)**: integrato nella stessa architettura Single Source of Truth:

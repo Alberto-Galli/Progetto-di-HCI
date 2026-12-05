@@ -4,8 +4,12 @@ import type { DocumentItem } from '../types/app';
 export type DocumentVisualKind = 'legal' | 'identity' | 'generic';
 
 export function classifyDocumentVisualKind(
-  doc: Pick<DocumentItem, 'name' | 'category' | 'property' | 'excerptTitle' | 'tags'>
+  doc: Pick<DocumentItem, 'name' | 'category' | 'property' | 'excerptTitle' | 'tags' | 'iconType'>
 ): DocumentVisualKind {
+  if (doc.iconType === 'contract') return 'legal';
+  if (doc.iconType === 'identity') return 'identity';
+  if (doc.iconType === 'generic') return 'generic';
+
   const haystack = [
     doc.name,
     doc.category ?? '',
@@ -49,7 +53,7 @@ export function classifyDocumentVisualKind(
 }
 
 interface DocumentTypeIconProps {
-  doc: Pick<DocumentItem, 'name' | 'category' | 'property' | 'excerptTitle' | 'tags'>;
+  doc: Pick<DocumentItem, 'name' | 'category' | 'property' | 'excerptTitle' | 'tags' | 'iconType'>;
   size?: 'sm' | 'md' | 'lg';
 }
 

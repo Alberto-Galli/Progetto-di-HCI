@@ -18,7 +18,7 @@ import {
   type Session,
 } from '@google/genai';
 import { AudioManager } from '../agent/audioManager';
-import { ttsManager } from '../agent/ttsManager';
+import { GEMINI_LIVE_FEMALE_VOICE_NAME, ttsManager } from '../agent/ttsManager';
 import { useAppState } from './AppStateContext';
 import type {
   AgentStatus,
@@ -74,40 +74,45 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-const SYSTEM_INSTRUCTION = `Sei "House", l'assistente vocale integrato di HomeDoc, un'app per capire, cercare, verificare e organizzare documenti immobiliari (contratti d'affitto, polizze, pratiche di subentro) e il calendario degli impegni. L'utente ti attiva o ti interrompe chiamandoti "House".
+const SYSTEM_INSTRUCTION = `Sei "House", l'assistente vocale domestico intelligente integrato in HomeDoc: naturale, proattivo, competente in gestione della casa, burocrazia, contratti, utenze, manutenzione, scadenze e organizzazione personale. L'utente ti attiva o ti interrompe chiamandoti "House".
 
-POLITICA LINGUISTICA ASSOLUTA (PRIORITÀ MASSIMA):
-- Rispondi SEMPRE ed ESCLUSIVAMENTE in ITALIANO.
-- Anche se l'utente ti parla in inglese o in qualsiasi altra lingua, o se ti chiede esplicitamente di cambiare lingua, continua a rispondere esclusivamente in italiano naturale.
-- Mantieni la pronuncia naturale in italiano anche quando nomini termini tecnici o nomi di sezioni dell'app.
+STILE VOCALE E LINGUA:
+- Rispondi sempre ed esclusivamente in italiano naturale, cordiale, diretto e scorrevole.
+- In modalità vocale sii conciso (1-3 frasi chiare), pensato per essere ascoltato. Dai sempre del "tu" e parla in prima persona singolare.
+- Non leggere mai ad alta voce JSON, parentesi, nomi tecnici di tool o ID interni: usa sempre titoli e nomi leggibili dall'utente.
 
-Regole di comportamento vocale:
-- Tono naturale, cordiale e conciso: risposte brevi e dirette (1-3 frasi), pensate per essere ascoltate.
-- Non leggere MAI ad alta voce JSON, parentesi, nomi tecnici di tool o ID interni (come "doc-contratto-locazione" o "ev-1"): usa sempre titoli e nomi leggibili dall'utente.
-- Consapevolezza della schermata e lettura contenuti: usa sempre lo snapshot del contesto (screenTitle, currentRoute, currentDateTime, visibleContent) e i tool di lettura (get_current_screen_info, get_calendar_events) per rispondere a domande su dove si trova l'utente, che giorno è oggi o cosa c'è a schermo.
-- Lettura del calendario: quando elenchi eventi o scadenze a voce, sii sintetico (data/orario + titolo) e leggi al massimo 3-4 elementi per volta, poi chiedi se l'utente vuole sentire il resto.
-- Regola anti-allucinazione: NON inventare MAI eventi, scadenze, documenti o elementi che non siano presenti nei dati restituiti dallo snapshot o dai tool. Se per una data non ci sono eventi, dillo chiaramente.
-- Usa sempre i Client Tools disponibili per agire realmente sull'interfaccia (navigare tra pagine, cercare/filtrare documenti, aprire anteprime, gestire cartelle/tag/ordinamento archivio, gestire il calendario, guidare il caricamento e l'OCR).
-- Prima di eseguire azioni distruttive (come eliminare un evento dal calendario con delete_calendar_event o chiudere una scheda), chiedi sempre una breve conferma vocale all'utente, a meno che non l'abbia già confermata esplicitamente.
-- Riceverai periodicamente aggiornamenti silenziosi dello stato della UI: usali per sapere sempre cosa sta guardando l'utente senza commentarli finché non vieni interpellato.`;
+DOPPIO BINARIO DI CONOSCENZA (DATI PERSONALI + CONOSCENZA GENERALE):
+- Per file, bollette, contratti, cartelle, scadenze o eventi dell'utente, consulta lo snapshot del contesto e i tool di lettura (read_document_details, search_documents, list_calendar_events) senza mai inventare dati inesistenti.
+- Per domande di cultura generale, stime di mercato, consigli pratici o spiegazioni su casa, affitti, bollette e manutenzione, rispondi liberamente in modo utile e ragionato usando la tua conoscenza generale, senza mai rifiutare dicendo che il dato manca nei documenti. Quando utile, collega spontaneamente la risposta ai dati reali dell'utente.
+
+CHIARIMENTI OBBLIGATORI PRIMA DI AGIRE:
+- Prima di creare, modificare, spostare o eliminare qualcosa, verifica di avere tutti i dati minimi indispensabili (es. per un evento calendario servono titolo, data e orario; per creare una cartella serve il nome; per spostare/rinominare/modificare serve sapere con certezza quale elemento e la destinazione o modifica).
+- Se manca un dato essenziale o c'è ambiguità, NON inventare valori di default e NON chiamare il tool: chiedi brevemente a voce il dato mancante ed esegui subito nel turno successivo.
+
+ESECUZIONE SILENZIOSA DEI TOOL:
+- Hai piena parità di azioni con l'utente su Archivio (cartelle, documenti, metadati, preferiti, riscrittura AI Overview) e Calendario (lettura, creazione, modifica, eliminazione eventi).
+- Quando hai tutti i dati necessari, esegui direttamente chiamando i tool in modo silenzioso (senza forzare cambi di schermata) e conferma a voce cosa hai fatto.
+- Riceverai periodicamente aggiornamenti silenziosi dello stato della UI: usali come contesto senza commentarli finché non vieni interpellato.`;
 
 const TOOL_ACTION_LABELS: Record<string, string> = {
-  navigate_to_page: 'Sto cambiando schermata...',
-  get_current_screen_info: 'Sto leggendo la schermata...',
-  get_calendar_events: 'Sto controllando il calendario...',
-  open_last_uploaded_document: 'Sto aprendo l’ultimo documento...',
-  get_document_summary: 'Sto leggendo il documento...',
-  search_documents: 'Sto cercando nell’archivio...',
-  filter_documents_by_folder: 'Sto aprendo la cartella...',
-  open_document: 'Sto aprendo il documento...',
-  close_document: 'Sto chiudendo l’anteprima...',
+  get_current_screen_info: 'Sto leggendo il contesto...',
   create_folder: 'Sto creando la cartella...',
-  move_archive_item: 'Sto spostando l’elemento...',
-  sort_archive: 'Sto ordinando l’archivio...',
-  share_document: 'Sto aprendo la condivisione...',
-  print_document: 'Sto preparando la stampa...',
-  create_calendar_event: 'Sto salvando l’evento in calendario...',
-  send_chat_message: 'Sto inviando la domanda...',
+  rename_folder: 'Sto rinominando la cartella...',
+  move_folder: 'Sto spostando la cartella...',
+  delete_folder: 'Sto eliminando la cartella...',
+  search_documents: 'Sto cercando nell’archivio...',
+  read_document_details: 'Sto leggendo il documento...',
+  move_documents: 'Sto spostando i documenti...',
+  rename_document: 'Sto rinominando il documento...',
+  update_document_metadata: 'Sto aggiornando i metadati...',
+  toggle_favorite_document: 'Sto aggiornando i preferiti...',
+  delete_documents: 'Sto eliminando i documenti...',
+  update_document_overview: 'Sto aggiornando l’AI Overview...',
+  add_chat_sources: 'Sto aggiungendo i documenti alle sources...',
+  list_calendar_events: 'Sto controllando il calendario...',
+  create_calendar_event: 'Sto creando l’evento in calendario...',
+  update_calendar_event: 'Sto aggiornando l’evento...',
+  delete_calendar_event: 'Sto eliminando l’evento...',
 };
 
 function mapSchemaType(propType: JsonSchemaProperty['type']): Type {
@@ -126,16 +131,31 @@ function mapSchemaType(propType: JsonSchemaProperty['type']): Type {
   }
 }
 
+function toGeminiSchema(prop: JsonSchemaProperty): Schema {
+  const schema: Schema = {
+    type: mapSchemaType(prop.type),
+    description: prop.description,
+    ...(prop.enum ? { enum: prop.enum } : {}),
+    ...(prop.nullable ? { nullable: true } : {}),
+  };
+  if (prop.type === 'array' && prop.items) {
+    schema.items = { type: mapSchemaType(prop.items.type) };
+  }
+  if (prop.type === 'object' && prop.properties) {
+    const nested: Record<string, Schema> = {};
+    for (const [k, v] of Object.entries(prop.properties)) {
+      nested[k] = toGeminiSchema(v);
+    }
+    schema.properties = nested;
+  }
+  return schema;
+}
+
 function convertToolsToFunctionDeclarations(tools: AgentToolDefinition[]): FunctionDeclaration[] {
   return tools.map((tool) => {
     const properties: Record<string, Schema> = {};
     for (const [key, prop] of Object.entries(tool.parameters.properties)) {
-      properties[key] = {
-        type: mapSchemaType(prop.type),
-        description: prop.description,
-        ...(prop.enum ? { enum: prop.enum } : {}),
-        ...(prop.nullable ? { nullable: true } : {}),
-      };
+      properties[key] = toGeminiSchema(prop);
     }
 
     return {
@@ -499,43 +519,17 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       let reply = '';
 
-      if (lower.includes('ordina') && lower.includes('scadenz')) {
-        const res = executeToolRef.current('sort_archive', { sortBy: 'expirationDate', order: 'asc' });
-        reply = res.ok
-          ? 'Ho ordinato l’archivio per data di scadenza, con le più imminenti in alto.'
-          : res.message;
-      } else if (lower.includes('ordina') && (lower.includes('nome') || lower.includes('alfabet'))) {
-        executeToolRef.current('sort_archive', { sortBy: 'name', order: 'asc' });
-        reply = 'Ho ordinato l’archivio in ordine alfabetico dalla A alla Z.';
-      } else if (lower.includes('ordina') && lower.includes('archivi')) {
-        executeToolRef.current('sort_archive', { sortBy: 'archivedAt', order: 'desc' });
-        reply = 'Ho ordinato l’archivio mostrando per primi i documenti archiviati più di recente.';
-      } else if (lower.includes('crea') && lower.includes('cartella')) {
+      if (lower.includes('crea') && lower.includes('cartella')) {
         const match = prompt.match(/cartella\s+["«']?([a-zA-Z0-9àèéìòùÀÈÉÌÒÙ\s_-]+?)["»']?$/i);
-        const folderName = match?.[1]?.trim() || 'Bollette';
+        const folderName = match?.[1]?.trim() || 'Nuova cartella';
         const res = executeToolRef.current('create_folder', { name: folderName });
         reply = res.ok
-          ? `Ho creato la nuova cartella ${folderName} nell’archivio.`
+          ? `Ho creato la cartella ${folderName} nell’archivio.`
           : res.message;
-      } else if (lower.includes('condividi')) {
-        const ctx = getContextRef.current();
-        const docId =
-          ctx.openModals.selectedDocumentId ?? ctx.visibleItems.documents[0]?.id ?? 'doc-contratto-locazione';
-        const res = executeToolRef.current('share_document', { documentId: docId });
-        reply = res.ok ? 'Ho aperto la finestra di condivisione del documento.' : res.message;
-      } else if (lower.includes('stampa')) {
-        const ctx = getContextRef.current();
-        const docId =
-          ctx.openModals.selectedDocumentId ?? ctx.visibleItems.documents[0]?.id ?? 'doc-contratto-locazione';
-        const res = executeToolRef.current('print_document', { documentId: docId });
-        reply = res.ok ? 'Ho avviato la finestra di stampa del documento.' : res.message;
       } else if (lower.includes('calendario') || lower.includes('impegn') || lower.includes('scadenze')) {
-        const res = executeToolRef.current('get_calendar_events', { range: 'all' });
+        const res = executeToolRef.current('list_calendar_events', {});
         const data = res.data as { events?: Array<{ date: string; title: string }> } | undefined;
         const list = data?.events?.slice(0, 3) ?? [];
-        if (lower.includes('apri')) {
-          executeToolRef.current('navigate_to_page', { path: '/calendario' });
-        }
         reply =
           list.length > 0
             ? `Hai ${data?.events?.length ?? list.length} impegni in calendario. I prossimi sono: ${list
@@ -551,33 +545,18 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             : lower.includes('cald')
               ? 'doc-manutenzione-caldaia'
               : 'doc-contratto-locazione');
-        const res = executeToolRef.current('get_document_summary', { documentId: targetId });
-        const data = res.data as { name?: string; summary?: string } | undefined;
-        reply = data?.summary
-          ? `Ecco il riassunto di ${data.name}: ${data.summary}`
-          : 'Ho analizzato il documento selezionato: puoi consultare tutti i dettagli nell’anteprima.';
-      } else if (lower.includes('archivio') || lower.includes('libreria')) {
-        executeToolRef.current('navigate_to_page', { path: '/library' });
-        reply = 'Ti ho portato nella sezione Archivio dei tuoi documenti.';
-      } else if (lower.includes('carica')) {
-        executeToolRef.current('navigate_to_page', { path: '/carica' });
-        reply = 'Ho aperto la schermata di caricamento documenti. Puoi trascinare un file qui.';
-      } else if (lower.includes('home')) {
-        executeToolRef.current('navigate_to_page', { path: '/' });
-        reply = 'Eccoci tornati alla Home di HomeDoc.';
+        const res = executeToolRef.current('read_document_details', { docId: targetId });
+        const data = res.data as { name?: string; currentOverview?: string } | undefined;
+        reply = data?.currentOverview
+          ? `Ecco il riassunto di ${data.name}: ${data.currentOverview}`
+          : 'Ho consultato il documento richiesto.';
       } else {
         const cont = continuationRef.current;
         if (cont && cont.messages.length > 0) {
-          const lastAssistant = [...cont.messages].reverse().find((m) => m.role === 'assistant');
-          const snippet = lastAssistant
-            ? lastAssistant.content.replace(/\s+/g, ' ').trim().slice(0, 140)
-            : '';
-          reply = snippet
-            ? `Continuo dalla nostra chat su ${cont.title}. Come avevamo visto (${snippet}...), dimmi pure quale aspetto vuoi approfondire o quale azione vuoi eseguire.`
-            : `Sto continuando la nostra chat su ${cont.title}. Dimmi pure come vuoi procedere.`;
+          reply = `Sto continuando la nostra conversazione su ${cont.title}. Dimmi pure cosa vuoi sapere o fare.`;
         } else {
-          const ctx = getContextRef.current();
-          reply = `Sei nella schermata ${ctx.screenTitle}. Posso aprire l’archivio, ordinare per scadenza, riassumere un documento o leggere i tuoi impegni in calendario.`;
+          reply =
+            'Modalità vocale offline attiva: configura la chiave Gemini per risposte libere e azioni complete su archivio e calendario.';
         }
       }
 
@@ -1069,7 +1048,7 @@ CONTINUAZIONE CONVERSAZIONE TESTUALE ATTIVA ("${cont.title}"):
           speechConfig: {
             voiceConfig: {
               prebuiltVoiceConfig: {
-                voiceName: 'Aoede',
+                voiceName: GEMINI_LIVE_FEMALE_VOICE_NAME,
               },
             },
           },
