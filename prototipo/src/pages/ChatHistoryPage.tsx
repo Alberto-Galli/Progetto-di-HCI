@@ -48,7 +48,7 @@ export const ChatHistoryPage: React.FC = () => {
   );
 
   return (
-    <div className="flex-1 h-full flex flex-col overflow-hidden bg-gradient-to-b from-white via-white to-[#f7faf8]">
+    <div className="flex-1 h-full min-h-0 flex flex-col overflow-hidden bg-gradient-to-b from-white via-white to-[#f7faf8]">
       {/* Top Header: Left Back · Center Title · Right Quick New Chat */}
       <header className="px-6 pt-5 pb-4 shrink-0">
         <div className="max-w-[780px] mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-3">
@@ -90,7 +90,7 @@ export const ChatHistoryPage: React.FC = () => {
 
       {/* Central Dedicated Scrollable Container */}
       <main className="flex-1 min-h-0 px-6 pb-6 flex flex-col items-center">
-        <div className="w-full max-w-[780px] flex-1 min-h-0 max-h-[calc(100vh-185px)] bg-white rounded-[24px] border border-[#e3e8e6] shadow-[0_8px_32px_rgba(0,0,0,0.06)] flex flex-col overflow-hidden">
+        <div className="w-full max-w-[780px] flex-1 min-h-0 bg-white rounded-[24px] border border-[#e3e8e6] shadow-[0_8px_32px_rgba(0,0,0,0.06)] flex flex-col overflow-hidden">
           {/* Container Subheader */}
           <div className="px-5 py-3.5 border-b border-[#eff2f1] bg-[#fafcfb] flex items-center justify-between gap-2 shrink-0">
             <span className="text-[12.5px] font-semibold uppercase tracking-wider text-[#6b7270]">

@@ -140,6 +140,15 @@ export interface AppStateContextValue extends AppStateData {
   prepareTransientPcAttachment: (file: File) => Promise<DocumentItem | null>;
   appendVoiceTurnToChat: (flowId: ChatFlowId, role: 'user' | 'assistant', content: string) => void;
   appendVoiceTurnToDocumentChat: (docId: string, role: 'user' | 'assistant', content: string) => void;
+  openChatFromVoiceTranscript: (
+    messages: ChatMessage[],
+    continuation?: {
+      flowId?: ChatFlowId;
+      docId?: string;
+      title?: string;
+      returnRoute?: string;
+    }
+  ) => void;
   toggleSourceDocument: (flowId: ChatFlowId, docId: string) => void;
   uploadCorrectedSubentroDocument: () => void;
 
@@ -978,20 +987,39 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         hour: '2-digit',
         minute: '2-digit',
       });
+      const newMsg: ChatMessage = {
+        id: `msg-v-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        role,
+        content: trimmed,
+        timestamp: now,
+        modality: 'voice',
+        sourceBadge: role === 'assistant' ? 'House · Voce' : undefined,
+      };
+      const nextMsgs = [...(stateRef.current.chatThreads[flowId] ?? []), newMsg];
       setChatThreads((prev) => ({
         ...prev,
-        [flowId]: [
-          ...prev[flowId],
-          {
-            id: `msg-v-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            role,
-            content: trimmed,
-            timestamp: now,
-            modality: 'voice',
-            sourceBadge: role === 'assistant' ? 'House · Voce' : undefined,
-          },
-        ],
+        [flowId]: [...prev[flowId], newMsg],
       }));
+      const sessionId = stateRef.current.activeChatSessionId[flowId];
+      const sources = stateRef.current.chatSources[flowId] ?? [];
+      const firstUser = nextMsgs.find((m) => m.role === 'user')?.content.trim() || 'Conversazione vocale';
+      const title = firstUser.length > 44 ? `${firstUser.slice(0, 44)}…` : firstUser;
+      const nowDate = new Date();
+      const datePart = new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: 'short' }).format(nowDate);
+      const nowLabel = `${datePart} · ${now}`;
+      setChatHistory((prev) => {
+        const existing = prev.find((h) => h.id === sessionId);
+        const updated: ChatHistoryEntry = {
+          id: sessionId,
+          flowId,
+          title: existing?.title ?? title,
+          createdAt: existing?.createdAt ?? nowLabel,
+          updatedAt: nowLabel,
+          messages: nextMsgs,
+          sources,
+        };
+        return [updated, ...prev.filter((h) => h.id !== sessionId)];
+      });
     },
     []
   );
@@ -1004,22 +1032,182 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         hour: '2-digit',
         minute: '2-digit',
       });
+      const newMsg: ChatMessage = {
+        id: `msg-dv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        role,
+        content: trimmed,
+        timestamp: now,
+        modality: 'voice',
+        sourceBadge: role === 'assistant' ? 'House · Voce' : undefined,
+      };
+      const nextMsgs = [...(stateRef.current.documentChatThreads[docId] ?? []), newMsg];
       setDocumentChatThreads((prev) => ({
         ...prev,
-        [docId]: [
-          ...(prev[docId] ?? []),
-          {
-            id: `msg-dv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            role,
-            content: trimmed,
-            timestamp: now,
-            modality: 'voice',
-            sourceBadge: role === 'assistant' ? 'House · Voce' : undefined,
-          },
-        ],
+        [docId]: [...(prev[docId] ?? []), newMsg],
       }));
+      const primaryDoc = stateRef.current.documents.find((d) => d.id === docId);
+      const sources = stateRef.current.documentChatSources[docId] ?? [];
+      const nowDate = new Date();
+      const datePart = new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: 'short' }).format(nowDate);
+      const nowLabel = `${datePart} · ${now}`;
+      const historyId = `doc-session-${docId}`;
+      setChatHistory((prev) => {
+        const existing = prev.find((h) => h.id === historyId);
+        const updated: ChatHistoryEntry = {
+          id: historyId,
+          flowId: 'capire-contratto',
+          docId,
+          title: existing?.title ?? primaryDoc?.name ?? 'Chat documento',
+          createdAt: existing?.createdAt ?? nowLabel,
+          updatedAt: nowLabel,
+          messages: nextMsgs,
+          sources,
+        };
+        return [updated, ...prev.filter((h) => h.id !== historyId)];
+      });
     },
     []
+  );
+
+  const openChatFromVoiceTranscript = useCallback(
+    (
+      messages: ChatMessage[],
+      continuation?: {
+        flowId?: ChatFlowId;
+        docId?: string;
+        title?: string;
+        returnRoute?: string;
+      }
+    ) => {
+      const nowDate = new Date();
+      const datePart = new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: 'short' }).format(nowDate);
+      const timePart = nowDate.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+      const nowLabel = `${datePart} · ${timePart}`;
+
+      // Case 1: Continuing an existing text/document chat that had switched to voice
+      if (continuation?.docId) {
+        const dId = continuation.docId;
+        const existingMsgs = stateRef.current.documentChatThreads[dId] ?? [];
+        const finalMsgs = existingMsgs.length > 0 ? existingMsgs : messages;
+        if (existingMsgs.length === 0 && messages.length > 0) {
+          setDocumentChatThreads((prev) => ({ ...prev, [dId]: messages }));
+        }
+        if (finalMsgs.length > 0) {
+          const historyId = `doc-session-${dId}`;
+          const primaryDoc = stateRef.current.documents.find((d) => d.id === dId);
+          const sources = stateRef.current.documentChatSources[dId] ?? [];
+          setChatHistory((prev) => {
+            const existing = prev.find((h) => h.id === historyId);
+            const updated: ChatHistoryEntry = {
+              id: historyId,
+              flowId: 'capire-contratto',
+              docId: dId,
+              title: existing?.title ?? continuation.title ?? primaryDoc?.name ?? 'Chat documento',
+              createdAt: existing?.createdAt ?? nowLabel,
+              updatedAt: nowLabel,
+              messages: finalMsgs,
+              sources,
+            };
+            return [updated, ...prev.filter((h) => h.id !== historyId)];
+          });
+        }
+        navigateTo(
+          continuation.returnRoute || `/chat/doc/${dId}`,
+          continuation.title || 'Chat documento',
+          'chat'
+        );
+        return;
+      }
+
+      if (continuation?.flowId) {
+        const fId = continuation.flowId;
+        const existingMsgs = stateRef.current.chatThreads[fId] ?? [];
+        const finalMsgs = existingMsgs.length > 0 ? existingMsgs : messages;
+        if (existingMsgs.length === 0 && messages.length > 0) {
+          setChatThreads((prev) => ({ ...prev, [fId]: messages }));
+        }
+        if (finalMsgs.length > 0) {
+          const sessionId = stateRef.current.activeChatSessionId[fId];
+          const sources = stateRef.current.chatSources[fId] ?? [];
+          const firstUser = finalMsgs.find((m) => m.role === 'user')?.content.trim() || continuation.title || 'Conversazione';
+          const title = firstUser.length > 44 ? `${firstUser.slice(0, 44)}…` : firstUser;
+          setChatHistory((prev) => {
+            const existing = prev.find((h) => h.id === sessionId);
+            const updated: ChatHistoryEntry = {
+              id: sessionId,
+              flowId: fId,
+              title: existing?.title ?? title,
+              createdAt: existing?.createdAt ?? nowLabel,
+              updatedAt: nowLabel,
+              messages: finalMsgs,
+              sources,
+            };
+            return [updated, ...prev.filter((h) => h.id !== sessionId)];
+          });
+        }
+        navigateTo(
+          continuation.returnRoute || `/chat/${fId}`,
+          continuation.title || 'Chat con House',
+          'chat'
+        );
+        return;
+      }
+
+      // Case 2: Standalone voice session -> create a new text chat with full voice transcript & save to history
+      const targetFlow: ChatFlowId = 'trovare-informazione';
+      const prevMsgs = stateRef.current.chatThreads[targetFlow] ?? [];
+      const prevSources = stateRef.current.chatSources[targetFlow] ?? [];
+      const prevSessionId = stateRef.current.activeChatSessionId[targetFlow];
+
+      if (prevMsgs.length > 0) {
+        const prevFirstUser = prevMsgs.find((m) => m.role === 'user')?.content.trim() || 'Conversazione';
+        const prevTitle = prevFirstUser.length > 44 ? `${prevFirstUser.slice(0, 44)}…` : prevFirstUser;
+        setChatHistory((prev) => {
+          const existing = prev.find((h) => h.id === prevSessionId);
+          const savedPrev: ChatHistoryEntry = {
+            id: prevSessionId,
+            flowId: targetFlow,
+            title: existing?.title ?? prevTitle,
+            createdAt: existing?.createdAt ?? nowLabel,
+            updatedAt: existing?.updatedAt ?? nowLabel,
+            messages: prevMsgs,
+            sources: prevSources,
+          };
+          return [savedPrev, ...prev.filter((h) => h.id !== prevSessionId)];
+        });
+      }
+
+      const freshSessionId = `session-voice-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setActiveChatSessionId((prev) => ({ ...prev, [targetFlow]: freshSessionId }));
+      setChatThreads((prev) => ({ ...prev, [targetFlow]: messages }));
+      setChatSources((prev) => ({ ...prev, [targetFlow]: [] }));
+      setSourceDocIds((prev) => ({ ...prev, [targetFlow]: [] }));
+
+      const firstUserText =
+        messages.find((m) => m.role === 'user')?.content.trim() || 'Conversazione vocale';
+      const entryTitle =
+        firstUserText.length > 44 ? `${firstUserText.slice(0, 44)}…` : firstUserText;
+      const shortTabTitle =
+        firstUserText.length > 26 ? `${firstUserText.slice(0, 26)}…` : firstUserText;
+
+      if (messages.length > 0) {
+        setChatHistory((prev) => [
+          {
+            id: freshSessionId,
+            flowId: targetFlow,
+            title: entryTitle,
+            createdAt: nowLabel,
+            updatedAt: nowLabel,
+            messages,
+            sources: [],
+          },
+          ...prev.filter((h) => h.id !== freshSessionId),
+        ]);
+      }
+
+      navigateTo(`/chat/${targetFlow}`, messages.length > 0 ? shortTabTitle : 'Nuova chat', 'chat');
+    },
+    [navigateTo]
   );
 
   const stopChatGeneration = useCallback(() => {
@@ -2835,6 +3023,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       prepareTransientPcAttachment,
       appendVoiceTurnToChat,
       appendVoiceTurnToDocumentChat,
+      openChatFromVoiceTranscript,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,
       setCalendarView,
@@ -2937,6 +3126,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       prepareTransientPcAttachment,
       appendVoiceTurnToChat,
       appendVoiceTurnToDocumentChat,
+      openChatFromVoiceTranscript,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,
       goToPreviousMonth,

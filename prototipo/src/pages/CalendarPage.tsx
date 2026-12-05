@@ -409,7 +409,7 @@ export const CalendarPage: React.FC = () => {
   };
 
   return (
-    <div className="h-[calc(100vh-58px)] flex flex-col px-5 sm:px-7 pt-3 pb-3.5 overflow-hidden relative">
+    <div className="flex-1 h-full min-h-0 flex flex-col px-5 sm:px-7 pt-3 pb-3.5 overflow-hidden relative">
       {/* Unified 2x2 Grid: Row 1 = Aligned Headers | Row 2 = Same-Height Containers (Left: In programma, Right: Calendario) */}
       <div className="grid grid-cols-1 xl:grid-cols-[320px_minmax(0,1fr)] xl:grid-rows-[auto_minmax(0,1fr)] gap-x-5 gap-y-3 flex-1 min-h-0 overflow-hidden">
         {/* ROW 1, COL 1 (Left Header): Back button on left + optically centered Calendar icon & title */}

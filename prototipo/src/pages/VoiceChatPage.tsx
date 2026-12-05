@@ -44,7 +44,7 @@ export const VoiceChatPage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 flex flex-col justify-between px-6 sm:px-10 pt-5 pb-8 overflow-y-auto relative">
+    <div className="flex-1 h-full min-h-0 flex flex-col justify-between px-6 sm:px-10 pt-5 pb-8 overflow-hidden relative">
       {/* Top Back Button */}
       <div>
         <button

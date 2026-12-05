@@ -45,7 +45,7 @@ export const HomePage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 h-full w-full flex flex-col items-center px-5 sm:px-8 overflow-hidden relative bg-gradient-to-b from-white via-white to-[#f7faf8]">
+    <div className="flex-1 h-full min-h-0 w-full flex flex-col items-center px-5 sm:px-8 overflow-hidden relative bg-gradient-to-b from-white via-white to-[#f7faf8]">
       {/* Hidden native file input for Quick Upload button */}
       <input
         ref={quickUploadInputRef}

@@ -44,6 +44,7 @@
   body,
   #root {
     height: 100%;
+    overflow: hidden;
     font-family: var(--font-sans);
     background-color: var(--color-shell);
     color: var(--color-ink);

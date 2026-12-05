@@ -45,7 +45,7 @@ export const UploadPage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 flex flex-col px-6 sm:px-10 lg:px-14 pt-5 pb-10 overflow-y-auto">
+    <div className="flex-1 h-full min-h-0 flex flex-col px-6 sm:px-10 lg:px-14 pt-5 pb-10 overflow-y-auto prompt-textarea-scroll">
       {/* Back arrow */}
       <div className="mb-4">
         <button

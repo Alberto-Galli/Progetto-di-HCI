@@ -23,13 +23,14 @@ const QUICK_VOICE_CHIPS = [
 ];
 
 export const VoiceLivePage: React.FC = () => {
-  const { navigateTo, goBack, liveError, setLiveError } = useAppState();
+  const { goBack, openChatFromVoiceTranscript, liveError, setLiveError } = useAppState();
   const {
     agentStatus,
     isSpeaking,
     micVolume,
     liveTranscript,
     activeContinuation,
+    collectVoiceSessionTranscript,
     startVoiceSession,
     stopVoiceSession,
     toggleVoiceSession,
@@ -62,7 +63,7 @@ export const VoiceLivePage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 h-full w-full flex flex-col justify-between px-5 sm:px-8 py-5 overflow-hidden bg-gradient-to-b from-white via-[#f8fbf9] to-[#eef6f2] relative">
+    <div className="flex-1 h-full min-h-0 w-full flex flex-col justify-between px-5 sm:px-8 py-5 overflow-hidden bg-gradient-to-b from-white via-[#f8fbf9] to-[#eef6f2] relative">
       {/* Top Navigation */}
       <div className="flex items-center justify-between shrink-0">
         <button
@@ -102,20 +103,16 @@ export const VoiceLivePage: React.FC = () => {
         <button
           type="button"
           onClick={() => {
+            const transcript = collectVoiceSessionTranscript();
             void stopVoiceSession();
-            if (activeContinuation) {
-              navigateTo(activeContinuation.returnRoute, activeContinuation.title, 'chat');
-            } else {
-              navigateTo('/chat/trovare-informazione', 'Chat con House', 'chat');
-            }
+            openChatFromVoiceTranscript(transcript, activeContinuation ?? undefined);
           }}
-          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white border border-[#e3e7e5] hover:bg-[#f4f6f5] text-[13px] font-medium text-[#4b5551] cursor-pointer shadow-xs"
-          title={activeContinuation ? `Torna alla chat: ${activeContinuation.title}` : 'Passa alla chat scritta'}
+          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-[#edf5f1] hover:bg-[#def0e5] border border-[#cde3d8] text-[13px] font-semibold text-[#0f6b52] cursor-pointer shadow-xs transition-colors"
+          title="Continua in chat testuale"
+          aria-label="Continua in chat testuale"
         >
-          <MessageSquare className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">
-            {activeContinuation ? 'Torna alla chat' : 'Chat scritta'}
-          </span>
+          <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+          <span>Continua in chat testuale</span>
         </button>
       </div>
 

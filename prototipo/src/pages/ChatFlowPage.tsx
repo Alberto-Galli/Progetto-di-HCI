@@ -195,7 +195,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
   }, [messages, isChatProcessing]);
 
   return (
-    <div className="flex-1 flex flex-col relative overflow-hidden">
+    <div className="flex-1 h-full min-h-0 flex flex-col relative overflow-hidden">
       {/* Top Bar inside Chat Canvas */}
       <div className="px-6 pt-4 pb-3 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3">
@@ -241,7 +241,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
 
       {/* Center Conversation + Optional Right Source Sidebar */}
       <div className="flex-1 flex min-h-0 relative">
-        <div ref={scrollRef} className="flex-1 overflow-y-auto px-6 pb-28 pt-4">
+        <div ref={scrollRef} className="flex-1 overflow-y-auto prompt-textarea-scroll px-6 pb-28 pt-4">
           <div className="max-w-[750px] mx-auto space-y-7">
             {/* Clean empty state for a brand new chat */}
             {messages.length === 0 && !isChatProcessing && (

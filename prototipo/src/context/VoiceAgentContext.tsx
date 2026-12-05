@@ -179,6 +179,8 @@ export interface VoiceAgentContextValue {
   micVolume: number;
   liveTranscript: LiveTranscriptState;
   activeContinuation: VoiceChatContinuation | null;
+  voiceSessionMessages: ChatMessage[];
+  collectVoiceSessionTranscript: () => ChatMessage[];
   captionsVisible: boolean;
   setCaptionsVisible: (visible: boolean) => void;
   startVoiceSession: (options?: { continuation?: VoiceChatContinuation }) => Promise<void>;
@@ -249,7 +251,11 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     assistant: '',
     actionLabel: null,
   });
+  const liveTranscriptRef = useRef<LiveTranscriptState>(liveTranscript);
+  liveTranscriptRef.current = liveTranscript;
   const [activeContinuation, setActiveContinuation] = useState<VoiceChatContinuation | null>(null);
+  const [voiceSessionMessages, setVoiceSessionMessages] = useState<ChatMessage[]>([]);
+  const voiceSessionMessagesRef = useRef<ChatMessage[]>([]);
 
   const sessionRef = useRef<Session | null>(null);
   const continuationRef = useRef<VoiceChatContinuation | null>(null);
@@ -285,13 +291,11 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const syncVoiceTurnToContinuationChat = useCallback(
     (userText: string, assistantText: string) => {
-      const cont = continuationRef.current;
-      if (!cont) return;
-
       const cleanUser = userText.trim();
       const cleanAssistant = assistantText.trim();
       if (!cleanUser && !cleanAssistant) return;
 
+      const cont = continuationRef.current;
       const now = new Date().toLocaleTimeString('it-IT', {
         hour: '2-digit',
         minute: '2-digit',
@@ -299,13 +303,13 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const added: ChatMessage[] = [];
 
       if (cleanUser) {
-        if (cont.docId) {
+        if (cont?.docId) {
           appendVoiceTurnToDocumentChat(cont.docId, 'user', cleanUser);
-        } else if (cont.flowId) {
+        } else if (cont?.flowId) {
           appendVoiceTurnToChat(cont.flowId, 'user', cleanUser);
         }
         added.push({
-          id: `msg-vc-u-${Date.now()}`,
+          id: `msg-vc-u-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
           role: 'user',
           content: cleanUser,
           timestamp: now,
@@ -314,13 +318,13 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
 
       if (cleanAssistant) {
-        if (cont.docId) {
+        if (cont?.docId) {
           appendVoiceTurnToDocumentChat(cont.docId, 'assistant', cleanAssistant);
-        } else if (cont.flowId) {
+        } else if (cont?.flowId) {
           appendVoiceTurnToChat(cont.flowId, 'assistant', cleanAssistant);
         }
         added.push({
-          id: `msg-vc-a-${Date.now() + 1}`,
+          id: `msg-vc-a-${Date.now() + 1}-${Math.random().toString(36).slice(2, 5)}`,
           role: 'assistant',
           content: cleanAssistant,
           timestamp: now,
@@ -330,16 +334,36 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
 
       if (added.length > 0) {
-        const updated: VoiceChatContinuation = {
-          ...cont,
-          messages: [...cont.messages, ...added],
-        };
-        continuationRef.current = updated;
-        setActiveContinuation(updated);
+        voiceSessionMessagesRef.current = [...voiceSessionMessagesRef.current, ...added];
+        setVoiceSessionMessages(voiceSessionMessagesRef.current);
+
+        if (cont) {
+          const updated: VoiceChatContinuation = {
+            ...cont,
+            messages: [...cont.messages, ...added],
+          };
+          continuationRef.current = updated;
+          setActiveContinuation(updated);
+        }
       }
     },
     [appendVoiceTurnToChat, appendVoiceTurnToDocumentChat]
   );
+
+  const collectVoiceSessionTranscript = useCallback((): ChatMessage[] => {
+    // Only flush genuinely in-progress (uncommitted) current-turn refs.
+    // Never fall back to liveTranscriptRef.current, which may still display the last completed turn.
+    const pendingUser = turnUserTextRef.current.trim();
+    const pendingAssistant = turnAssistantTextRef.current.trim();
+
+    if (pendingUser || pendingAssistant) {
+      syncVoiceTurnToContinuationChat(pendingUser, pendingAssistant);
+      turnUserTextRef.current = '';
+      turnAssistantTextRef.current = '';
+    }
+
+    return [...voiceSessionMessagesRef.current];
+  }, [syncVoiceTurnToContinuationChat]);
 
   // Real-time AnalyserNode micVolume polling (~25fps while capturing)
   useEffect(() => {
@@ -702,19 +726,25 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       if (serverContentAny?.inputTranscription?.text) {
         const chunk = serverContentAny.inputTranscription.text;
+        const isNewUserTurn = !turnUserTextRef.current;
+        if (isNewUserTurn) {
+          turnAssistantTextRef.current = '';
+        }
         turnUserTextRef.current = `${turnUserTextRef.current} ${chunk}`.trim();
-        setLiveTranscript((prev) => ({
-          ...prev,
-          user: (prev.user + ' ' + chunk).trim().slice(-220),
-        }));
+        setLiveTranscript({
+          user: turnUserTextRef.current,
+          assistant: '',
+          actionLabel: null,
+        });
       }
 
       if (serverContentAny?.outputTranscription?.text) {
         const chunk = serverContentAny.outputTranscription.text;
         turnAssistantTextRef.current = `${turnAssistantTextRef.current} ${chunk}`.trim();
         setLiveTranscript((prev) => ({
-          ...prev,
-          assistant: (prev.assistant + ' ' + chunk).trim().slice(-280),
+          user: turnUserTextRef.current || prev.user,
+          assistant: turnAssistantTextRef.current,
+          actionLabel: null,
         }));
       }
 
@@ -724,9 +754,11 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         let receivedAudio = false;
         for (const part of parts) {
           if (part.text) {
+            turnAssistantTextRef.current = part.text.trim();
             setLiveTranscript((prev) => ({
-              ...prev,
-              assistant: part.text ?? prev.assistant,
+              user: turnUserTextRef.current || prev.user,
+              assistant: turnAssistantTextRef.current,
+              actionLabel: null,
             }));
           }
           if (part.inlineData?.data && part.inlineData.mimeType?.startsWith('audio/')) {
@@ -960,6 +992,14 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         }
 
         if (rms > VOICE_RMS_THRESHOLD) {
+          // As soon as a new user utterance begins after a completed turn, clear previous turn's live transcript
+          if (
+            !turnUserTextRef.current &&
+            !turnAssistantTextRef.current &&
+            (liveTranscriptRef.current.user || liveTranscriptRef.current.assistant)
+          ) {
+            setLiveTranscript({ user: '', assistant: '', actionLabel: null });
+          }
           hasUserSpokenRef.current = true;
           sentStreamEndRef.current = false;
           ignoreModelAudioUntilTurnCompleteRef.current = false;
@@ -1177,10 +1217,13 @@ CONTINUAZIONE CONVERSAZIONE TESTUALE ATTIVA ("${cont.title}"):
           const transcript = result?.[0]?.transcript ?? '';
 
           if (mode === 'fallback_command') {
-            setLiveTranscript((prev) => ({ ...prev, user: transcript.trim() }));
-            if (result.isFinal && transcript.trim()) {
+            const cleanInterim = transcript.trim();
+            if (cleanInterim) {
+              setLiveTranscript({ user: cleanInterim, assistant: '', actionLabel: null });
+            }
+            if (result.isFinal && cleanInterim) {
               stopKeywordListener();
-              handleLocalFallbackPrompt(transcript.trim());
+              handleLocalFallbackPrompt(cleanInterim);
               return;
             }
             continue;
@@ -1289,6 +1332,8 @@ CONTINUAZIONE CONVERSAZIONE TESTUALE ATTIVA ("${cont.title}"):
       const nextContinuation = options?.continuation ?? null;
       continuationRef.current = nextContinuation;
       setActiveContinuation(nextContinuation);
+      voiceSessionMessagesRef.current = [];
+      setVoiceSessionMessages([]);
       turnUserTextRef.current = '';
       turnAssistantTextRef.current = '';
 
@@ -1346,6 +1391,7 @@ CONTINUAZIONE CONVERSAZIONE TESTUALE ATTIVA ("${cont.title}"):
           hasUserSpokenRef.current = true;
           lastVoiceActivityAtRef.current = Date.now();
           turnUserTextRef.current = cleaned;
+          turnAssistantTextRef.current = '';
           session.sendClientContent({
             turns: [{ role: 'user', parts: [{ text: cleaned }] }],
             turnComplete: true,
@@ -1428,6 +1474,8 @@ CONTINUAZIONE CONVERSAZIONE TESTUALE ATTIVA ("${cont.title}"):
       micVolume,
       liveTranscript,
       activeContinuation,
+      voiceSessionMessages,
+      collectVoiceSessionTranscript,
       captionsVisible,
       setCaptionsVisible,
       startVoiceSession,
@@ -1451,6 +1499,8 @@ CONTINUAZIONE CONVERSAZIONE TESTUALE ATTIVA ("${cont.title}"):
       micVolume,
       liveTranscript,
       activeContinuation,
+      voiceSessionMessages,
+      collectVoiceSessionTranscript,
       captionsVisible,
       startVoiceSession,
       stopVoiceSession,
