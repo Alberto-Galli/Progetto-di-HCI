@@ -28,7 +28,7 @@ import type {
   JsonSchemaProperty,
 } from '../types/app';
 
-const LIVE_MODEL = 'gemini-4-hydrogen';
+const LIVE_MODEL = 'gemini-3.8-live';
 
 // Silence & VAD thresholds
 const VOICE_RMS_THRESHOLD = 0.015;
