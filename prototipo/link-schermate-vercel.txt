@@ -1,0 +1,67 @@
+LISTA LINK SCHERMATE PRINCIPALI — HOUSE DOC (PROTOTIPO HCI)
+Base URL produzione: https://progetto-di-hci.vercel.app/
+Equivalente locale:  http://localhost:5173/
+
+================================================================================
+SCHERMATE PRINCIPALI
+================================================================================
+
+1. Home (Dashboard principale)
+   https://progetto-di-hci.vercel.app/
+
+2. Archivio documenti (Libreria, cartelle e ricerca globale)
+   https://progetto-di-hci.vercel.app/library
+
+3. Calendario (Vista Settimana / Mese e agenda "In programma")
+   https://progetto-di-hci.vercel.app/calendario
+
+4. Chat AI testuale (Nuova chat / Trovare un'informazione)
+   https://progetto-di-hci.vercel.app/chat/trovare-informazione
+
+5. Cronologia chat (Elenco conversazioni salvate)
+   https://progetto-di-hci.vercel.app/chat/cronologia
+
+6. Modalità vocale live espansa (House · Voce Live)
+   https://progetto-di-hci.vercel.app/voce-live
+
+7. Caricamento documenti e OCR
+   https://progetto-di-hci.vercel.app/carica
+
+================================================================================
+ALTRE SCHERMATE CHAT E VOCE
+================================================================================
+
+8. Chat AI · Capire il contratto
+   https://progetto-di-hci.vercel.app/chat/capire-contratto
+
+9. Chat AI · Verificare i documenti
+   https://progetto-di-hci.vercel.app/chat/verificare-documenti
+
+10. Chat vocale (vista riepilogo vocale)
+    https://progetto-di-hci.vercel.app/voce
+
+================================================================================
+CHAT DEDICATE AI SINGOLI DOCUMENTI INIZIALI
+================================================================================
+
+11. Chat su Contratto di Locazione ad Uso Abitativo
+    https://progetto-di-hci.vercel.app/chat/doc/doc-contratto-locazione
+
+12. Chat su Bolletta Energia Elettrica
+    https://progetto-di-hci.vercel.app/chat/doc/doc-bolletta-luce
+
+13. Chat su Rapporto Manutenzione Caldaia
+    https://progetto-di-hci.vercel.app/chat/doc/doc-manutenzione-caldaia
+
+================================================================================
+LINK DIRETTI AI 3 PDF REALI IN ARCHIVIO
+================================================================================
+
+- Contratto di Locazione ad Uso Abitativo.pdf
+  https://progetto-di-hci.vercel.app/documents/contratto-locazione-abitativo.pdf
+
+- Bolletta Energia Elettrica.pdf
+  https://progetto-di-hci.vercel.app/documents/bolletta-energia-elettrica.pdf
+
+- Rapporto Manutenzione Caldaia.pdf
+  https://progetto-di-hci.vercel.app/documents/rapporto-manutenzione-caldaia.pdf
