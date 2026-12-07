@@ -239,9 +239,9 @@ export const ChromeTabBar: React.FC = () => {
       <div className="inline-flex items-center gap-1.5 p-1 mb-1 rounded-full bg-white/85 border border-[#e3e7e5] shadow-[0_1px_4px_rgba(0,0,0,0.04)] shrink-0">
         <button
           type="button"
-          onClick={() => navigateTo('/calendario', 'Calendario', 'calendar')}
+          onClick={() => navigateTo('/calendar', 'Calendario', 'calendar')}
           className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-            location.pathname === '/calendario'
+            location.pathname.startsWith('/calendar')
               ? 'bg-[#def0e5] text-[#0f6b52]'
               : 'bg-[#f2f4f3] text-[#3d4441] hover:bg-[#e6ece9]'
           }`}
@@ -253,9 +253,9 @@ export const ChromeTabBar: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => navigateTo('/library', 'Archivio', 'library')}
+          onClick={() => navigateTo('/archive', 'Archivio', 'library')}
           className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-            location.pathname === '/library'
+            location.pathname.startsWith('/archive')
               ? 'bg-[#def0e5] text-[#0f6b52]'
               : 'bg-[#f2f4f3] text-[#3d4441] hover:bg-[#e6ece9]'
           }`}

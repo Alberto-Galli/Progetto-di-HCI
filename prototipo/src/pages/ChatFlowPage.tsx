@@ -21,6 +21,7 @@ import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
 import { PromptBar } from '../components/PromptBar';
 import { HomeUploadModal } from '../components/HomeUploadModal';
+import { DEMO_CHAT_MESSAGES, DEMO_CHAT_SOURCES } from '../data/mockData';
 import type { ChatFlowId, ChatSourceItem, DocumentItem } from '../types/app';
 
 const FLOW_LABELS: Record<ChatFlowId, string> = {
@@ -66,7 +67,10 @@ function renderFormattedText(text: string) {
   });
 }
 
-export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
+export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> = ({
+  flowId,
+  demoMode = false,
+}) => {
   const { docId } = useParams<{ docId?: string }>();
   const location = useLocation();
   const {
@@ -96,15 +100,21 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
 
   const [sourcePendingArchive, setSourcePendingArchive] = useState<ChatSourceItem | null>(null);
   const [recentlyArchivedIds, setRecentlyArchivedIds] = useState<string[]>([]);
+  const [demoSources, setDemoSources] = useState<ChatSourceItem[]>(DEMO_CHAT_SOURCES);
 
-  const activeDoc = docId ? documents.find((d) => d.id === docId) ?? null : null;
-  const messages = docId ? (documentChatThreads[docId] ?? []) : chatThreads[flowId];
+  const activeDoc = !demoMode && docId ? documents.find((d) => d.id === docId) ?? null : null;
+  const messages = demoMode
+    ? DEMO_CHAT_MESSAGES
+    : docId
+      ? (documentChatThreads[docId] ?? [])
+      : chatThreads[flowId];
   const currentUserTurnCount = useMemo(
     () => messages.filter((m) => m.role === 'user').length,
     [messages]
   );
 
   const currentSources: ChatSourceItem[] = useMemo(() => {
+    if (demoMode) return demoSources;
     if (docId) {
       const stored = documentChatSources[docId] ?? [];
       if (stored.length > 0) return stored;
@@ -124,18 +134,30 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
       return [];
     }
     return chatSources[flowId] ?? [];
-  }, [activeDoc, chatSources, docId, documentChatSources, flowId]);
+  }, [activeDoc, chatSources, demoMode, demoSources, docId, documentChatSources, flowId]);
 
   const activeSessionKey = docId ? `doc-session-${docId}` : activeChatSessionId[flowId];
   const activeHistoryEntry = chatHistory.find((h) => h.id === activeSessionKey);
-  const headerTitle = activeDoc
-    ? activeDoc.name
-    : messages.length === 0
-      ? 'Nuova chat'
-      : activeHistoryEntry?.title || FLOW_LABELS[flowId];
+  const headerTitle = demoMode
+    ? 'Bolletta Energia Elettrica'
+    : activeDoc
+      ? activeDoc.name
+      : messages.length === 0
+        ? 'Nuova chat'
+        : activeHistoryEntry?.title || FLOW_LABELS[flowId];
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const handleSend = (text: string, attachedDocs: DocumentItem[] = []) => {
+    if (demoMode) {
+      navigateTo('/chat/trovare-informazione', 'Trovare un’informazione', 'chat');
+      sendChatMessage(
+        'trovare-informazione',
+        text,
+        undefined,
+        attachedDocs.length > 0 ? { attachedDocs } : undefined
+      );
+      return;
+    }
     if (docId) {
       sendDocumentChatMessage(docId, text, attachedDocs);
     } else {
@@ -169,6 +191,11 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
   };
 
   const handleStartFreshChat = () => {
+    if (demoMode) {
+      startNewChat('trovare-informazione');
+      navigateTo('/chat/trovare-informazione', 'Nuova chat', 'chat');
+      return;
+    }
     startNewChat(flowId, docId);
   };
 
@@ -197,9 +224,9 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
 
   useEffect(() => {
     if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      scrollRef.current.scrollTop = demoMode ? 0 : scrollRef.current.scrollHeight;
     }
-  }, [messages, isChatProcessing]);
+  }, [demoMode, messages, isChatProcessing]);
 
   return (
     <div className="flex-1 h-full min-h-0 flex flex-col relative overflow-hidden">
@@ -688,7 +715,17 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId }> = ({ flowId }) => {
 
                         <button
                           type="button"
-                          onClick={() => toggleChatSource(flowId, source.id, docId)}
+                          onClick={() => {
+                            if (demoMode) {
+                              setDemoSources((prev) =>
+                                prev.map((s) =>
+                                  s.id === source.id ? { ...s, isActive: !s.isActive } : s
+                                )
+                              );
+                            } else {
+                              toggleChatSource(flowId, source.id, docId);
+                            }
+                          }}
                           className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer"
                           title={source.isActive ? 'Disattiva sorgente' : 'Attiva sorgente'}
                           aria-label={source.isActive ? 'Disattiva sorgente' : 'Attiva sorgente'}

@@ -80,7 +80,7 @@ export const HomePage: React.FC = () => {
         >
           <button
             type="button"
-            onClick={() => navigateTo('/calendario', 'Calendario', 'calendar')}
+            onClick={() => navigateTo('/calendar', 'Calendario', 'calendar')}
             className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-[#f7f8f8] hover:bg-[#edf5f1] border border-[#e7eae9] hover:border-[#28b28d]/40 text-[#1c1c1c] shadow-[0_1px_3px_rgba(0,0,0,0.03)] cursor-pointer"
           >
             <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">
@@ -91,7 +91,7 @@ export const HomePage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => navigateTo('/library', 'Archivio', 'library')}
+            onClick={() => navigateTo('/archive', 'Archivio', 'library')}
             className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-[#f7f8f8] hover:bg-[#edf5f1] border border-[#e7eae9] hover:border-[#28b28d]/40 text-[#1c1c1c] shadow-[0_1px_3px_rgba(0,0,0,0.03)] cursor-pointer"
           >
             <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">

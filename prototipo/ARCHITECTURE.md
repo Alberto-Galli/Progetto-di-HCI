@@ -71,10 +71,14 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
 
 | Rotta | Pagina | Scopo |
 | :--- | :--- | :--- |
-| `/` | `HomePage` | Homepage Housedoc con intestazione, 3 pulsanti rapidi (Calendario, Archivio, Upload) e `HomePromptBar` a ~3/4 |
-| `/library` | `LibraryPage` | Archivio documenti a 5 livelli (breadcrumb, ordinamento/upload/nuova cartella, ricerca centrata, cartelle compatte, documenti con preferiti e selezione multipla) |
-| `/calendario` | `CalendarPage` | Vista mensile navigabile, agenda laterale e creazione/eliminazione eventi |
+| `/` | `HomePage` | Homepage Housedoc con intestazione, 4 pulsanti rapidi (Calendario, Archivio, Upload, Cronologia) e `PromptBar` |
+| `/archive` *(alias `/library`)* | `LibraryPage` | Archivio documenti a 5 livelli (breadcrumb, ordinamento, ricerca globale, cartelle, documenti) |
+| `/archive/folder/:folderId` | `LibraryPage` | Archivio aperto direttamente dentro una cartella specifica |
+| `/archive/document/:docId` | `LibraryPage` + `DocumentPreviewModal` | Visualizzazione diretta di un documento con pannello dettaglio e **AI Overview** (fallback a `/archive` se inesistente) |
+| `/calendar` *(alias `/calendario`)* | `CalendarPage` | Vista settimanale/mensile navigabile e agenda laterale "In programma" |
+| `/calendar/new` *(supporta `?date=YYYY-MM-DD`)* | `CalendarPage` + `NewEventModal` | Scheda dedicata di creazione nuovo evento sul Calendario |
 | `/carica` | `UploadPage` | Caricamento JPEG/PDF, scelta OCR, verifica parole incerte e correzione manuale |
+| `/chat/demo` | `ChatFlowPage` (`demoMode`) | Chat testuale precompilata con 3 scambi realistici sulla Bolletta Energia Elettrica, pulsanti `Mostra` e pannello `Sources` (funzionante a freddo anche con `localStorage` vuoto) |
 | `/chat/capire-contratto` | `ChatFlowPage` | Analisi clausole contratto con sidebar `Source` |
 | `/chat/trovare-informazione` | `ChatFlowPage` | Domande sui documenti con card estratto evidenziato e pulsante `Open file` |
 | `/chat/verificare-documenti` | `ChatFlowPage` | Verifica incrociata documenti subentro (Matteo Rossi / Luca Bianchi) + riverifica |

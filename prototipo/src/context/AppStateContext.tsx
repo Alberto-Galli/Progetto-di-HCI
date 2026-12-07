@@ -248,9 +248,13 @@ const AppStateContext = createContext<AppStateContextValue | null>(null);
 
 const ROUTE_META: Record<string, { title: string; icon: AppTab['icon'] }> = {
   '/': { title: 'Home', icon: 'home' },
-  '/library': { title: 'Library', icon: 'library' },
+  '/archive': { title: 'Archivio', icon: 'library' },
+  '/library': { title: 'Archivio', icon: 'library' },
+  '/calendar': { title: 'Calendario', icon: 'calendar' },
+  '/calendar/new': { title: 'Nuovo evento', icon: 'calendar' },
   '/calendario': { title: 'Calendario', icon: 'calendar' },
   '/carica': { title: 'Caricare documenti', icon: 'upload' },
+  '/chat/demo': { title: 'Chat · Demo', icon: 'chat' },
   '/chat/capire-contratto': { title: 'Capire il contratto', icon: 'chat' },
   '/chat/trovare-informazione': { title: 'Trovare un’informazione', icon: 'chat' },
   '/chat/verificare-documenti': { title: 'Verificare i documenti', icon: 'chat' },
@@ -526,9 +530,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const isValidFullScreenRoute = useCallback(
     (route: string, docs: DocumentItem[]): boolean => {
-      if (route in ROUTE_META) return true;
-      if (route.startsWith('/chat/doc/')) {
-        const docId = route.slice('/chat/doc/'.length);
+      const cleanPath = route.split('?')[0];
+      if (cleanPath in ROUTE_META) return true;
+      if (cleanPath.startsWith('/archive/folder/')) return true;
+      if (cleanPath.startsWith('/archive/document/')) {
+        const docId = decodeURIComponent(cleanPath.slice('/archive/document/'.length));
+        return Boolean(docId) && docs.some((d) => d.id === docId);
+      }
+      if (cleanPath.startsWith('/chat/doc/')) {
+        const docId = cleanPath.slice('/chat/doc/'.length);
         return Boolean(docId) && docs.some((d) => d.id === docId);
       }
       return false;
@@ -715,13 +725,64 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   }, []);
 
-  // --- Library Actions ---
-  const setActiveFolderIdWithFeedback = useCallback((folderId: string | null) => {
-    setActiveFolderId(folderId);
-  }, []);
+  // --- Library Actions (synchronized with /archive, /archive/folder/:folderId, /archive/document/:docId) ---
+  const setActiveFolderIdWithFeedback = useCallback(
+    (folderId: string | null) => {
+      setActiveFolderId(folderId);
+      if (
+        location.pathname === '/archive' ||
+        location.pathname.startsWith('/archive/folder/')
+      ) {
+        const nextRoute = folderId
+          ? `/archive/folder/${encodeURIComponent(folderId)}`
+          : '/archive';
+        if (location.pathname !== nextRoute) {
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === activeTabId ? { ...t, route: nextRoute } : t
+            )
+          );
+          navigate(nextRoute);
+        }
+      }
+    },
+    [activeTabId, location.pathname, navigate]
+  );
 
-  const openDocumentModal = useCallback((docId: string) => setSelectedDocumentId(docId), []);
-  const closeDocumentModal = useCallback(() => setSelectedDocumentId(null), []);
+  const openDocumentModal = useCallback(
+    (docId: string) => {
+      setSelectedDocumentId(docId);
+      const archivedDoc = stateRef.current.documents.find((d) => d.id === docId);
+      if (archivedDoc && location.pathname.startsWith('/archive')) {
+        const docRoute = `/archive/document/${encodeURIComponent(docId)}`;
+        if (location.pathname !== docRoute) {
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === activeTabId ? { ...t, route: docRoute } : t
+            )
+          );
+          navigate(docRoute);
+        }
+      }
+    },
+    [activeTabId, location.pathname, navigate]
+  );
+
+  const closeDocumentModal = useCallback(() => {
+    setSelectedDocumentId(null);
+    if (location.pathname.startsWith('/archive/document/')) {
+      const folderId = stateRef.current.activeFolderId;
+      const returnRoute = folderId
+        ? `/archive/folder/${encodeURIComponent(folderId)}`
+        : '/archive';
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === activeTabId ? { ...t, route: returnRoute } : t
+        )
+      );
+      navigate(returnRoute);
+    }
+  }, [activeTabId, location.pathname, navigate]);
   const toggleFavoriteDocument = useCallback(
     (docId: string) => {
       const target = documents.find((d) => d.id === docId);
@@ -2801,8 +2862,20 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         isAllDay: extraPrefill?.isAllDay,
       });
       setIsEventModalOpen(true);
+
+      const newEventRoute = targetDate
+        ? `/calendar/new?date=${encodeURIComponent(targetDate)}`
+        : '/calendar/new';
+      if (`${location.pathname}${location.search}` !== newEventRoute) {
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === activeTabId ? { ...t, route: newEventRoute } : t
+          )
+        );
+        navigate(newEventRoute);
+      }
     },
-    [selectedCalendarDay]
+    [activeTabId, location.pathname, location.search, navigate, selectedCalendarDay]
   );
 
   const openEditEventModal = useCallback(
@@ -2829,7 +2902,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setIsEventModalOpen(false);
     setEditingEventId(null);
     setEventModalPrefill(null);
-  }, []);
+    if (location.pathname === '/calendar/new') {
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === activeTabId ? { ...t, route: '/calendar', title: 'Calendario' } : t
+        )
+      );
+      navigate('/calendar');
+    }
+  }, [activeTabId, location.pathname, navigate]);
 
   const addCalendarEvent = useCallback(
     (input: NewEventInput): CalendarEvent => {
@@ -2881,10 +2962,18 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setIsEventModalOpen(false);
       setEditingEventId(null);
       setEventModalPrefill(null);
+      if (location.pathname === '/calendar/new') {
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === activeTabId ? { ...t, route: '/calendar', title: 'Calendario' } : t
+          )
+        );
+        navigate('/calendar');
+      }
       showToast(`Evento salvato: ${created.title}`, 'success');
       return created;
     },
-    [showToast]
+    [activeTabId, location.pathname, navigate, showToast]
   );
 
   const updateCalendarEvent = useCallback(
@@ -3432,6 +3521,129 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
+  // Bidirectional URL -> State synchronization (supports direct loads, reload, tab switches & browser Back/Forward)
+  useEffect(() => {
+    const pathname = location.pathname;
+    const searchParams = new URLSearchParams(location.search);
+
+    if (pathname === '/calendar/new') {
+      const dateParam = searchParams.get('date');
+      const targetDate =
+        dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)
+          ? dateParam
+          : stateRef.current.selectedCalendarDay || getTodayIso();
+      if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+        goToDateMonth(dateParam);
+      }
+      setEditingEventId(null);
+      setEventModalType('appuntamento');
+      setEventModalPrefill((prev) => ({
+        date: targetDate,
+        type: 'appuntamento',
+        startTime: prev?.startTime ?? '09:00',
+        endTime: prev?.endTime ?? '10:00',
+        isAllDay: prev?.isAllDay ?? false,
+      }));
+      setIsEventModalOpen(true);
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === activeTabId
+            ? {
+                ...t,
+                route: `${pathname}${location.search}`,
+                title: 'Calendario',
+                icon: 'calendar',
+              }
+            : t
+        )
+      );
+      return;
+    }
+
+    if (pathname === '/calendar') {
+      if (stateRef.current.isEventModalOpen && !stateRef.current.editingEventId) {
+        setIsEventModalOpen(false);
+        setEventModalPrefill(null);
+      }
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === activeTabId && t.route !== '/calendar'
+            ? { ...t, route: '/calendar', title: 'Calendario', icon: 'calendar' }
+            : t
+        )
+      );
+      return;
+    }
+
+    if (pathname.startsWith('/archive/document/')) {
+      const rawDocId = pathname.slice('/archive/document/'.length);
+      const docId = decodeURIComponent(rawDocId);
+      const matchedDoc = stateRef.current.documents.find((d) => d.id === docId);
+      if (!matchedDoc) {
+        setSelectedDocumentId(null);
+        navigate('/archive', { replace: true });
+        return;
+      }
+      setActiveFolderId(matchedDoc.folderId);
+      setSelectedDocumentId(matchedDoc.id);
+      const shortTitle =
+        matchedDoc.name.length > 24 ? `${matchedDoc.name.slice(0, 24)}…` : matchedDoc.name;
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === activeTabId
+            ? { ...t, route: pathname, title: shortTitle, icon: 'library' }
+            : t
+        )
+      );
+      return;
+    }
+
+    if (pathname.startsWith('/archive/folder/')) {
+      const rawFolderId = pathname.slice('/archive/folder/'.length);
+      const folderId = decodeURIComponent(rawFolderId);
+      const matchedFolder = stateRef.current.folders.find((f) => f.id === folderId);
+      setSelectedDocumentId(null);
+      if (!matchedFolder) {
+        setActiveFolderId(null);
+        navigate('/archive', { replace: true });
+        return;
+      }
+      setActiveFolderId(matchedFolder.id);
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === activeTabId
+            ? { ...t, route: pathname, title: matchedFolder.name, icon: 'library' }
+            : t
+        )
+      );
+      return;
+    }
+
+    if (pathname === '/archive') {
+      setSelectedDocumentId(null);
+      setActiveFolderId(null);
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === activeTabId && t.route !== '/archive'
+            ? { ...t, route: '/archive', title: 'Archivio', icon: 'library' }
+            : t
+        )
+      );
+      return;
+    }
+
+    if (pathname === '/chat/demo') {
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === activeTabId && t.route !== '/chat/demo'
+            ? { ...t, route: '/chat/demo', title: 'Chat · Demo', icon: 'chat' }
+            : t
+        )
+      );
+      return;
+    }
+  }, [activeTabId, goToDateMonth, location.pathname, location.search, navigate]);
+
   // Open an AI ActionLink ("Mostra") in a NEW internal prototype tab, keeping the current Chat tab intact
   const openActionLinkInNewTab = useCallback(
     (link: ActionLink) => {
@@ -3446,12 +3658,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const newTab: AppTab = {
           id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           title: 'Calendario',
-          route: '/calendario',
+          route: '/calendar',
           icon: 'calendar',
         };
         setTabs((prev) => [...prev, newTab]);
         setActiveTabId(newTab.id);
-        navigate('/calendario');
+        navigate('/calendar');
         if (matchedEvent) {
           window.setTimeout(() => {
             openEditEventModal(matchedEvent.id);
@@ -3464,6 +3676,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const matchedDoc = stateRef.current.documents.find((d) => d.id === link.docId);
         setLibrarySearchQuery('');
         setActiveFolderId(matchedDoc ? matchedDoc.folderId : null);
+        const targetRoute = matchedDoc
+          ? `/archive/document/${encodeURIComponent(matchedDoc.id)}`
+          : '/archive';
         const tabTitle = matchedDoc
           ? matchedDoc.name.length > 24
             ? `${matchedDoc.name.slice(0, 24)}…`
@@ -3472,17 +3687,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const newTab: AppTab = {
           id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           title: tabTitle,
-          route: '/library',
+          route: targetRoute,
           icon: 'library',
         };
         setTabs((prev) => [...prev, newTab]);
         setActiveTabId(newTab.id);
-        navigate('/library');
-        if (matchedDoc) {
-          window.setTimeout(() => {
-            setSelectedDocumentId(matchedDoc.id);
-          }, 60);
-        }
+        navigate(targetRoute);
         return;
       }
 
@@ -3491,17 +3701,20 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const matchedFolder = targetFolderId
         ? stateRef.current.folders.find((f) => f.id === targetFolderId)
         : null;
+      const targetRoute = matchedFolder
+        ? `/archive/folder/${encodeURIComponent(matchedFolder.id)}`
+        : '/archive';
       setLibrarySearchQuery('');
       setActiveFolderId(matchedFolder ? matchedFolder.id : null);
       const newTab: AppTab = {
         id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title: matchedFolder ? matchedFolder.name : 'Archivio',
-        route: '/library',
+        route: targetRoute,
         icon: 'library',
       };
       setTabs((prev) => [...prev, newTab]);
       setActiveTabId(newTab.id);
-      navigate('/library');
+      navigate(targetRoute);
     },
     [goToDateMonth, navigate, openEditEventModal]
   );

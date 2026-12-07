@@ -2,6 +2,7 @@ import type {
   CalendarEvent,
   ChatFlowId,
   ChatMessage,
+  ChatSourceItem,
   DocumentItem,
   FolderItem,
   OcrIssueItem,
@@ -323,3 +324,105 @@ export const INITIAL_SOURCE_DOC_IDS: Record<ChatFlowId, string[]> = {
   'trovare-informazione': ['doc-contratto-locazione', 'doc-bolletta-luce', 'doc-manutenzione-caldaia'],
   'verificare-documenti': ['doc-contratto-locazione', 'doc-bolletta-luce', 'doc-manutenzione-caldaia'],
 };
+
+export const DEMO_CHAT_SOURCES: ChatSourceItem[] = [
+  {
+    id: 'doc-bolletta-luce',
+    name: 'Bolletta Energia Elettrica.pdf',
+    size: '78 KB',
+    format: 'PDF',
+    isInArchive: true,
+    docId: 'doc-bolletta-luce',
+    isActive: true,
+  },
+];
+
+export const DEMO_CHAT_MESSAGES: ChatMessage[] = [
+  {
+    id: 'demo-msg-1-user',
+    role: 'user',
+    content: 'Quanto devo pagare per la bolletta della luce e quando scade?',
+    attachments: [
+      {
+        id: 'doc-bolletta-luce',
+        name: 'Bolletta Energia Elettrica.pdf',
+        size: '78 KB',
+        format: 'PDF',
+      },
+    ],
+    timestamp: '10:12',
+    modality: 'text',
+  },
+  {
+    id: 'demo-msg-1-ai',
+    role: 'assistant',
+    content:
+      'Ecco i dettagli della tua **Bolletta Energia Elettrica** (Fattura n. 2026/0048291):\n\n- **Totale da pagare:** **€ 118,45** (di cui € 100,45 di energia elettrica e € 18,00 di canone TV)\n- **Fornitore e periodo:** **Elettra Energia S.p.A.** · bimestre **01/10/2026 – 30/11/2026** (consumo rilevato: **390 kWh**)\n- **Scadenza:** **21/12/2026**\n- **Modalità di pagamento:** tramite **PagoPA** o **bonifico bancario** (nessuna domiciliazione SEPA attiva)',
+    timestamp: '10:12',
+    sourceBadge: 'Bolletta Energia Elettrica.pdf',
+    modality: 'text',
+  },
+  {
+    id: 'demo-msg-2-user',
+    role: 'user',
+    content:
+      "Aggiungi un evento nel calendario 'Pagare bolletta luce' per il 21 dicembre 2026 alle 10:00.",
+    timestamp: '10:13',
+    modality: 'text',
+  },
+  {
+    id: 'demo-msg-2-ai',
+    role: 'assistant',
+    content:
+      "Fatto! Ho aggiunto l'evento **Pagare bolletta luce** al tuo calendario per il **21 dicembre 2026 alle 10:00**, collegandolo alla Bolletta Energia Elettrica (€ 118,45).",
+    timestamp: '10:13',
+    executedActions: [
+      {
+        summary: 'Evento creato: Pagare bolletta luce (21/12/2026 · 10:00)',
+        ctaType: 'calendar',
+      },
+    ],
+    actionLinks: [
+      {
+        label: 'Mostra nel Calendario',
+        type: 'calendar',
+        date: '2026-12-21',
+      },
+    ],
+    modality: 'text',
+  },
+  {
+    id: 'demo-msg-3-user',
+    role: 'user',
+    content:
+      "Crea una nuova cartella chiamata 'Da pagare' nell'archivio e sposta lì la bolletta della luce.",
+    timestamp: '10:14',
+    modality: 'text',
+  },
+  {
+    id: 'demo-msg-3-ai',
+    role: 'assistant',
+    content:
+      "Fatto! Ho creato la cartella **Da pagare** nella root dell'Archivio e vi ho spostato dentro la **Bolletta Energia Elettrica**.",
+    timestamp: '10:14',
+    executedActions: [
+      {
+        summary: 'Cartella creata: Da pagare (Archivio)',
+        ctaType: 'library',
+      },
+      {
+        summary: 'Spostato: Bolletta Energia Elettrica.pdf → Da pagare',
+        ctaType: 'doc',
+        docId: 'doc-bolletta-luce',
+      },
+    ],
+    actionLinks: [
+      {
+        label: 'Mostra in Archivio',
+        type: 'archive',
+        folderId: null,
+      },
+    ],
+    modality: 'text',
+  },
+];

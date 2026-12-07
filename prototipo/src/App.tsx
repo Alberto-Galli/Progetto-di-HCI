@@ -20,9 +20,18 @@ export const App: React.FC = () => {
           <AppShell>
             <Routes>
               <Route path="/" element={<HomePage />} />
-              <Route path="/library" element={<LibraryPage />} />
-              <Route path="/calendario" element={<CalendarPage />} />
+              <Route path="/archive" element={<LibraryPage />} />
+              <Route path="/archive/folder/:folderId" element={<LibraryPage />} />
+              <Route path="/archive/document/:docId" element={<LibraryPage />} />
+              <Route path="/library" element={<Navigate to="/archive" replace />} />
+              <Route path="/calendar" element={<CalendarPage />} />
+              <Route path="/calendar/new" element={<CalendarPage />} />
+              <Route path="/calendario" element={<Navigate to="/calendar" replace />} />
               <Route path="/carica" element={<UploadPage />} />
+              <Route
+                path="/chat/demo"
+                element={<ChatFlowPage flowId="trovare-informazione" demoMode />}
+              />
               <Route
                 path="/chat/capire-contratto"
                 element={<ChatFlowPage flowId="capire-contratto" />}

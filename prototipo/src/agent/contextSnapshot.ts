@@ -3,12 +3,16 @@ import type { AgentContextSnapshot, AppStateData, ChatFlowId } from '../types/ap
 
 const SCREEN_TITLES: Record<string, string> = {
   '/': 'Dashboard · Homepage',
-  '/library': 'Libreria documenti',
+  '/archive': 'Archivio documenti',
+  '/library': 'Archivio documenti',
+  '/calendar': 'Calendario',
+  '/calendar/new': 'Calendario · Nuovo evento',
   '/calendario': 'Calendario',
   '/carica': 'Caricamento documenti e OCR',
   '/chat/capire-contratto': 'Chat · Capire il contratto',
   '/chat/trovare-informazione': 'Chat · Trovare un’informazione',
   '/chat/verificare-documenti': 'Chat · Verificare i documenti',
+  '/chat/cronologia': 'Cronologia chat',
   '/voce': 'Chat vocale',
   '/voce-live': 'House · Modalità vocale espansa',
 };
@@ -94,7 +98,7 @@ function buildVisibleContent(
     };
   }
 
-  if (route === '/library') {
+  if (route === '/archive' || route.startsWith('/archive/') || route === '/library') {
     const activeFolder = state.folders.find((f) => f.id === state.activeFolderId);
     const breadcrumb: string[] = ['Archivio'];
     const trail: string[] = [];
@@ -132,7 +136,7 @@ function buildVisibleContent(
     };
   }
 
-  if (route === '/calendario') {
+  if (route === '/calendar' || route.startsWith('/calendar/') || route === '/calendario') {
     const todayIso = getTodayIso();
     const weekDays = getWeekDays(state.calendarCursorDate);
     const weekStart = weekDays[0]?.iso ?? state.calendarCursorDate;
