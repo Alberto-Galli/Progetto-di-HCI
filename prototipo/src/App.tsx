@@ -11,6 +11,7 @@ import { ChatHistoryPage } from './pages/ChatHistoryPage';
 import { UploadPage } from './pages/UploadPage';
 import { VoiceChatPage } from './pages/VoiceChatPage';
 import { VoiceLivePage } from './pages/VoiceLivePage';
+import { DocumentViewerPage } from './pages/DocumentViewerPage';
 
 export const App: React.FC = () => {
   return (
@@ -23,6 +24,7 @@ export const App: React.FC = () => {
               <Route path="/archive" element={<LibraryPage />} />
               <Route path="/archive/folder/:folderId" element={<LibraryPage />} />
               <Route path="/archive/document/:docId" element={<LibraryPage />} />
+              <Route path="/document/:docId" element={<DocumentViewerPage />} />
               <Route path="/library" element={<Navigate to="/archive" replace />} />
               <Route path="/calendar" element={<CalendarPage />} />
               <Route path="/calendar/new" element={<CalendarPage />} />

@@ -1,7 +1,8 @@
 /**
- * Calendar formatting, AM-PM time slot generation, contrast calculation,
- * and date arithmetic utilities (Monday-first European week).
+ * Calendar formatting (24-hour Italian format), contrast calculation,
+ * date arithmetic, Italian long/short dates, and recurrence expansion utilities.
  */
+import type { CalendarRecurrenceRule } from '../types/app';
 
 export const MONTH_SHORT_IT = [
   'Gen',
@@ -16,6 +17,21 @@ export const MONTH_SHORT_IT = [
   'Ott',
   'Nov',
   'Dic',
+] as const;
+
+export const MONTH_FULL_IT = [
+  'gennaio',
+  'febbraio',
+  'marzo',
+  'aprile',
+  'maggio',
+  'giugno',
+  'luglio',
+  'agosto',
+  'settembre',
+  'ottobre',
+  'novembre',
+  'dicembre',
 ] as const;
 
 export const WEEKDAYS_SHORT_IT = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'] as const;
@@ -126,31 +142,93 @@ export function formatShortMonthYear(year: number, monthIndex: number): string {
   return `${MONTH_SHORT_IT[monthIndex] ?? 'Gen'} ${year}`;
 }
 
-export function formatHourAmPm(hour24: number): string {
-  const h = ((hour24 % 24) + 24) % 24;
-  if (h === 0) return '12 AM';
-  if (h < 12) return `${h} AM`;
-  if (h === 12) return '12 PM';
-  return `${h - 12} PM`;
+export function formatItalianLongDate(iso?: string | null): string {
+  if (!iso) return '';
+  const clean = iso.slice(0, 10);
+  const [y, m, d] = clean.split('-').map((n) => parseInt(n, 10));
+  if (!y || !m || !d) return iso;
+  return `${d} ${MONTH_FULL_IT[m - 1] ?? ''} ${y}`.trim();
 }
 
-export function formatTimeAmPm(hhmm?: string): string {
+export function formatItalianShortDate(iso?: string | null): string {
+  if (!iso) return '';
+  const clean = iso.slice(0, 10);
+  const [y, m, d] = clean.split('-').map((n) => parseInt(n, 10));
+  if (!y || !m || !d) return iso;
+  return `${String(d).padStart(2, '0')} ${(MONTH_SHORT_IT[m - 1] ?? '').toLowerCase()} ${y}`.trim();
+}
+
+export function formatHour24(hour24: number): string {
+  const h = ((hour24 % 24) + 24) % 24;
+  return `${String(h).padStart(2, '0')}:00`;
+}
+
+export function formatTime24(hhmm?: string): string {
   if (!hhmm) return '';
   const [hStr, mStr] = hhmm.split(':');
   const h = parseInt(hStr, 10);
   const m = parseInt(mStr ?? '0', 10);
   if (Number.isNaN(h)) return hhmm;
-  const suffix = h >= 12 ? 'PM' : 'AM';
-  const h12 = h % 12 === 0 ? 12 : h % 12;
-  const mm = String(Number.isNaN(m) ? 0 : m).padStart(2, '0');
-  return `${h12}:${mm} ${suffix}`;
+  return `${String(((h % 24) + 24) % 24).padStart(2, '0')}:${String(Number.isNaN(m) ? 0 : m).padStart(2, '0')}`;
+}
+
+export function formatTimeRange24(startTime?: string, endTime?: string, isAllDay?: boolean): string {
+  if (isAllDay || !startTime) return 'Tutto il giorno';
+  const start = formatTime24(startTime);
+  if (!endTime) return start;
+  return `${start} – ${formatTime24(endTime)}`;
+}
+
+// Compatibility aliases delegating to 24-hour Italian formatting
+export function formatHourAmPm(hour24: number): string {
+  return formatHour24(hour24);
+}
+
+export function formatTimeAmPm(hhmm?: string): string {
+  return formatTime24(hhmm);
 }
 
 export function formatTimeRangeAmPm(startTime?: string, endTime?: string, isAllDay?: boolean): string {
-  if (isAllDay || !startTime) return 'Tutto il giorno';
-  const start = formatTimeAmPm(startTime);
-  if (!endTime) return start;
-  return `${start} – ${formatTimeAmPm(endTime)}`;
+  return formatTimeRange24(startTime, endTime, isAllDay);
+}
+
+export function formatRecurrenceLabel(rule?: CalendarRecurrenceRule): string {
+  if (!rule || rule.frequency === 'none') return 'Non si ripete';
+  const base =
+    rule.frequency === 'weekly'
+      ? 'Ogni settimana'
+      : rule.frequency === 'monthly'
+        ? 'Ogni mese'
+        : 'Ogni anno';
+  if (rule.until) return `${base} fino al ${formatItalianShortDate(rule.until)}`;
+  if (rule.count && rule.count > 1) return `${base} (${rule.count} volte)`;
+  return base;
+}
+
+export function expandRecurringDates(
+  startIso: string,
+  rule?: CalendarRecurrenceRule
+): string[] {
+  if (!rule || rule.frequency === 'none') return [startIso];
+
+  const defaultMax =
+    rule.frequency === 'weekly' ? 12 : rule.frequency === 'monthly' ? 12 : 5;
+  const maxOccurrences = Math.min(36, Math.max(1, rule.count ?? (rule.until ? 36 : defaultMax)));
+  const untilIso = rule.until && /^\d{4}-\d{2}-\d{2}$/.test(rule.until) ? rule.until : null;
+
+  const dates: string[] = [];
+  for (let i = 0; i < maxOccurrences; i++) {
+    const nextIso =
+      rule.frequency === 'weekly'
+        ? addDaysIso(startIso, i * 7)
+        : rule.frequency === 'monthly'
+          ? addMonthsIso(startIso, i)
+          : addMonthsIso(startIso, i * 12);
+
+    if (untilIso && nextIso > untilIso) break;
+    dates.push(nextIso);
+  }
+  return dates.length > 0 ? dates : [startIso];
 }
 
 export function timeToMinutes(hhmm: string): number {
@@ -166,14 +244,16 @@ export function minutesToTime(totalMinutes: number): string {
 }
 
 /**
- * 48 half-hour time slots in 24h value + AM-PM display label (12:00 AM .. 11:30 PM).
+ * 48 half-hour time slots in 24-hour Italian format ("00:00" .. "23:30").
  */
-export const TIME_SLOTS_AMPM: Array<{ value: string; label: string }> = Array.from(
+export const TIME_SLOTS_24H: Array<{ value: string; label: string }> = Array.from(
   { length: 48 },
   (_, idx) => {
     const h = Math.floor(idx / 2);
     const m = (idx % 2) * 30;
     const value = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-    return { value, label: formatTimeAmPm(value) };
+    return { value, label: value };
   }
 );
+
+export const TIME_SLOTS_AMPM = TIME_SLOTS_24H;

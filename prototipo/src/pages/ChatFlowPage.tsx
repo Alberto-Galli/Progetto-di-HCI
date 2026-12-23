@@ -16,13 +16,31 @@ import {
   SquarePen,
   History,
   RotateCcw,
+  AlertTriangle,
+  AlertCircle,
+  Pencil,
+  Trash2,
+  Calendar as CalendarIcon,
+  Repeat,
+  X,
+  BookOpen,
+  PanelLeftOpen,
+  PanelLeftClose,
+  FilePenLine,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
 import { PromptBar } from '../components/PromptBar';
 import { HomeUploadModal } from '../components/HomeUploadModal';
+import { ChatDocumentDiffPanel, DocumentDiffCard } from '../components/ChatDocumentDiffPanel';
+import { PdfReaderEditor, isPdfDocument } from '../components/PdfReaderEditor';
 import { DEMO_CHAT_MESSAGES, DEMO_CHAT_SOURCES } from '../data/mockData';
-import type { ChatFlowId, ChatSourceItem, DocumentItem } from '../types/app';
+import {
+  formatItalianLongDate,
+  formatRecurrenceLabel,
+  formatTimeRange24,
+} from '../agent/calendarUtils';
+import type { ChatFlowId, ChatSourceItem, DocumentEditDiff, DocumentItem } from '../types/app';
 
 const FLOW_LABELS: Record<ChatFlowId, string> = {
   'capire-contratto': 'Capire il contratto',
@@ -79,12 +97,20 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
     chatSources,
     documentChatSources,
     activeChatSessionId,
+    customChatTitles,
     chatHistory,
     documents,
     isChatProcessing,
     sendChatMessage,
     sendDocumentChatMessage,
     startNewChat,
+    renameActiveChatSession,
+    editAndResendChatMessage,
+    deleteChatTurn,
+    retryChatMessage,
+    confirmCalendarProposal,
+    cancelCalendarProposal,
+    revertDocumentDiff,
     toggleChatSource,
     saveChatSourceToArchive,
     recoverChatDeletedDocuments,
@@ -101,6 +127,17 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
   const [sourcePendingArchive, setSourcePendingArchive] = useState<ChatSourceItem | null>(null);
   const [recentlyArchivedIds, setRecentlyArchivedIds] = useState<string[]>([]);
   const [demoSources, setDemoSources] = useState<ChatSourceItem[]>(DEMO_CHAT_SOURCES);
+  const [demoTitle, setDemoTitle] = useState<string>('Bolletta Energia Elettrica');
+  const [isEditingHeaderTitle, setIsEditingHeaderTitle] = useState<boolean>(false);
+  const [headerTitleDraft, setHeaderTitleDraft] = useState<string>('');
+  const [isSourcesDrawerOpen, setIsSourcesDrawerOpen] = useState<boolean>(false);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingMessageDraft, setEditingMessageDraft] = useState<string>('');
+  const [leftPaneDocId, setLeftPaneDocId] = useState<string | null>(null);
+  const [leftPaneTab, setLeftPaneTab] = useState<'reader' | 'details'>('reader');
+  const [leftPaneFocusPage, setLeftPaneFocusPage] = useState<number | undefined>(undefined);
+  const [leftPaneDiff, setLeftPaneDiff] = useState<DocumentEditDiff | null>(null);
+  const dismissedAtMsgCountRef = useRef<number | null>(null);
 
   const activeDoc = !demoMode && docId ? documents.find((d) => d.id === docId) ?? null : null;
   const messages = demoMode
@@ -136,16 +173,167 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
     return chatSources[flowId] ?? [];
   }, [activeDoc, chatSources, demoMode, demoSources, docId, documentChatSources, flowId]);
 
+  const resolveDocById = (targetId: string | null | undefined): DocumentItem | null => {
+    if (!targetId) return null;
+    const archived = documents.find((d) => d.id === targetId);
+    if (archived) return archived;
+    const fromSource = currentSources.find(
+      (s) => s.id === targetId || s.docId === targetId
+    )?.transientDoc;
+    return fromSource ?? null;
+  };
+
+  // All PDF documents linked to this conversation for quick left-pane switching
+  const pdfSourcesInChat = useMemo(() => {
+    const items: DocumentItem[] = [];
+    const seen = new Set<string>();
+    for (const s of currentSources) {
+      const id = s.docId ?? s.id;
+      const d = documents.find((x) => x.id === id) ?? s.transientDoc ?? null;
+      if (d && isPdfDocument(d) && !seen.has(d.id)) {
+        seen.add(d.id);
+        items.push(d);
+      }
+    }
+    return items;
+  }, [currentSources, documents]);
+
+  // Automatically determine the latest discussed document (for auto 50/50 split-view)
+  const latestDiscussedDocId = useMemo<string | null>(() => {
+    if (demoMode) return 'doc-bolletta-luce';
+    if (docId) return docId;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m.documentDiffs && m.documentDiffs.length > 0) {
+        return m.documentDiffs[0].docId;
+      }
+      if (m.citations && m.citations.length > 0) {
+        return m.citations[0].docId;
+      }
+      if (m.highlightDocId) {
+        return m.highlightDocId;
+      }
+      if (m.attachments && m.attachments.length > 0) {
+        const attId = m.attachments[0].id;
+        if (attId) return attId;
+      }
+    }
+    if (currentSources.length > 0) {
+      const firstActive = currentSources.find((s) => s.isActive);
+      if (firstActive) return firstActive.docId ?? firstActive.id;
+    }
+    return null;
+  }, [currentSources, demoMode, docId, messages]);
+
+  // Auto-open the 50/50 left PDF reader when discussing a document (respecting manual close)
+  useEffect(() => {
+    if (!latestDiscussedDocId) {
+      setLeftPaneDocId(null);
+      return;
+    }
+    if (leftPaneDocId) return;
+    if (
+      dismissedAtMsgCountRef.current !== null &&
+      messages.length <= dismissedAtMsgCountRef.current
+    ) {
+      return;
+    }
+    const targetDoc = resolveDocById(latestDiscussedDocId);
+    if (targetDoc && isPdfDocument(targetDoc)) {
+      setLeftPaneDocId(targetDoc.id);
+      setLeftPaneTab('reader');
+      dismissedAtMsgCountRef.current = null;
+    }
+  }, [latestDiscussedDocId, leftPaneDocId, messages.length]);
+
+  const leftPaneDoc = useMemo<DocumentItem | null>(() => {
+    if (!leftPaneDocId) return null;
+    const archived = documents.find((d) => d.id === leftPaneDocId);
+    if (archived) return archived;
+    return (
+      currentSources.find((s) => s.id === leftPaneDocId || s.docId === leftPaneDocId)
+        ?.transientDoc ?? null
+    );
+  }, [currentSources, documents, leftPaneDocId]);
+
+  const openDocumentInSplitView = (
+    targetDocId: string,
+    options?: { page?: number; tab?: 'reader' | 'details'; diff?: DocumentEditDiff | null }
+  ) => {
+    const target = resolveDocById(targetDocId);
+    if (!target) {
+      openDocumentModal(targetDocId);
+      return;
+    }
+    dismissedAtMsgCountRef.current = null;
+    setLeftPaneDocId(target.id);
+    if (options?.tab) {
+      setLeftPaneTab(options.tab);
+    } else {
+      setLeftPaneTab(isPdfDocument(target) ? 'reader' : 'details');
+    }
+    setLeftPaneFocusPage(options?.page);
+    setLeftPaneDiff(options?.diff ?? null);
+  };
+
+  const closeSplitView = () => {
+    dismissedAtMsgCountRef.current = messages.length;
+    setLeftPaneDocId(null);
+    setLeftPaneDiff(null);
+  };
+
+  // Close lateral Fonti drawer on Escape
+  useEffect(() => {
+    if (!isSourcesDrawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setIsSourcesDrawerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSourcesDrawerOpen]);
+
+  // Reset inline title editor when switching sessions
   const activeSessionKey = docId ? `doc-session-${docId}` : activeChatSessionId[flowId];
+  useEffect(() => {
+    setIsEditingHeaderTitle(false);
+  }, [activeSessionKey]);
+
   const activeHistoryEntry = chatHistory.find((h) => h.id === activeSessionKey);
+  const customTitle = !demoMode ? customChatTitles[activeSessionKey] : undefined;
   const headerTitle = demoMode
-    ? 'Bolletta Energia Elettrica'
-    : activeDoc
-      ? activeDoc.name
-      : messages.length === 0
-        ? 'Nuova chat'
-        : activeHistoryEntry?.title || FLOW_LABELS[flowId];
+    ? demoTitle
+    : customTitle ||
+      activeHistoryEntry?.title ||
+      (activeDoc
+        ? activeDoc.name
+        : messages.length === 0
+          ? 'Nuova chat'
+          : FLOW_LABELS[flowId]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const handleStartEditHeaderTitle = () => {
+    setHeaderTitleDraft(headerTitle);
+    setIsEditingHeaderTitle(true);
+  };
+
+  const handleSaveHeaderTitle = () => {
+    const cleaned = headerTitleDraft.trim();
+    if (!cleaned) {
+      setIsEditingHeaderTitle(false);
+      return;
+    }
+    if (demoMode) {
+      setDemoTitle(cleaned);
+    } else {
+      renameActiveChatSession(flowId, cleaned, docId);
+    }
+    setIsEditingHeaderTitle(false);
+  };
+
+  const activeSourcesCount = currentSources.filter((s) => s.isActive).length;
 
   const handleSend = (text: string, attachedDocs: DocumentItem[] = []) => {
     if (demoMode) {
@@ -200,7 +388,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
   };
 
   const handleOpenChatHistory = () => {
-    navigateTo('/chat/cronologia', 'Cronologia chat', 'chat', {
+    navigateTo('/chat/cronologia', 'Cronologia chat', 'history', {
       returnRoute: location.pathname,
       flowId,
       docId,
@@ -229,28 +417,131 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
   }, [demoMode, messages, isChatProcessing]);
 
   return (
-    <div className="flex-1 h-full min-h-0 flex flex-col relative overflow-hidden">
-      {/* Top Bar inside Chat Canvas */}
-      <div className="px-6 pt-4 pb-3 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3">
+    <div className="flex-1 h-full min-h-0 flex flex-col relative overflow-hidden bg-white">
+      {/* Refreshed Top Bar inside Chat Canvas */}
+      <header className="px-4 sm:px-5 py-2.5 border-b border-[#edf1ef] bg-white flex items-center justify-between gap-3 shrink-0 z-30">
+        {/* Left: Back + Inline Directly Editable Chat Title */}
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <button
             type="button"
             onClick={goBack}
-            className="w-8 h-7 rounded-full border border-[#616161] flex items-center justify-center text-[#616161] hover:bg-[#f5f5f5] transition-colors cursor-pointer"
+            className="w-8 h-7 rounded-full border border-[#616161]/70 flex items-center justify-center text-[#4a524f] hover:bg-[#f2f5f4] transition-colors cursor-pointer shrink-0"
             title="Indietro"
             aria-label="Torna indietro"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
 
-          <div className="h-[34px] px-3.5 rounded-[12px] border-2 border-[#191919]/10 flex items-center gap-2 text-[15px] text-[#191919]/80 font-normal max-w-[320px]">
-            {activeDoc && <FileText className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />}
-            <span className="truncate">{headerTitle}</span>
-          </div>
+          {isEditingHeaderTitle ? (
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 max-w-[420px]">
+              <input
+                type="text"
+                value={headerTitleDraft}
+                onChange={(e) => setHeaderTitleDraft(e.target.value)}
+                autoFocus
+                onFocus={(e) => e.currentTarget.select()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSaveHeaderTitle();
+                  } else if (e.key === 'Escape') {
+                    setIsEditingHeaderTitle(false);
+                  }
+                }}
+                aria-label="Modifica nome chat"
+                className="flex-1 min-w-0 h-[34px] px-3 rounded-[11px] border-2 border-[#0f6b52] bg-[#f8fbf9] text-[14.5px] font-medium text-[#141414] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleSaveHeaderTitle}
+                className="w-8 h-8 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white flex items-center justify-center shrink-0 cursor-pointer"
+                title="Salva nome chat"
+                aria-label="Salva nome chat"
+              >
+                <Check className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsEditingHeaderTitle(false)}
+                className="w-8 h-8 rounded-full bg-[#f2f5f4] hover:bg-[#e4eae7] text-[#4a524f] flex items-center justify-center shrink-0 cursor-pointer"
+                title="Annulla modifica"
+                aria-label="Annulla modifica"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleStartEditHeaderTitle}
+              className="group h-[34px] pl-3 pr-2.5 rounded-[11px] border border-[#dce3e0] hover:border-[#0f6b52]/50 hover:bg-[#f6faf8] flex items-center gap-2 text-[14.5px] font-medium text-[#141414] max-w-[360px] min-w-0 transition-colors cursor-pointer"
+              title="Clicca per rinominare la chat"
+              aria-label={`Rinomina chat: ${headerTitle}`}
+            >
+              {activeDoc && <FileText className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />}
+              <span className="truncate">{headerTitle}</span>
+              <Pencil className="w-3.5 h-3.5 text-[#8a9390] group-hover:text-[#0f6b52] shrink-0 transition-colors" />
+            </button>
+          )}
         </div>
 
-        {/* Top-Right: ONLY 2 Icon-Only Quick Action Buttons (Nuova chat, Cronologia chat) */}
+        {/* Right: Split-View PDF Toggle · Compact Fonti Drawer Button · Nuova chat · Cronologia */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {(leftPaneDoc || latestDiscussedDocId) && (
+            <button
+              type="button"
+              onClick={() => {
+                if (leftPaneDoc) {
+                  closeSplitView();
+                } else if (latestDiscussedDocId) {
+                  openDocumentInSplitView(latestDiscussedDocId);
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-full border text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                leftPaneDoc
+                  ? 'bg-[#edf5f1] border-[#cde2d8] text-[#0f6b52]'
+                  : 'bg-[#f5f7f6] hover:bg-[#e8eeeb] border-[#e2e8e5] text-[#3a4240]'
+              }`}
+              title={leftPaneDoc ? 'Chiudi lettore documento' : 'Apri documento affiancato'}
+            >
+              {leftPaneDoc ? (
+                <PanelLeftClose className="w-4 h-4 shrink-0" />
+              ) : (
+                <PanelLeftOpen className="w-4 h-4 shrink-0" />
+              )}
+              <span className="hidden sm:inline">
+                {leftPaneDoc ? 'Chiudi editor' : 'Apri PDF'}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsSourcesDrawerOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-full border text-[12.5px] font-semibold transition-colors cursor-pointer ${
+              isSourcesDrawerOpen
+                ? 'bg-[#0f6b52] border-[#0f6b52] text-white'
+                : 'bg-[#f5f7f6] hover:bg-[#e8eeeb] border-[#e2e8e5] text-[#0f6b52]'
+            }`}
+            title="Apri pannello Fonti"
+            aria-label="Apri pannello Fonti"
+            aria-expanded={isSourcesDrawerOpen}
+          >
+            <BookOpen className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Fonti</span>
+            <span
+              className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold ${
+                isSourcesDrawerOpen
+                  ? 'bg-white/20 text-white'
+                  : 'bg-white text-[#0f6b52] border border-[#d6e4dd]'
+              }`}
+            >
+              {currentSources.length > 0
+                ? `${activeSourcesCount}/${currentSources.length}`
+                : '0'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={handleStartFreshChat}
@@ -271,58 +562,108 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
             <History className="w-[17px] h-[17px]" />
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Center Conversation (permanently centered to viewport) + Out-of-Flow Right Sources Panel */}
-      <div className="flex-1 min-h-0 relative">
-        <div
-          ref={scrollRef}
-          className="w-full h-full overflow-y-auto prompt-textarea-scroll px-6 pb-28 pt-4"
-        >
-          <div className="max-w-[740px] mx-auto space-y-7">
-            {/* Compact inline Sources bar on narrow viewports (<1280px) so it never overlaps the centered chat */}
-            {currentSources.length > 0 && (
-              <div className="xl:hidden bg-[#f7f7f7] rounded-[16px] p-2.5 border border-[#ecefef] space-y-2">
-                <span className="block text-[13px] font-semibold text-[#141414] px-1">
-                  Sources ({currentSources.length})
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {currentSources.map((source) => {
-                    const targetDocId = source.docId ?? source.id;
-                    const isInArchive =
-                      source.isInArchive || documents.some((d) => d.id === targetDocId);
-                    return (
-                      <div
-                        key={`compact-${source.id}`}
-                        className="inline-flex items-center gap-1.5 bg-[#e9eceb] rounded-[10px] px-2.5 py-1.5 max-w-[240px]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openDocumentModal(targetDocId)}
-                          className="flex items-center gap-1.5 min-w-0 cursor-pointer text-left"
-                        >
-                          <FileText className="w-3.5 h-3.5 text-[#d13b3b] shrink-0" />
-                          <span className="text-[12px] font-medium text-[#141414] truncate">
-                            {source.name}
-                          </span>
-                        </button>
-                        {!isInArchive && (
-                          <button
-                            type="button"
-                            onClick={() => setSourcePendingArchive(source)}
-                            className="w-5 h-5 rounded-full bg-white hover:bg-[#0f6b52] text-[#0f6b52] hover:text-white border border-[#cde0d7] flex items-center justify-center shrink-0 cursor-pointer"
-                            title="Salva in Archivio"
-                            aria-label={`Salva ${source.name} in Archivio`}
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+      {/* Main Workspace: Automatic 50/50 Split-View (Left PDF Reader/Editor · Right Chat) */}
+      <div className="flex-1 min-h-0 flex relative overflow-hidden">
+        {/* LEFT HALF: Document PDF Reader / Highlighter / Sticky Notes + Dati & Modifiche */}
+        {leftPaneDoc && (
+          <section
+            aria-label="Editor documento affiancato"
+            className="w-full lg:w-1/2 lg:min-w-[380px] h-full min-h-0 flex flex-col border-r border-[#e1e7e4] bg-[#f4f7f5] absolute inset-0 z-20 lg:static lg:z-auto shrink-0"
+          >
+            {/* Left Pane Mini-Header: Doc selector + Lettore PDF / Dati & Modifiche switch */}
+            <div className="px-3.5 py-2 bg-[#fafcfb] border-b border-[#e4eae7] flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <FileText className="w-4 h-4 text-[#d13b3b] shrink-0" />
+                {pdfSourcesInChat.length > 1 && isPdfDocument(leftPaneDoc) ? (
+                  <select
+                    value={leftPaneDoc.id}
+                    onChange={(e) =>
+                      openDocumentInSplitView(e.target.value, { tab: 'reader' })
+                    }
+                    className="h-7 max-w-[210px] rounded-lg border border-[#d6dedb] bg-white px-2 text-[12.5px] font-semibold text-[#141414] focus:outline-none focus:border-[#0f6b52] truncate"
+                    aria-label="Cambia documento PDF"
+                  >
+                    {pdfSourcesInChat.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-[13px] font-semibold text-[#141414] truncate">
+                    {leftPaneDoc.name}
+                  </span>
+                )}
               </div>
-            )}
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <div className="inline-flex items-center bg-[#edf1ef] p-0.5 rounded-full">
+                  <button
+                    type="button"
+                    onClick={() => setLeftPaneTab('reader')}
+                    className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                      leftPaneTab === 'reader'
+                        ? 'bg-white text-[#0f6b52] shadow-2xs'
+                        : 'text-[#5c6663] hover:text-[#141414]'
+                    }`}
+                  >
+                    <BookOpen className="w-3 h-3" />
+                    <span>Lettore PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLeftPaneTab('details')}
+                    className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors ${
+                      leftPaneTab === 'details'
+                        ? 'bg-white text-[#0f6b52] shadow-2xs'
+                        : 'text-[#5c6663] hover:text-[#141414]'
+                    }`}
+                  >
+                    <FilePenLine className="w-3 h-3" />
+                    <span>Dati & Modifiche</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={closeSplitView}
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[#5c6663] hover:bg-[#e7ecea] cursor-pointer"
+                  title="Chiudi editor documento"
+                  aria-label="Chiudi editor documento"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              {leftPaneTab === 'reader' ? (
+                <PdfReaderEditor
+                  doc={leftPaneDoc}
+                  focusPage={leftPaneFocusPage}
+                  className="flex-1"
+                />
+              ) : (
+                <ChatDocumentDiffPanel
+                  docId={leftPaneDoc.id}
+                  highlightedDiff={leftPaneDiff}
+                  onClose={closeSplitView}
+                  embedded
+                />
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* RIGHT HALF (or 100% when closed): Conversation Column + Scoped Bottom PromptBar */}
+        <div className="flex-1 min-w-0 h-full flex flex-col relative bg-white overflow-hidden">
+          <div
+            ref={scrollRef}
+            className="flex-1 min-h-0 overflow-y-auto prompt-textarea-scroll px-5 sm:px-6 pb-32 pt-5"
+          >
+            <div className={`${leftPaneDoc ? 'max-w-[660px]' : 'max-w-[740px]'} mx-auto space-y-6`}>
             {/* Clean empty state for a brand new chat */}
             {messages.length === 0 && !isChatProcessing && (
               <div className="py-16 flex flex-col items-center text-center space-y-5">
@@ -425,9 +766,92 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                         </div>
                       </button>
                     )}
-                    <div className="bg-[#28b28d]/20 rounded-[19px] px-4 py-2.5 max-w-[580px]">
-                      <p className="text-[15.5px] leading-[1.45] text-[#191919]/85">{msg.content}</p>
-                    </div>
+                    {editingMessageId === msg.id ? (
+                      <div className="w-full max-w-[580px] bg-[#edf5f1] border border-[#cde3d8] rounded-[19px] p-3 space-y-2.5">
+                        <textarea
+                          value={editingMessageDraft}
+                          onChange={(e) => setEditingMessageDraft(e.target.value)}
+                          rows={3}
+                          autoFocus
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              setEditingMessageId(null);
+                            } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                              e.preventDefault();
+                              editAndResendChatMessage(msg.id, editingMessageDraft, {
+                                flowId: docId ? undefined : flowId,
+                                docId,
+                              });
+                              setEditingMessageId(null);
+                            }
+                          }}
+                          className="w-full bg-white rounded-[12px] border border-[#cde3d8] px-3 py-2 text-[14.5px] text-[#141414] focus:outline-none focus:border-[#0f6b52] resize-y"
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingMessageId(null)}
+                            className="inline-flex items-center gap-1 h-8 px-3 rounded-full bg-white hover:bg-[#f5f5f5] border border-[#d6dedb] text-[12.5px] font-medium text-[#4a5451] cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            Annulla
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!editingMessageDraft.trim()}
+                            onClick={() => {
+                              editAndResendChatMessage(msg.id, editingMessageDraft, {
+                                flowId: docId ? undefined : flowId,
+                                docId,
+                              });
+                              setEditingMessageId(null);
+                            }}
+                            className="inline-flex items-center gap-1 h-8 px-3.5 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] disabled:opacity-50 text-white text-[12.5px] font-semibold cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Salva e rigenera
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="group flex items-end gap-1.5 max-w-[640px]">
+                        {!demoMode && (
+                          <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center gap-1 shrink-0 pb-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingMessageId(msg.id);
+                                setEditingMessageDraft(msg.content);
+                              }}
+                              className="w-7 h-7 rounded-full bg-[#f5f7f6] hover:bg-[#e5eeea] text-[#5c6663] hover:text-[#0f6b52] flex items-center justify-center cursor-pointer"
+                              title="Modifica messaggio e rigenera risposta"
+                              aria-label="Modifica messaggio"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                deleteChatTurn(msg.id, {
+                                  flowId: docId ? undefined : flowId,
+                                  docId,
+                                })
+                              }
+                              className="w-7 h-7 rounded-full bg-[#f5f7f6] hover:bg-red-50 text-[#5c6663] hover:text-red-600 flex items-center justify-center cursor-pointer"
+                              title="Elimina messaggio"
+                              aria-label="Elimina messaggio"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                        <div className="bg-[#28b28d]/20 rounded-[19px] px-4 py-2.5 max-w-[580px]">
+                          <p className="text-[15.5px] leading-[1.45] text-[#191919]/85">
+                            {msg.content}
+                          </p>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -441,18 +865,195 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                       )}
                     </div>
 
-                    {/* Executed Client Tool Actions Pills (silent execution in chat) */}
+                    {/* Executed Client Tool Actions Pills (honest status: success / warning / error — Problema 3) */}
                     {msg.executedActions && msg.executedActions.length > 0 && (
                       <div className="flex flex-wrap gap-2 pt-1">
-                        {msg.executedActions.map((act, idx) => (
-                          <div
-                            key={`${msg.id}-act-${idx}`}
-                            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#edf5f1] border border-[#cde3d8] text-[12.5px] text-[#0f6b52] font-medium"
-                          >
-                            <Check className="w-3.5 h-3.5 shrink-0" />
-                            <span>{act.summary}</span>
+                        {msg.executedActions.map((act, idx) => {
+                          const status = act.status ?? 'success';
+                          const pillClass =
+                            status === 'error'
+                              ? 'bg-red-50 border-red-200 text-red-800'
+                              : status === 'warning'
+                                ? 'bg-amber-50 border-amber-200 text-amber-800'
+                                : 'bg-[#edf5f1] border-[#cde3d8] text-[#0f6b52]';
+                          return (
+                            <div
+                              key={`${msg.id}-act-${idx}`}
+                              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-[12.5px] font-medium ${pillClass}`}
+                            >
+                              {status === 'error' ? (
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                              ) : status === 'warning' ? (
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>{act.summary}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Inline Calendar Event Proposal Card (Problema 8: Confirm / Cancel before saving) */}
+                    {msg.pendingCalendarProposal && !msg.isStreaming && (() => {
+                      const prop = msg.pendingCalendarProposal;
+                      const ev = prop.eventInput;
+                      return (
+                        <div className="rounded-[20px] border border-[#cde3d8] bg-[#f7faf8] p-4 space-y-3 max-w-[540px]">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-8 h-8 rounded-xl bg-[#def0e5] text-[#0f6b52] flex items-center justify-center shrink-0">
+                                <CalendarIcon className="w-4 h-4" />
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0f6b52]">
+                                  {prop.mode === 'update'
+                                    ? 'Modifica evento proposta'
+                                    : 'Nuovo evento proposto'}
+                                </p>
+                                <p className="text-[15px] font-semibold text-[#141414] truncate">
+                                  {ev.title}
+                                </p>
+                              </div>
+                            </div>
+                            {prop.status === 'confirmed' && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#def0e5] text-[#0f6b52] text-[12px] font-semibold shrink-0">
+                                <Check className="w-3.5 h-3.5" />
+                                Confermato
+                              </span>
+                            )}
+                            {prop.status === 'cancelled' && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#ecefef] text-[#6b7270] text-[12px] font-semibold shrink-0">
+                                Annullato
+                              </span>
+                            )}
                           </div>
+
+                          <div className="text-[13px] text-[#3a4240] space-y-1 pl-1">
+                            <p>
+                              <strong>Data:</strong> {formatItalianLongDate(ev.date)}
+                            </p>
+                            <p>
+                              <strong>Orario:</strong>{' '}
+                              {ev.isAllDay
+                                ? 'Tutto il giorno'
+                                : formatTimeRange24(ev.startTime, ev.endTime, false)}
+                            </p>
+                            {ev.recurrence && ev.recurrence.frequency !== 'none' && (
+                              <p className="flex items-center gap-1.5">
+                                <Repeat className="w-3.5 h-3.5 text-[#0f6b52]" />
+                                <span>{formatRecurrenceLabel(ev.recurrence)}</span>
+                              </p>
+                            )}
+                            {ev.location && (
+                              <p>
+                                <strong>Luogo:</strong> {ev.location}
+                              </p>
+                            )}
+                          </div>
+
+                          {prop.status === 'pending' && (
+                            <div className="flex items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  confirmCalendarProposal(msg.id, prop.id, {
+                                    flowId: docId ? undefined : flowId,
+                                    docId,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13px] font-semibold cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                Conferma
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  cancelCalendarProposal(msg.id, prop.id, {
+                                    flowId: docId ? undefined : flowId,
+                                    docId,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-white hover:bg-[#f2f4f3] border border-[#d6dedb] text-[#4a5451] text-[13px] font-semibold cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                Annulla
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* Inline Document Diff Cards (Professor Feedback P2: Verify in-context without losing chat) */}
+                    {msg.documentDiffs && msg.documentDiffs.length > 0 && !msg.isStreaming && (
+                      <div className="space-y-2.5 pt-1">
+                        {msg.documentDiffs.map((diff, diffIdx) => (
+                          <DocumentDiffCard
+                            key={`${msg.id}-diff-${diff.docId}-${diffIdx}`}
+                            diff={diff}
+                            onOpenSidePanel={(d) =>
+                              openDocumentInSplitView(d.docId, { tab: 'details', diff: d })
+                            }
+                            onRevert={(d) =>
+                              revertDocumentDiff(msg.id, d.docId, {
+                                flowId: docId ? undefined : flowId,
+                                docId,
+                              })
+                            }
+                          />
                         ))}
+                      </div>
+                    )}
+
+                    {/* Clickable Document Citations (Problemi 1 & 5: opens directly in left 50% PDF reader) */}
+                    {msg.citations && msg.citations.length > 0 && !msg.isStreaming && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span className="text-[11.5px] font-semibold text-[#6b7270] mr-0.5">
+                          Fonti citate:
+                        </span>
+                        {msg.citations.map((cit, cIdx) => (
+                          <button
+                            key={`${msg.id}-cit-${cit.docId}-${cIdx}`}
+                            type="button"
+                            onClick={() =>
+                              openDocumentInSplitView(cit.docId, {
+                                page: cit.page,
+                                tab: 'reader',
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-[#edf5f1] hover:bg-[#d9ece3] border border-[#cde3d8] text-[12px] font-medium text-[#0f6b52] transition-colors cursor-pointer"
+                            title={`Apri ${cit.docName} a sinistra`}
+                          >
+                            <FileText className="w-3 h-3 shrink-0" />
+                            <span className="truncate max-w-[220px]">
+                              {cit.docName}
+                              {cit.page ? ` · Pag. ${cit.page}` : ''}
+                              {cit.section ? ` · ${cit.section}` : ''}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* User-friendly Error Retry Button (Problema 6) */}
+                    {msg.isError && !msg.isStreaming && (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            retryChatMessage(msg.id, {
+                              flowId: docId ? undefined : flowId,
+                              docId,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13px] font-semibold cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Riprova
+                        </button>
                       </div>
                     )}
 
@@ -631,10 +1232,10 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                         </div>
                         <button
                           type="button"
-                          onClick={() => openDocumentModal(msg.highlightDocId!)}
+                          onClick={() => openDocumentInSplitView(msg.highlightDocId!)}
                           className="absolute bottom-4 left-4 h-9 px-6 rounded-[16px] bg-[#f7f7f7]/95 hover:bg-[#eaeaea] border border-[#e0e0e0] text-[13px] font-medium text-black shadow-xs transition-colors cursor-pointer"
                         >
-                          Open file
+                          Apri nell’editor
                         </button>
                       </div>
                     )}
@@ -650,109 +1251,183 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
               </div>
             )}
           </div>
+          </div>
+
+          {/* Scoped Bottom Floating PromptBar (always centered inside the chat pane!) */}
+          <div className="absolute inset-x-0 bottom-5 px-4 sm:px-6 z-10 pointer-events-none">
+            <div className="pointer-events-auto">
+              <PromptBar
+                maxLines={5}
+                onSubmitPrompt={handleSend}
+                onActivateLiveVoice={handleActivateLiveVoice}
+              />
+            </div>
+          </div>
         </div>
 
-        {/* Out-of-Flow Right Sources Sidebar on Desktop (0px horizontal shift on center chat & PromptBar) */}
-        {currentSources.length > 0 && (
-          <aside className="hidden xl:block absolute right-4 top-4 z-20 w-[236px] 2xl:w-[276px] max-h-[calc(100%-116px)] overflow-y-auto prompt-textarea-scroll">
-            <div className="bg-[#f7f7f7]/95 backdrop-blur-xs rounded-[16px] p-2.5 space-y-2 border border-[#ecefef] shadow-[0_4px_18px_rgba(0,0,0,0.04)]">
-              <div className="flex items-center justify-between px-1.5 py-0.5">
-                <span className="text-[14.5px] font-semibold text-[#141414]">
-                  Sources ({currentSources.length})
-                </span>
+        {/* Collapsible Lateral Fonti Slide-Over Drawer */}
+        {isSourcesDrawerOpen && (
+          <>
+            <div
+              className="absolute inset-0 bg-black/15 backdrop-blur-[1px] z-30 animate-backdrop-in"
+              onClick={() => setIsSourcesDrawerOpen(false)}
+              aria-hidden="true"
+            />
+            <aside
+              aria-label="Fonti della chat"
+              className="absolute top-0 right-0 bottom-0 z-40 w-[310px] sm:w-[340px] bg-white border-l border-[#e2e8e5] shadow-[-12px_0_36px_rgba(0,0,0,0.09)] flex flex-col animate-drawer-in"
+            >
+              <div className="px-4 py-3.5 border-b border-[#edf1ef] flex items-center justify-between gap-2 shrink-0 bg-[#fafcfb]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <BookOpen className="w-4 h-4 text-[#0f6b52] shrink-0" />
+                  <h2 className="text-[14.5px] font-semibold text-[#141414] truncate">
+                    Fonti della chat ({activeSourcesCount}/{currentSources.length})
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsSourcesDrawerOpen(false)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#5c6663] hover:bg-[#eaf0ed] cursor-pointer"
+                  aria-label="Chiudi pannello Fonti"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
 
-              <div className="space-y-1.5">
-                {currentSources.map((source) => {
-                  const targetDocId = source.docId ?? source.id;
-                  const isInArchive =
-                    source.isInArchive || documents.some((d) => d.id === targetDocId);
-                  const justArchived = recentlyArchivedIds.includes(targetDocId);
+              <div className="flex-1 min-h-0 overflow-y-auto prompt-textarea-scroll p-3.5 space-y-2">
+                {currentSources.length === 0 ? (
+                  <div className="py-12 px-4 text-center space-y-2">
+                    <div className="w-10 h-10 mx-auto rounded-2xl bg-[#f3f6f5] border border-[#e3e9e6] flex items-center justify-center text-[#7c8582]">
+                      <FileText className="w-5 h-5" />
+                    </div>
+                    <p className="text-[13.5px] font-semibold text-[#141414]">
+                      Nessuna fonte allegata
+                    </p>
+                    <p className="text-[12.5px] text-[#6b7270] leading-relaxed">
+                      Allega un documento dalla barra in basso o dall’Archivio per discuterne a schermo diviso con House.
+                    </p>
+                  </div>
+                ) : (
+                  currentSources.map((source) => {
+                    const targetDocId = source.docId ?? source.id;
+                    const isInArchive =
+                      source.isInArchive || documents.some((d) => d.id === targetDocId);
+                    const justArchived = recentlyArchivedIds.includes(targetDocId);
+                    const matchedSourceDoc =
+                      documents.find((d) => d.id === targetDocId) ?? source.transientDoc;
+                    const isUnreadable =
+                      matchedSourceDoc?.readStatus === 'unreadable' ||
+                      matchedSourceDoc?.readStatus === 'too_large';
 
-                  return (
-                    <div
-                      key={source.id}
-                      className="bg-[#e9eceb] hover:bg-[#e1e6e4] rounded-[10px] px-2.5 py-2 flex items-center justify-between gap-2 transition-colors"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => openDocumentModal(targetDocId)}
-                        className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
-                        title={`Apri ${source.name}`}
+                    return (
+                      <div
+                        key={source.id}
+                        className={`rounded-[13px] px-3 py-2.5 border flex items-center justify-between gap-2 transition-all ${
+                          source.isActive
+                            ? 'bg-[#f6faf8] border-[#dce7e2] hover:bg-[#edf5f1]'
+                            : 'bg-[#f4f5f5] border-[#e7e9e8] opacity-65'
+                        }`}
                       >
-                        <FileText className="w-3.5 h-3.5 text-[#d13b3b] shrink-0" />
-                        <div className="min-w-0">
-                          <span className="block text-[12.5px] font-medium text-[#141414] truncate">
-                            {source.name}
-                          </span>
-                          {!isInArchive && (
-                            <span className="block text-[10.5px] text-[#6b7270]">
-                              Allegato da PC
-                            </span>
-                          )}
-                        </div>
-                      </button>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        {!isInArchive ? (
-                          <button
-                            type="button"
-                            onClick={() => setSourcePendingArchive(source)}
-                            className="w-6 h-6 rounded-full bg-white hover:bg-[#0f6b52] text-[#0f6b52] hover:text-white border border-[#cde0d7] flex items-center justify-center transition-colors cursor-pointer"
-                            title="Salva in Archivio"
-                            aria-label={`Salva ${source.name} in Archivio`}
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                          </button>
-                        ) : justArchived ? (
-                          <span
-                            className="w-6 h-6 rounded-full bg-[#def0e5] text-[#0f6b52] flex items-center justify-center"
-                            title="Salvato in Archivio"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                          </span>
-                        ) : null}
-
                         <button
                           type="button"
                           onClick={() => {
-                            if (demoMode) {
-                              setDemoSources((prev) =>
-                                prev.map((s) =>
-                                  s.id === source.id ? { ...s, isActive: !s.isActive } : s
-                                )
-                              );
-                            } else {
-                              toggleChatSource(flowId, source.id, docId);
-                            }
+                            openDocumentInSplitView(targetDocId);
+                            setIsSourcesDrawerOpen(false);
                           }}
-                          className="w-6 h-6 rounded-full flex items-center justify-center cursor-pointer"
-                          title={source.isActive ? 'Disattiva sorgente' : 'Attiva sorgente'}
-                          aria-label={source.isActive ? 'Disattiva sorgente' : 'Attiva sorgente'}
+                          className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                          title={`Apri ${source.name} nell’editor a sinistra`}
                         >
-                          {source.isActive ? (
-                            <CheckCircle2 className="w-4 h-4 text-[#28b28d]" />
-                          ) : (
-                            <Circle className="w-4 h-4 text-[#999]" />
-                          )}
+                          <FileText
+                            className={`w-4 h-4 shrink-0 ${
+                              isUnreadable ? 'text-red-600' : 'text-[#d13b3b]'
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <span className="block text-[13px] font-medium text-[#141414] truncate">
+                              {source.name}
+                            </span>
+                            {isUnreadable ? (
+                              <span className="block text-[10.5px] text-red-700 font-semibold">
+                                {matchedSourceDoc?.readStatus === 'too_large'
+                                  ? 'Troppo grande'
+                                  : 'Illeggibile'}
+                              </span>
+                            ) : !source.isActive ? (
+                              <span className="block text-[10.5px] text-[#6b7270] font-semibold">
+                                Escluso dalla chat
+                              </span>
+                            ) : !isInArchive ? (
+                              <span className="block text-[10.5px] text-[#6b7270]">
+                                Allegato da PC · {source.size}
+                              </span>
+                            ) : (
+                              <span className="block text-[10.5px] text-[#6b7270]">
+                                {source.format} · {source.size}
+                              </span>
+                            )}
+                          </div>
                         </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </aside>
-        )}
-      </div>
 
-      {/* Bottom Floating Unified PromptBar (identical to Home) */}
-      <div className="absolute inset-x-0 bottom-5 px-6 z-30">
-        <PromptBar
-          maxLines={5}
-          onSubmitPrompt={handleSend}
-          onActivateLiveVoice={handleActivateLiveVoice}
-        />
+                        <div className="flex items-center gap-1 shrink-0">
+                          {!isInArchive ? (
+                            <button
+                              type="button"
+                              onClick={() => setSourcePendingArchive(source)}
+                              className="w-7 h-7 rounded-full bg-white hover:bg-[#0f6b52] text-[#0f6b52] hover:text-white border border-[#cde0d7] flex items-center justify-center transition-colors cursor-pointer"
+                              title="Salva in Archivio"
+                              aria-label={`Salva ${source.name} in Archivio`}
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          ) : justArchived ? (
+                            <span
+                              className="w-7 h-7 rounded-full bg-[#def0e5] text-[#0f6b52] flex items-center justify-center"
+                              title="Salvato in Archivio"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </span>
+                          ) : null}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (demoMode) {
+                                setDemoSources((prev) =>
+                                  prev.map((s) =>
+                                    s.id === source.id ? { ...s, isActive: !s.isActive } : s
+                                  )
+                                );
+                              } else {
+                                toggleChatSource(flowId, source.id, docId);
+                              }
+                            }}
+                            className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
+                            title={
+                              source.isActive
+                                ? 'Escludi fonte dalla chat'
+                                : 'Includi fonte nella chat'
+                            }
+                            aria-label={
+                              source.isActive
+                                ? 'Escludi fonte dalla chat'
+                                : 'Includi fonte nella chat'
+                            }
+                          >
+                            {source.isActive ? (
+                              <CheckCircle2 className="w-4 h-4 text-[#28b28d]" />
+                            ) : (
+                              <Circle className="w-4 h-4 text-[#999]" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </aside>
+          </>
+        )}
       </div>
 
       {/* Save PC Source to Archive Modal (reuses exact same destination folder modal as Home upload) */}

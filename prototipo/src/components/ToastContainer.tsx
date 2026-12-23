@@ -25,8 +25,8 @@ export const ToastContainer: React.FC = () => {
 
   return (
     <div
-      className={`fixed left-4 z-50 flex flex-col gap-2 max-w-[360px] pointer-events-none transition-all ${
-        undoToast ? 'bottom-[78px]' : 'bottom-4'
+      className={`fixed left-4 z-50 flex flex-col items-start gap-2 max-w-[390px] pointer-events-none transition-[bottom] duration-200 ease-out ${
+        undoToast && !undoToast.exiting ? 'bottom-[74px]' : 'bottom-4'
       }`}
       aria-live="polite"
     >
@@ -35,14 +35,20 @@ export const ToastContainer: React.FC = () => {
         return (
           <div
             key={toast.id}
-            className={`pointer-events-auto animate-toast-in flex items-center gap-2.5 px-4 py-2.5 rounded-full border shadow-[0_10px_28px_rgba(0,0,0,0.14)] text-[13.5px] font-medium ${style.container}`}
+            data-toast-group={toast.groupKey || undefined}
+            data-toast-exiting={toast.exiting ? 'true' : 'false'}
+            className={`flex items-center gap-2.5 px-4 py-2.5 rounded-[18px] border shadow-[0_10px_28px_rgba(0,0,0,0.16)] text-[13.5px] font-medium will-change-transform ${
+              toast.exiting
+                ? 'pointer-events-none animate-toast-out'
+                : 'pointer-events-auto animate-toast-in'
+            } ${style.container}`}
           >
             {style.icon}
             <span className="leading-snug flex-1">{toast.message}</span>
             <button
               type="button"
               onClick={() => dismissToast(toast.id)}
-              className="w-5 h-5 rounded-full flex items-center justify-center opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+              className="w-6 h-6 rounded-full hover:bg-white/12 flex items-center justify-center opacity-70 hover:opacity-100 cursor-pointer shrink-0 transition-colors"
               aria-label="Chiudi notifica"
             >
               <X className="w-3.5 h-3.5" />

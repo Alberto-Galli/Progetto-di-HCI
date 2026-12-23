@@ -10,7 +10,6 @@ import {
   MoreHorizontal,
   Pencil,
   FolderInput,
-  Trash2,
   Share2,
   Printer,
   Check,
@@ -20,6 +19,7 @@ import {
   Clock,
   FolderOpen,
   Loader2,
+  AlertTriangle,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { FolderModals, type FolderModalState } from '../components/FolderModals';
@@ -86,6 +86,7 @@ function createMultiDragGhost(label: string): HTMLDivElement {
 interface FolderCardProps {
   folder: FolderItem;
   itemCount: number;
+  countUnit?: { singular: string; plural: string };
   isDropTarget: boolean;
   dropBadgeLabel?: string;
   isMenuOpen: boolean;
@@ -105,6 +106,7 @@ interface FolderCardProps {
 const FolderCard: React.FC<FolderCardProps> = ({
   folder,
   itemCount,
+  countUnit = { singular: 'elemento', plural: 'elementi' },
   isDropTarget,
   dropBadgeLabel = 'Rilascia qui',
   isMenuOpen,
@@ -185,7 +187,7 @@ const FolderCard: React.FC<FolderCardProps> = ({
       <div className="min-w-0 flex-1">
         <p className="text-[14px] font-semibold text-[#141414] truncate">{folder.name}</p>
         <p className="text-[12px] text-[#737373]">
-          {itemCount} {itemCount === 1 ? 'elemento' : 'elementi'}
+          {itemCount} {itemCount === 1 ? countUnit.singular : countUnit.plural}
         </p>
       </div>
 
@@ -251,8 +253,10 @@ const FolderCard: React.FC<FolderCardProps> = ({
             </button>
             <div className="my-1 border-t border-[#f0f2f1]" />
             <HoldToDeleteButton
+              variant="menu"
               durationMs={3000}
               idleLabel="Elimina (tieni 3s)"
+              title="Tieni premuto 3 secondi per procedere all'eliminazione della cartella"
               ariaLabel={`Tieni premuto 3 secondi per eliminare la cartella ${folder.name}`}
               onComplete={() => {
                 onCloseMenu();
@@ -279,6 +283,7 @@ interface DocumentRowCardProps {
   selected: boolean;
   isDragging?: boolean;
   highlighted?: boolean;
+  parentFolderName?: string;
   showInFolderAction?: () => void;
   onToggleSelect: () => void;
   onOpen: () => void;
@@ -292,6 +297,7 @@ const DocumentRowCard: React.FC<DocumentRowCardProps> = ({
   selected,
   isDragging = false,
   highlighted = false,
+  parentFolderName,
   showInFolderAction,
   onToggleSelect,
   onOpen,
@@ -301,6 +307,7 @@ const DocumentRowCard: React.FC<DocumentRowCardProps> = ({
 }) => {
   const archivedLabel = formatShortItalianDate(doc.archivedAt);
   const expiryLabel = formatShortItalianDate(doc.expirationDate ?? doc.expiryDate);
+  const expirationPrefix = doc.expirationLabel || 'Scadenza';
 
   return (
     <div
@@ -362,10 +369,28 @@ const DocumentRowCard: React.FC<DocumentRowCardProps> = ({
               {archivedLabel}
             </span>
           )}
+          {parentFolderName && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#edf5f1] text-[#0f6b52] font-semibold text-[11px]">
+              <FolderOpen className="w-3 h-3 shrink-0" />
+              {parentFolderName}
+            </span>
+          )}
+          {doc.readStatus === 'unreadable' && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-50 border border-red-200/80 text-red-700 font-semibold text-[11px]">
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              Illeggibile
+            </span>
+          )}
+          {doc.readStatus === 'too_large' && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200/80 text-amber-800 font-semibold text-[11px]">
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              Troppo grande
+            </span>
+          )}
           {expiryLabel && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#fff5d6] text-[#8a6100] font-semibold text-[11px]">
               <Calendar className="w-3 h-3" />
-              Scad. {expiryLabel}
+              {expirationPrefix}: {expiryLabel}
             </span>
           )}
         </div>
@@ -424,7 +449,6 @@ export const LibraryPage: React.FC = () => {
     setActiveFolderId,
     openDocumentModal,
     toggleFavoriteDocument,
-    deleteFolder,
     deleteDocuments,
     moveFolder,
     moveDocument,
@@ -446,6 +470,7 @@ export const LibraryPage: React.FC = () => {
   const [isUploading, setIsUploading] = useState(false);
   const [highlightedDocId, setHighlightedDocId] = useState<string | null>(null);
   const [draggingDocIds, setDraggingDocIds] = useState<string[]>([]);
+  const [showFavoritesOnly, setShowFavoritesOnly] = useState<boolean>(false);
   const activeDragPayloadRef = useRef<DragPayload | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -455,8 +480,56 @@ export const LibraryPage: React.FC = () => {
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
       }
+      setLibrarySearchQuery('');
     };
-  }, []);
+  }, [setLibrarySearchQuery]);
+
+  // Recursive favorite document count per folder (includes descendant subfolders, cycle-safe)
+  const favoriteCountByFolder = useMemo(() => {
+    const directFavs = new Map<string, number>();
+    documents.forEach((doc) => {
+      if (doc.isFavorite && doc.folderId) {
+        directFavs.set(doc.folderId, (directFavs.get(doc.folderId) ?? 0) + 1);
+      }
+    });
+
+    const childrenByParent = new Map<string, string[]>();
+    folders.forEach((folder) => {
+      if (folder.parentId) {
+        const list = childrenByParent.get(folder.parentId) ?? [];
+        list.push(folder.id);
+        childrenByParent.set(folder.parentId, list);
+      }
+    });
+
+    const totals = new Map<string, number>();
+    const countSubtree = (folderId: string, visiting: Set<string>): number => {
+      if (totals.has(folderId)) return totals.get(folderId)!;
+      if (visiting.has(folderId)) return 0;
+      visiting.add(folderId);
+      let count = directFavs.get(folderId) ?? 0;
+      const children = childrenByParent.get(folderId) ?? [];
+      for (const childId of children) {
+        count += countSubtree(childId, visiting);
+      }
+      visiting.delete(folderId);
+      totals.set(folderId, count);
+      return count;
+    };
+
+    folders.forEach((folder) => {
+      countSubtree(folder.id, new Set<string>());
+    });
+
+    return totals;
+  }, [folders, documents]);
+
+  const favoritesCount = useMemo(() => {
+    if (activeFolderId === null) {
+      return documents.filter((d) => d.isFavorite).length;
+    }
+    return favoriteCountByFolder.get(activeFolderId) ?? 0;
+  }, [documents, activeFolderId, favoriteCountByFolder]);
 
   const normalizedQuery = librarySearchQuery.trim().toLowerCase();
   const isSearching = Boolean(normalizedQuery);
@@ -477,6 +550,7 @@ export const LibraryPage: React.FC = () => {
 
   // Navigate directly to a searched document's folder, clear query, and briefly highlight it
   const handleShowInFolder = (doc: DocumentItem) => {
+    setShowFavoritesOnly(false);
     setActiveFolderId(doc.folderId);
     setLibrarySearchQuery('');
     setHighlightedDocId(doc.id);
@@ -495,31 +569,47 @@ export const LibraryPage: React.FC = () => {
     });
   };
 
-  // Sub-folders in current folder, or global folder search when query is active
+  // Sub-folders in current folder (hidden during search; when filtering favorites, hide folders with 0 favorite docs in subtree)
   const visibleFolders = useMemo(() => {
-    const base = isSearching
-      ? folders.filter((f) => f.name.toLowerCase().includes(normalizedQuery))
-      : folders.filter((f) => f.parentId === activeFolderId);
+    if (isSearching) return [];
+    const base = folders.filter((f) => {
+      if (f.parentId !== activeFolderId) return false;
+      if (showFavoritesOnly && (favoriteCountByFolder.get(f.id) ?? 0) === 0) {
+        return false;
+      }
+      return true;
+    });
 
     return [...base].sort((a, b) => {
       const cmp = a.name.localeCompare(b.name, 'it');
       return archiveSortBy === 'name' && archiveSortOrder === 'desc' ? -cmp : cmp;
     });
-  }, [folders, activeFolderId, isSearching, normalizedQuery, archiveSortBy, archiveSortOrder]);
+  }, [
+    folders,
+    activeFolderId,
+    isSearching,
+    showFavoritesOnly,
+    favoriteCountByFolder,
+    archiveSortBy,
+    archiveSortOrder,
+  ]);
 
-  // Global document search across all folders when query is active; otherwise current folder
+  // Global document search across all folders; otherwise strictly scoped to current folder (and filtered by favorites when active)
   const visibleDocs = useMemo(() => {
     const filtered = documents.filter((doc) => {
-      if (!isSearching) {
-        return doc.folderId === activeFolderId;
+      if (showFavoritesOnly && !doc.isFavorite) {
+        return false;
       }
-      return (
-        doc.name.toLowerCase().includes(normalizedQuery) ||
-        doc.property.toLowerCase().includes(normalizedQuery) ||
-        (doc.category ?? '').toLowerCase().includes(normalizedQuery) ||
-        doc.format.toLowerCase().includes(normalizedQuery) ||
-        doc.excerptTitle.toLowerCase().includes(normalizedQuery)
-      );
+      if (isSearching) {
+        return (
+          doc.name.toLowerCase().includes(normalizedQuery) ||
+          doc.property.toLowerCase().includes(normalizedQuery) ||
+          (doc.category ?? '').toLowerCase().includes(normalizedQuery) ||
+          doc.format.toLowerCase().includes(normalizedQuery) ||
+          doc.excerptTitle.toLowerCase().includes(normalizedQuery)
+        );
+      }
+      return doc.folderId === activeFolderId;
     });
 
     const dir = archiveSortOrder === 'asc' ? 1 : -1;
@@ -542,7 +632,15 @@ export const LibraryPage: React.FC = () => {
       const bArch = b.archivedAt || '';
       return aArch.localeCompare(bArch) * dir;
     });
-  }, [documents, activeFolderId, isSearching, normalizedQuery, archiveSortBy, archiveSortOrder]);
+  }, [
+    documents,
+    activeFolderId,
+    isSearching,
+    showFavoritesOnly,
+    normalizedQuery,
+    archiveSortBy,
+    archiveSortOrder,
+  ]);
 
   const countFolderItems = (folderId: string) =>
     folders.filter((f) => f.parentId === folderId).length +
@@ -704,6 +802,39 @@ export const LibraryPage: React.FC = () => {
             </button>
           </div>
 
+          {/* 1b. Quick Preferiti Filter Pill */}
+          <button
+            type="button"
+            onClick={() => setShowFavoritesOnly((prev) => !prev)}
+            aria-pressed={showFavoritesOnly}
+            className={`inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full border text-[13px] font-semibold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+              showFavoritesOnly
+                ? 'bg-[#fff5d6] border-[#e5c14d] text-[#8a6100] shadow-2xs'
+                : 'bg-[#f5f7f6] border-[#e3e8e6] text-[#4a524f] hover:bg-[#eef2f0] hover:text-[#141414]'
+            }`}
+            title={
+              showFavoritesOnly
+                ? 'Mostra tutti i documenti e le cartelle in questo percorso'
+                : 'Filtra solo i documenti preferiti in questo percorso'
+            }
+          >
+            <Star
+              className={`w-3.5 h-3.5 shrink-0 ${
+                showFavoritesOnly ? 'fill-current text-[#d98a00]' : 'text-[#8c9491]'
+              }`}
+            />
+            <span>Preferiti</span>
+            <span
+              className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold ${
+                showFavoritesOnly
+                  ? 'bg-[#f2dc8d] text-[#6d4c00]'
+                  : 'bg-[#e5eae8] text-[#505754]'
+              }`}
+            >
+              {favoritesCount}
+            </span>
+          </button>
+
           {/* 2. Global Archive Search Bar (flex-1 on the exact same row) */}
           <div className="flex-1 min-w-[180px] flex items-center gap-2.5 h-10 rounded-full bg-[#f5f7f6] border border-[#e3e8e6] focus-within:bg-white focus-within:border-[#28b28d]/60 focus-within:shadow-[0_4px_16px_rgba(15,107,82,0.08)] px-4 transition-all">
             <Search className="w-4 h-4 text-[#737b78] shrink-0" />
@@ -812,6 +943,26 @@ export const LibraryPage: React.FC = () => {
             );
           })}
         </nav>
+        {/* Search active banner (Problema 18) */}
+        {isSearching && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 rounded-[14px] bg-[#edf5f1] border border-[#cde3d8] text-[#0f6b52]">
+            <div className="flex items-center gap-2 text-[13.5px] font-medium min-w-0">
+              <Search className="w-4 h-4 shrink-0" />
+              <span className="truncate">
+                Risultati per «{librarySearchQuery.trim()}» · Le cartelle sono nascoste durante la ricerca
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLibrarySearchQuery('')}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-white hover:bg-[#e1f1e9] border border-[#b9dac9] text-[#0f6b52] text-[12.5px] font-semibold cursor-pointer shrink-0 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+              Cancella ricerca
+            </button>
+          </div>
+        )}
+
         {/* LEVEL 4: Sub-Folders Grid (Compact Icons, Drag & Drop preserved) */}
         {visibleFolders.length > 0 && (
           <section className="space-y-3">
@@ -828,7 +979,16 @@ export const LibraryPage: React.FC = () => {
                 <FolderCard
                   key={folder.id}
                   folder={folder}
-                  itemCount={countFolderItems(folder.id)}
+                  itemCount={
+                    showFavoritesOnly
+                      ? (favoriteCountByFolder.get(folder.id) ?? 0)
+                      : countFolderItems(folder.id)
+                  }
+                  countUnit={
+                    showFavoritesOnly
+                      ? { singular: 'documento', plural: 'documenti' }
+                      : undefined
+                  }
                   isDropTarget={dropTargetId === folder.id}
                   dropBadgeLabel={
                     draggingDocIds.length > 1
@@ -853,7 +1013,7 @@ export const LibraryPage: React.FC = () => {
                       itemLabel: folder.name,
                     })
                   }
-                  onDelete={() => deleteFolder(folder.id)}
+                  onDelete={() => setFolderModal({ kind: 'delete', folder })}
                   onDragStart={handleDragStartFolder(folder)}
                   onDragEnd={handleDragEndItem}
                   onDragOver={(e) => {
@@ -873,44 +1033,82 @@ export const LibraryPage: React.FC = () => {
         )}
 
         {/* LEVEL 5: Documents List (Clean Cards: Checkbox + File Icon + Title/Meta + Favorite Star) */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-[#7d8683]">
-              Documenti ({visibleDocs.length})
-            </h2>
-          </div>
+        {!(showFavoritesOnly && !isSearching && visibleDocs.length === 0 && visibleFolders.length > 0) && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-[#7d8683]">
+                Documenti ({visibleDocs.length})
+              </h2>
+            </div>
 
-          {visibleDocs.length > 0 ? (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              {visibleDocs.map((doc) => (
-                <DocumentRowCard
-                  key={doc.id}
-                  doc={doc}
-                  selected={selectedDocumentIds.includes(doc.id)}
-                  isDragging={draggingDocIds.includes(doc.id)}
-                  highlighted={highlightedDocId === doc.id}
-                  showInFolderAction={isSearching ? () => handleShowInFolder(doc) : undefined}
-                  onToggleSelect={() => toggleSelectDocument(doc.id)}
-                  onOpen={() => openDocumentModal(doc.id)}
-                  onToggleFavorite={() => toggleFavoriteDocument(doc.id)}
-                  onDragStart={handleDragStartDocument(doc)}
-                  onDragEnd={handleDragEndItem}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-[20px] border border-dashed border-[#dce2df] bg-[#fafcfb] py-12 px-6 text-center space-y-1.5">
-              <p className="text-[15px] font-medium text-[#3d4441]">
-                {isSearching
-                  ? 'Nessun documento trovato nell’archivio per questa ricerca.'
-                  : 'Questa cartella non contiene ancora documenti.'}
-              </p>
-              <p className="text-[13px] text-[#7a827f]">
-                Carica un file con «Carica» oppure trascinalo qui dal computer.
-              </p>
-            </div>
-          )}
-        </section>
+            {visibleDocs.length > 0 ? (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {visibleDocs.map((doc) => {
+                  const parentFolderName = isSearching
+                    ? doc.folderId
+                      ? folders.find((f) => f.id === doc.folderId)?.name ?? 'Archivio'
+                      : 'Archivio'
+                    : undefined;
+                  return (
+                    <DocumentRowCard
+                      key={doc.id}
+                      doc={doc}
+                      selected={selectedDocumentIds.includes(doc.id)}
+                      isDragging={draggingDocIds.includes(doc.id)}
+                      highlighted={highlightedDocId === doc.id}
+                      parentFolderName={parentFolderName}
+                      showInFolderAction={
+                        isSearching ? () => handleShowInFolder(doc) : undefined
+                      }
+                      onToggleSelect={() => toggleSelectDocument(doc.id)}
+                      onOpen={() => openDocumentModal(doc.id)}
+                      onToggleFavorite={() => toggleFavoriteDocument(doc.id)}
+                      onDragStart={handleDragStartDocument(doc)}
+                      onDragEnd={handleDragEndItem}
+                    />
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-[20px] border border-dashed border-[#dce2df] bg-[#fafcfb] py-12 px-6 text-center space-y-2">
+                {showFavoritesOnly && !isSearching ? (
+                  <>
+                    <p className="text-[15px] font-medium text-[#3d4441]">
+                      {activeFolderId
+                        ? 'Nessun documento preferito in questa cartella.'
+                        : 'Nessun documento nei preferiti.'}
+                    </p>
+                    <p className="text-[13px] text-[#7a827f]">
+                      Clicca sulla stella accanto a un documento per aggiungerlo ai tuoi preferiti e ritrovarlo subito qui.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowFavoritesOnly(false)}
+                      className="mt-2 inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#edf5f1] hover:bg-[#def0e5] text-[#0f6b52] text-[13px] font-semibold cursor-pointer transition-colors"
+                    >
+                      Mostra tutti gli elementi
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[15px] font-medium text-[#3d4441]">
+                      {isSearching
+                        ? showFavoritesOnly
+                          ? 'Nessun documento preferito trovato per questa ricerca.'
+                          : 'Nessun documento trovato nell’archivio per questa ricerca.'
+                        : 'Questa cartella non contiene ancora documenti.'}
+                    </p>
+                    <p className="text-[13px] text-[#7a827f]">
+                      {isSearching
+                        ? 'Prova a cercare con un altro termine oppure cancella la ricerca.'
+                        : 'Carica un file con «Carica» oppure trascinalo qui dal computer.'}
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+        )}
       </div>
 
       {/* Contextual Multi-Select Toolbar (Positioned cleanly above the bottom "House" pill) */}
@@ -966,15 +1164,14 @@ export const LibraryPage: React.FC = () => {
               <span>Sposta in</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => deleteDocuments(selectedDocumentIds)}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-red-50 hover:bg-red-100 border border-red-200/80 text-[13px] font-semibold text-red-600 cursor-pointer"
-              title="Elimina documenti selezionati"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Elimina</span>
-            </button>
+            <HoldToDeleteButton
+              variant="compact"
+              durationMs={3000}
+              idleLabel="Elimina (tieni 3s)"
+              title="Tieni premuto 3 secondi per eliminare i documenti selezionati"
+              ariaLabel="Tieni premuto 3 secondi per eliminare i documenti selezionati"
+              onComplete={() => deleteDocuments(selectedDocumentIds)}
+            />
 
             <button
               type="button"

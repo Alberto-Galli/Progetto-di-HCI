@@ -19,13 +19,17 @@ SCHERMATE PRINCIPALI
      https://progetto-di-hci.vercel.app/archive/folder/folder-bollette
    - Cartella Manutenzione:
      https://progetto-di-hci.vercel.app/archive/folder/folder-manutenzione
+   - Cartella Assicurazioni:
+     https://progetto-di-hci.vercel.app/archive/folder/folder-assicurazioni
 
-4. Visualizzazione Documento con AI Overview (link dedicati)
-   - Contratto di Locazione ad Uso Abitativo:
+4. Visualizzazione Documento con Riepilogo AI (link dedicati)
+   - Contratto di Locazione Gramsci 114 (0 errori):
      https://progetto-di-hci.vercel.app/archive/document/doc-contratto-locazione
-   - Bolletta Energia Elettrica:
+   - Bolletta Energia Elettrica – Dicembre 2026 (2 errori):
      https://progetto-di-hci.vercel.app/archive/document/doc-bolletta-luce
-   - Rapporto Manutenzione Caldaia:
+   - Polizza Casa Chiara Conti (2 errori):
+     https://progetto-di-hci.vercel.app/archive/document/doc-polizza-casa
+   - Rapporto Manutenzione Caldaia Gramsci 114 (2 errori):
      https://progetto-di-hci.vercel.app/archive/document/doc-manutenzione-caldaia
 
 5. Calendario (Vista Settimana / Mese e agenda "In programma")
@@ -67,24 +71,30 @@ ALTRE SCHERMATE CHAT E VOCE
 CHAT DEDICATE AI SINGOLI DOCUMENTI INIZIALI
 ================================================================================
 
-14. Chat su Contratto di Locazione ad Uso Abitativo
+14. Chat su Contratto di Locazione Gramsci 114
     https://progetto-di-hci.vercel.app/chat/doc/doc-contratto-locazione
 
-15. Chat su Bolletta Energia Elettrica
+15. Chat su Bolletta Energia Elettrica – Dicembre 2026
     https://progetto-di-hci.vercel.app/chat/doc/doc-bolletta-luce
 
-16. Chat su Rapporto Manutenzione Caldaia
+16. Chat su Polizza Casa Chiara Conti
+    https://progetto-di-hci.vercel.app/chat/doc/doc-polizza-casa
+
+17. Chat su Rapporto Manutenzione Caldaia Gramsci 114
     https://progetto-di-hci.vercel.app/chat/doc/doc-manutenzione-caldaia
 
 ================================================================================
-LINK DIRETTI AI 3 PDF REALI IN ARCHIVIO
+LINK DIRETTI AI 4 PDF REALI IN ARCHIVIO
 ================================================================================
 
-- Contratto di Locazione ad Uso Abitativo.pdf
-  https://progetto-di-hci.vercel.app/documents/contratto-locazione-abitativo.pdf
+- Contratto di Locazione Gramsci 114.pdf (0 errori)
+  https://progetto-di-hci.vercel.app/documents/contratto-locazione-gramsci114.pdf
 
-- Bolletta Energia Elettrica.pdf
-  https://progetto-di-hci.vercel.app/documents/bolletta-energia-elettrica.pdf
+- Bolletta Energia Elettrica – Dicembre 2026.pdf (2 errori)
+  https://progetto-di-hci.vercel.app/documents/bolletta-luce-dicembre-2026.pdf
 
-- Rapporto Manutenzione Caldaia.pdf
-  https://progetto-di-hci.vercel.app/documents/rapporto-manutenzione-caldaia.pdf
+- Polizza Casa Chiara Conti.pdf (2 errori)
+  https://progetto-di-hci.vercel.app/documents/polizza-casa-chiara-conti.pdf
+
+- Rapporto Manutenzione Caldaia Gramsci 114.pdf (2 errori)
+  https://progetto-di-hci.vercel.app/documents/rapporto-caldaia-gramsci114.pdf

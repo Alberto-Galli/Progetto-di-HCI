@@ -5,8 +5,9 @@ interface HoldToDeleteButtonProps {
   durationMs?: number;
   idleLabel?: string;
   onComplete: () => void;
-  variant?: 'menu' | 'modal';
+  variant?: 'menu' | 'modal' | 'compact';
   ariaLabel?: string;
+  title?: string;
 }
 
 export const HoldToDeleteButton: React.FC<HoldToDeleteButtonProps> = ({
@@ -15,6 +16,7 @@ export const HoldToDeleteButton: React.FC<HoldToDeleteButtonProps> = ({
   onComplete,
   variant = 'menu',
   ariaLabel = 'Tieni premuto 3 secondi per eliminare',
+  title = 'Tieni premuto 3 secondi per eliminare',
 }) => {
   const [progress, setProgress] = useState(0); // 0..1
   const [isHolding, setIsHolding] = useState(false);
@@ -85,8 +87,10 @@ export const HoldToDeleteButton: React.FC<HoldToDeleteButtonProps> = ({
 
   const baseClass =
     variant === 'modal'
-      ? 'relative overflow-hidden h-10 px-5 rounded-full border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[13.5px] font-semibold inline-flex items-center justify-center gap-2 cursor-pointer select-none touch-none'
-      : 'relative overflow-hidden w-full flex items-center gap-2 px-2.5 py-2 rounded-[9px] text-[13px] font-medium text-red-600 hover:bg-red-50 cursor-pointer select-none touch-none text-left';
+      ? 'relative overflow-hidden h-9 px-4 rounded-full border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer select-none touch-none'
+      : variant === 'compact'
+        ? 'relative overflow-hidden h-8 px-3.5 rounded-full border border-red-200/80 bg-red-50 hover:bg-red-100 text-red-600 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer select-none touch-none'
+        : 'relative overflow-hidden w-full flex items-center gap-2 px-2.5 py-2 rounded-[9px] text-[13px] font-medium text-red-600 hover:bg-red-50 cursor-pointer select-none touch-none text-left';
 
   return (
     <button
@@ -106,7 +110,7 @@ export const HoldToDeleteButton: React.FC<HoldToDeleteButtonProps> = ({
         e.stopPropagation();
       }}
       aria-label={ariaLabel}
-      title="Tieni premuto 3 secondi per eliminare la cartella e tutto il suo contenuto"
+      title={title}
       className={baseClass}
     >
       {/* Progressive Red Fill Bar (0% -> 100%) */}

@@ -74,7 +74,8 @@ Guida architetturale per sviluppatori e agenti AI che mantengono o estendono que
 | `/` | `HomePage` | Homepage Housedoc con intestazione, 4 pulsanti rapidi (Calendario, Archivio, Upload, Cronologia) e `PromptBar` |
 | `/archive` *(alias `/library`)* | `LibraryPage` | Archivio documenti a 5 livelli (breadcrumb, ordinamento, ricerca globale, cartelle, documenti) |
 | `/archive/folder/:folderId` | `LibraryPage` | Archivio aperto direttamente dentro una cartella specifica |
-| `/archive/document/:docId` | `LibraryPage` + `DocumentPreviewModal` | Visualizzazione diretta di un documento con pannello dettaglio e **AI Overview** (fallback a `/archive` se inesistente) |
+| `/archive/document/:docId` | `LibraryPage` + `DocumentPreviewModal` | Visualizzazione diretta di un documento con pannello dettaglio **Riepilogo AI** e modifica metadati (fallback a `/archive` se inesistente) |
+| `/document/:docId` | `DocumentViewerPage` | Lettore/editor documento a schermo intero aperto in una **nuova scheda interna** del prototipo (toolbar PDF fissata in alto, evidenziazioni e note sticky) |
 | `/calendar` *(alias `/calendario`)* | `CalendarPage` | Vista settimanale/mensile navigabile e agenda laterale "In programma" |
 | `/calendar/new` *(supporta `?date=YYYY-MM-DD`)* | `CalendarPage` + `NewEventModal` | Scheda dedicata di creazione nuovo evento sul Calendario |
 | `/carica` | `UploadPage` | Caricamento JPEG/PDF, scelta OCR, verifica parole incerte e correzione manuale |
@@ -158,3 +159,29 @@ Le risposte dell’AI che eseguono azioni sull’app includono il pulsante **"Mo
 3. **Parità UI ↔ Agent Tools**: ogni nuova azione utente aggiunta in `AppStateContext` deve essere esposta anche come tool in `src/agent/tools.ts` con `description`, schema `parameters`, `sampleArgs` e ritorno `{ ok, message, data? }`.
 4. **Aggiornare `contextSnapshot.ts`**: se viene introdotto un nuovo filtro, modale o elenco visibile rilevante per l’assistente vocale, aggiungerlo in `getAgentContext()` mantenendo il JSON compatto.
 5. **Verifica obbligatoria**: dopo ogni modifica eseguire sempre `npm run build` (`tsc -b && vite build`) per garantire assenza di errori TypeScript e di import.
+
+---
+
+## 6. Aggiornamenti Post-Valutazione Euristica & Feedback Docente
+
+1. **Pipeline AI Documentale a 2 Stadi (`api/analyze-document.ts` + `src/agent/documentAnalyzer.ts`)**:
+   - **Stage 1 (`gemini-decision-2` via `api_version: 'v1beta'`)**: screening rapido su leggibilità (`is_readable`), difetti di scansione/OCR, presenza di tabelle, dati mancanti/anomali, scadenze/clausole critiche e categoria del documento.
+   - **Stage 2 (estrazione multimodale completa)**: trascrizione integrale con marcatori `[PAGINA N]`, intestazioni di sezione, **tabelle Markdown fedeli**, `expiryLabel` specifico e lista `scanReport.issues`. Include compressione client-side `<canvas>` per immagini > 1,4 MB, limite 3,5 MB e timeout 25 s.
+2. **Editing Diretto & Verifica In-Context (`DocumentPreviewModal.tsx` + `ChatDocumentDiffPanel.tsx`)**:
+   - Modifica deterministica diretta di titolo, categoria, tipo/data scadenza, immobile, **Riepilogo AI**, passaggio chiave e testo completo (con Undo 5 s).
+   - Quando House modifica un documento, la chat mostra un **diff visuale inline (`Prima → Dopo`)** con **`Ripristina prima`** e **`Verifica a fianco`** (pannello split-view affiancato senza cambiare scheda né perdere contesto).
+3. **Affidabilità Chat, Fonti & Continuità (`ChatFlowPage.tsx`, `ChatHistoryPage.tsx`, `textAgent.ts`)**:
+   - Isolamento stretto delle **Fonti** attive (rispetta il selettore attiva/escludi e non usa mai altri file dell’Archivio al posto di un allegato illeggibile).
+   - Citazioni cliccabili (`Documento · Pag. N · Sezione`), stato onesto sulle pillole azione (`success` / `warning` / `error`), messaggi di errore chiari con pulsante **`Riprova`**, modifica/rigenera ed elimina messaggio utente.
+   - Proposte Calendario di House con card inline **`Conferma`** / **`Annulla`**.
+   - Cronologia chat persistita in `localStorage` (`homedoc_chat_state_v1`) con **ricerca**, **rinomina inline** ed **eliminazione 1 clic + Annulla**.
+4. **Calendario, Archivio & Coerenza UX (`CalendarPage.tsx`, `NewEventModal.tsx`, `LibraryPage.tsx`, `ShareDocumentModal.tsx`)**:
+   - Formato **24 ore** e date italiane estese in tutta l’app; etichette italiane coerenti (**`Fonti`**, **`Riepilogo AI`**, **`Apri file`**).
+   - Clic su evento in *"In programma"* → navigazione al giorno + evidenziazione + apertura **sola lettura** (con pulsante `Modifica`).
+   - Validazione `endTime > startTime`, campi obbligatori `*`, switch accessibile per *"Tutto il giorno"*, eventi ricorrenti **`Ripeti`** (`weekly` / `monthly` / `yearly`).
+   - Filtro rapido **`Preferiti`** in Archivio, reset automatico ricerca all’uscita con banner chiaro, `Esc` gestito a layer (capture-phase in `ShareDocumentModal`) e schema unico di eliminazione **1 clic + toast `Annulla` 5 s** ovunque.
+5. **Nuova Pagina Chat Split-View 50/50, Titolo Modificabile, `Fonti` Laterale & Lettore PDF (`ChatFlowPage.tsx`, `PdfReaderEditor.tsx`)**:
+   - **Titolo modificabile inline:** cliccando il nome della chat a sinistra si rinomina direttamente la sessione (`renameActiveChatSession`, persistito in `customChatTitles` + sincronizzato con Cronologia e barra schede).
+   - **Split-view automatico 50/50:** discutendo un documento PDF in chat (o cliccando una citazione / fonte PDF), la pagina si divide a metà: **editor/lettore PDF a sinistra**, **conversazione e `PromptBar` centrati a destra**. Include switch rapido tra **`Lettore PDF`** e **`Dati & Modifiche`** (`ChatDocumentDiffPanel` embedded).
+   - **Lettore PDF, Evidenziatore & Note Sticky (`PdfReaderEditor.tsx`, basato su `pdfjs-dist`):** disponibile esclusivamente per file PDF (con worker locale bundled offline via `?url`), supporta zoom, selezione testo nativa + barra colori flottante, strumento **`Evidenzia`** a trascinamento libero e **`Nota sticky`** cliccabile in qualsiasi punto della pagina con card apribile/leggibile/modificabile. Persistenza automatica in `localStorage` (`homedoc_pdf_annotations_v1`) e riutilizzo in `DocumentPreviewModal`.
+   - **Finestra `Fonti` compatta laterale:** sostituisce la sidebar fissa con un pulsante compatto nell’header (`Fonti X/Y`) che apre un drawer laterale a scomparsa da destra (chiusura con `Esc`, `X` o clic esterno).

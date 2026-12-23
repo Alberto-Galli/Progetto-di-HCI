@@ -1,13 +1,18 @@
 import { getAgentContext } from './contextSnapshot';
+import { formatItalianLongDate, formatRecurrenceLabel, formatTimeRange24, timeToMinutes } from './calendarUtils';
 import type {
   ActionLink,
   AgentToolDefinition,
   AppStateData,
   CalendarAttachment,
   CalendarEvent,
+  CalendarRecurrenceFrequency,
+  CalendarRecurrenceRule,
+  DocumentEditDiff,
   DocumentItem,
   FolderItem,
   NewEventInput,
+  PendingCalendarProposal,
   ToolExecutionResult,
 } from '../types/app';
 
@@ -28,6 +33,22 @@ export interface AgentToolActionBridge {
     }
   ) => DocumentItem | null;
   updateDocumentOverview: (docId: string, newOverview: string) => DocumentItem | null;
+  updateDocumentContent: (
+    docId: string,
+    updates: Partial<
+      Pick<
+        DocumentItem,
+        | 'name'
+        | 'category'
+        | 'expirationDate'
+        | 'expirationLabel'
+        | 'property'
+        | 'summary'
+        | 'extractedText'
+        | 'highlightedClause'
+      >
+    >
+  ) => DocumentItem | null;
   setDocumentFavorite: (docId: string, isFavorite: boolean) => DocumentItem | null;
   deleteDocuments: (docIds: string[]) => void;
   addCalendarEvent: (input: NewEventInput) => CalendarEvent;
@@ -436,10 +457,12 @@ export function createAgentTools(
               return haystack.includes(query);
             });
 
+        if (matched.length === 0) {
+          return failResult(`Nessun documento trovato per "${query}".`);
+        }
+
         return okResult(
-          matched.length > 0
-            ? `Trovati ${matched.length} documenti corrispondenti a "${query || 'tutti'}".`
-            : `Nessun documento trovato per "${query}".`,
+          `Trovati ${matched.length} documenti corrispondenti a "${query || 'tutti'}".`,
           {
             count: matched.length,
             documents: matched.map((d) => ({
@@ -581,11 +604,18 @@ export function createAgentTools(
         const newTitle = String(args.newTitle ?? '').trim();
         if (!doc) return failResult(`Documento "${String(args.docId ?? '')}" non trovato.`);
         if (!newTitle) return failResult('Specifica il nuovo titolo del documento.');
+        const oldName = doc.name;
         actions.renameDocument(doc.id, newTitle);
         actions.persistNow();
+        const documentDiff: DocumentEditDiff = {
+          docId: doc.id,
+          docName: newTitle,
+          changes: [{ field: 'name', label: 'Titolo', before: oldName, after: newTitle }],
+          previousSnapshot: { name: oldName },
+        };
         return okResult(
-          `Documento "${doc.name}" rinominato in "${newTitle}".`,
-          { id: doc.id, oldName: doc.name, newTitle },
+          `Documento "${oldName}" rinominato in "${newTitle}".`,
+          { id: doc.id, oldName, newTitle, documentDiff },
           {
             label: 'Mostra documento',
             type: 'document',
@@ -661,11 +691,50 @@ export function createAgentTools(
           updates.updatedAt = String(nested.issueDate ?? nested.updatedAt).trim();
         }
 
+        const changes: DocumentEditDiff['changes'] = [];
+        const previousSnapshot: Partial<DocumentItem> = {};
+        if ('expirationDate' in updates && updates.expirationDate !== doc.expirationDate) {
+          previousSnapshot.expirationDate = doc.expirationDate;
+          changes.push({
+            field: 'expirationDate',
+            label: 'Data scadenza',
+            before: doc.expirationDate ? formatItalianLongDate(doc.expirationDate) : 'Nessuna',
+            after: updates.expirationDate ? formatItalianLongDate(updates.expirationDate) : 'Nessuna',
+          });
+        }
+        if (updates.category && updates.category !== doc.category) {
+          previousSnapshot.category = doc.category;
+          changes.push({
+            field: 'category',
+            label: 'Categoria',
+            before: doc.category || doc.property || '—',
+            after: updates.category,
+          });
+        }
+        if (updates.updatedAt && updates.updatedAt !== doc.updatedAt) {
+          previousSnapshot.updatedAt = doc.updatedAt;
+          changes.push({
+            field: 'updatedAt',
+            label: 'Data emissione',
+            before: doc.updatedAt || '—',
+            after: updates.updatedAt,
+          });
+        }
+
         actions.updateDocumentMetadata(doc.id, updates);
         actions.persistNow();
+        const documentDiff: DocumentEditDiff | undefined =
+          changes.length > 0
+            ? {
+                docId: doc.id,
+                docName: doc.name,
+                changes,
+                previousSnapshot,
+              }
+            : undefined;
         return okResult(
           `Metadati aggiornati per "${doc.name}".`,
-          { id: doc.id, updates },
+          { id: doc.id, updates, ...(documentDiff ? { documentDiff } : {}) },
           {
             label: 'Mostra documento',
             type: 'document',
@@ -783,11 +852,129 @@ export function createAgentTools(
         const newOverview = String(args.newOverview ?? '').trim();
         if (!doc) return failResult(`Documento "${String(args.docId ?? '')}" non trovato.`);
         if (!newOverview) return failResult('Il nuovo testo dell’AI Overview non può essere vuoto.');
+        const prevOverview = doc.summary || doc.excerptBody || '';
         actions.updateDocumentOverview(doc.id, newOverview);
         actions.persistNow();
+        const documentDiff: DocumentEditDiff = {
+          docId: doc.id,
+          docName: doc.name,
+          changes: [
+            {
+              field: 'summary',
+              label: 'Riepilogo AI',
+              before: prevOverview,
+              after: newOverview,
+            },
+          ],
+          previousSnapshot: { summary: doc.summary, excerptBody: doc.excerptBody },
+        };
         return okResult(
-          `AI Overview aggiornata per "${doc.name}".`,
-          { id: doc.id, name: doc.name, newOverview },
+          `Riepilogo AI aggiornato per "${doc.name}".`,
+          { id: doc.id, name: doc.name, newOverview, documentDiff },
+          {
+            label: 'Mostra documento',
+            type: 'document',
+            docId: doc.id,
+          }
+        );
+      },
+    },
+    {
+      name: 'update_document_content',
+      description:
+        'Aggiorna uno o più campi di un documento (titolo, categoria, etichetta e data di scadenza, immobile, riepilogo AI, passaggio evidenziato o testo estratto) e restituisce un diff visivo per la verifica in chat.',
+      parameters: {
+        type: 'object',
+        properties: {
+          docId: {
+            type: 'string',
+            description: 'ID (o nome) del documento da modificare.',
+          },
+          name: { type: 'string', description: 'Nuovo titolo opzionale.' },
+          category: { type: 'string', description: 'Nuova categoria opzionale.' },
+          property: { type: 'string', description: 'Nuovo indirizzo/immobile opzionale.' },
+          expirationLabel: { type: 'string', description: 'Tipo di scadenza leggibile (es. "Scadenza pagamento").' },
+          expirationDate: { type: 'string', description: 'Data di scadenza YYYY-MM-DD (o null).', nullable: true },
+          summary: { type: 'string', description: 'Nuovo Riepilogo AI opzionale.' },
+          highlightedClause: { type: 'string', description: 'Passaggio chiave evidenziato opzionale.' },
+          extractedText: { type: 'string', description: 'Nuovo testo completo opzionale.' },
+        },
+        required: ['docId'],
+      },
+      sampleArgs: {
+        docId: 'doc-bolletta-luce',
+        expirationLabel: 'Scadenza pagamento bolletta',
+      },
+      execute: (args) => {
+        const state = getState();
+        const doc = findDocumentByIdOrName(state.documents, args.docId);
+        if (!doc) return failResult(`Documento "${String(args.docId ?? '')}" non trovato.`);
+
+        const updates: Partial<
+          Pick<
+            DocumentItem,
+            | 'name'
+            | 'category'
+            | 'expirationDate'
+            | 'expirationLabel'
+            | 'property'
+            | 'summary'
+            | 'extractedText'
+            | 'highlightedClause'
+          >
+        > = {};
+        const changes: DocumentEditDiff['changes'] = [];
+        const previousSnapshot: Partial<DocumentItem> = {};
+
+        const track = (
+          field: keyof typeof updates,
+          label: string,
+          rawVal: unknown,
+          formatter?: (v: string | null | undefined) => string
+        ) => {
+          if (!(field in args) || rawVal === undefined) return;
+          const nextVal =
+            field === 'expirationDate' && (rawVal === null || String(rawVal).trim() === '')
+              ? null
+              : String(rawVal).trim();
+          const prevVal = doc[field] ?? null;
+          if (nextVal === prevVal) return;
+          (updates as Record<string, unknown>)[field] = nextVal;
+          (previousSnapshot as Record<string, unknown>)[field] = doc[field];
+          changes.push({
+            field,
+            label,
+            before: formatter ? formatter(prevVal as string | null) : String(prevVal || '—'),
+            after: formatter ? formatter(nextVal as string | null) : String(nextVal || '—'),
+          });
+        };
+
+        track('name', 'Titolo', args.name);
+        track('category', 'Categoria', args.category);
+        track('property', 'Immobile', args.property);
+        track('expirationLabel', 'Tipo scadenza', args.expirationLabel);
+        track('expirationDate', 'Data scadenza', args.expirationDate, (v) =>
+          v ? formatItalianLongDate(v) : 'Nessuna'
+        );
+        track('summary', 'Riepilogo AI', args.summary);
+        track('highlightedClause', 'Passaggio evidenziato', args.highlightedClause);
+        track('extractedText', 'Testo documento', args.extractedText);
+
+        if (changes.length === 0) {
+          return failResult('Nessuna modifica rilevata rispetto alla versione attuale del documento.');
+        }
+
+        actions.updateDocumentContent(doc.id, updates);
+        actions.persistNow();
+        const documentDiff: DocumentEditDiff = {
+          docId: doc.id,
+          docName: updates.name || doc.name,
+          changes,
+          previousSnapshot,
+        };
+        return okResult(
+          `Aggiornato "${documentDiff.docName}" (${changes.map((c) => c.label).join(', ')}).`,
+          { id: doc.id, documentDiff },
           {
             label: 'Mostra documento',
             type: 'document',
@@ -880,16 +1067,18 @@ export function createAgentTools(
           return true;
         });
 
+        if (matched.length === 0) {
+          return failResult('Nessun evento trovato nel Calendario con i criteri indicati.');
+        }
         return okResult(
-          matched.length > 0
-            ? `Trovati ${matched.length} eventi in calendario.`
-            : 'Nessun evento trovato con i criteri indicati.',
+          `Trovati ${matched.length} eventi in calendario.`,
           {
             count: matched.length,
             events: matched.map((e) => ({
               id: e.id,
               title: e.title,
               date: e.date,
+              dateLabel: formatItalianLongDate(e.date),
               isAllDay: e.isAllDay,
               startTime: e.startTime ?? null,
               endTime: e.endTime ?? null,
@@ -898,6 +1087,7 @@ export function createAgentTools(
               description: e.description ?? null,
               type: e.type,
               color: e.color,
+              recurrence: e.recurrence ?? null,
             })),
           }
         );
@@ -947,6 +1137,25 @@ export function createAgentTools(
             description: 'ID (o nomi) opzionali di documenti dell’Archivio da allegare all’evento.',
             items: { type: 'string' },
           },
+          recurrence: {
+            type: 'object',
+            description: 'Regola opzionale per eventi periodici (es. { frequency: "monthly", count: 12 }).',
+            properties: {
+              frequency: {
+                type: 'string',
+                description: 'Frequenza di ripetizione.',
+                enum: ['none', 'weekly', 'monthly', 'yearly'],
+              },
+              until: {
+                type: 'string',
+                description: 'Data finale opzionale YYYY-MM-DD.',
+              },
+              count: {
+                type: 'number',
+                description: 'Numero massimo opzionale di occorrenze (2-36).',
+              },
+            },
+          },
         },
         required: ['title', 'date'],
       },
@@ -974,6 +1183,32 @@ export function createAgentTools(
           );
         }
 
+        const endTime = args.endTime ? String(args.endTime).trim() : undefined;
+        const isAllDay = explicitAllDay && !startTime;
+        if (!isAllDay && startTime && endTime && timeToMinutes(endTime) <= timeToMinutes(startTime)) {
+          return failResult(
+            `L’orario di fine (${endTime}) deve essere successivo all’orario di inizio (${startTime}).`
+          );
+        }
+
+        const rawRec =
+          args.recurrence && typeof args.recurrence === 'object'
+            ? (args.recurrence as Record<string, unknown>)
+            : null;
+        const freq = rawRec?.frequency as CalendarRecurrenceFrequency | undefined;
+        const recurrence: CalendarRecurrenceRule | undefined =
+          freq && ['weekly', 'monthly', 'yearly'].includes(freq)
+            ? {
+                frequency: freq,
+                ...(rawRec?.until && /^\d{4}-\d{2}-\d{2}$/.test(String(rawRec.until))
+                  ? { until: String(rawRec.until) }
+                  : {}),
+                ...(typeof rawRec?.count === 'number' && rawRec.count >= 2
+                  ? { count: Math.min(36, Math.round(rawRec.count)) }
+                  : {}),
+              }
+            : undefined;
+
         const state = getState();
         const linkedDocs = resolveDocIdsArray(state.documents, args.linkedDocIds);
         const attachments: CalendarAttachment[] = linkedDocs.map((d) => ({
@@ -983,25 +1218,43 @@ export function createAgentTools(
           size: d.size,
         }));
 
-        const endTime = args.endTime ? String(args.endTime).trim() : undefined;
-        const isAllDay = explicitAllDay && !startTime;
-
-        const created = actions.addCalendarEvent({
+        const eventInput: NewEventInput = {
           title,
           date,
           isAllDay,
-          startTime,
-          endTime,
+          startTime: isAllDay ? undefined : startTime,
+          endTime: isAllDay ? undefined : endTime,
+          time: isAllDay ? undefined : formatTimeRange24(startTime, endTime, false),
           description: args.description ? String(args.description).trim() : undefined,
           location: args.location ? String(args.location).trim() : undefined,
           color: args.color ? String(args.color).trim() : undefined,
           attachments,
           type: isAllDay ? 'scadenza' : 'appuntamento',
-        });
+          ...(recurrence ? { recurrence } : {}),
+        };
+
+        const dateLabel = formatItalianLongDate(date);
+        const timeLabel = isAllDay ? 'Tutto il giorno' : formatTimeRange24(startTime, endTime, false);
+        const recLabel = recurrence ? ` · ${formatRecurrenceLabel(recurrence)}` : '';
+
+        if (args._proposeOnly === true) {
+          const pendingCalendarProposal: PendingCalendarProposal = {
+            id: `cal-prop-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            mode: 'create',
+            eventInput,
+            status: 'pending',
+          };
+          return okResult(
+            `Proposta pronta: "${title}" il ${dateLabel} (${timeLabel}${recLabel}). In attesa della tua conferma.`,
+            { pendingCalendarProposal }
+          );
+        }
+
+        const created = actions.addCalendarEvent(eventInput);
         actions.persistNow();
 
         return okResult(
-          `Evento "${created.title}" salvato nel Calendario per il ${created.date}${created.time ? ` (${created.time})` : ''}.`,
+          `Evento "${created.title}" salvato nel Calendario per il ${dateLabel}${created.time ? ` (${created.time})` : ''}${recLabel}.`,
           { id: created.id, title: created.title, date: created.date, time: created.time ?? 'Tutto il giorno' },
           {
             label: 'Mostra nel Calendario',
@@ -1078,12 +1331,19 @@ export function createAgentTools(
               : undefined
             : existing.endTime;
 
-        actions.updateCalendarEvent(existing.id, {
+        if (nextStart && nextEnd && timeToMinutes(nextEnd) <= timeToMinutes(nextStart)) {
+          return failResult(
+            `L’orario di fine (${nextEnd}) deve essere successivo all’orario di inizio (${nextStart}).`
+          );
+        }
+
+        const eventInput: NewEventInput = {
           title: nextTitle,
           date: nextDate,
           isAllDay: !nextStart,
           startTime: nextStart,
           endTime: nextEnd,
+          time: !nextStart ? undefined : formatTimeRange24(nextStart, nextEnd, false),
           description:
             'description' in nested
               ? nested.description
@@ -1100,11 +1360,31 @@ export function createAgentTools(
           attachments: existing.attachments,
           reminder: existing.reminder,
           type: !nextStart ? 'scadenza' : 'appuntamento',
-        });
+          recurrence: existing.recurrence,
+        };
+
+        const dateLabel = formatItalianLongDate(nextDate);
+        const timeLabel = !nextStart ? 'Tutto il giorno' : formatTimeRange24(nextStart, nextEnd, false);
+
+        if (args._proposeOnly === true) {
+          const pendingCalendarProposal: PendingCalendarProposal = {
+            id: `cal-prop-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            mode: 'update',
+            targetEventId: existing.id,
+            eventInput,
+            status: 'pending',
+          };
+          return okResult(
+            `Modifica pronta per "${nextTitle}" il ${dateLabel} (${timeLabel}). In attesa della tua conferma.`,
+            { pendingCalendarProposal }
+          );
+        }
+
+        actions.updateCalendarEvent(existing.id, eventInput);
         actions.persistNow();
 
         return okResult(
-          `Evento "${nextTitle}" aggiornato per il ${nextDate}.`,
+          `Evento "${nextTitle}" aggiornato per il ${dateLabel}.`,
           { id: existing.id, title: nextTitle, date: nextDate },
           {
             label: 'Mostra nel Calendario',
@@ -1136,7 +1416,7 @@ export function createAgentTools(
         actions.deleteCalendarEvent(existing.id);
         actions.persistNow();
         return okResult(
-          `Evento "${existing.title}" (${existing.date}) eliminato dal Calendario.`,
+          `Evento "${existing.title}" (${formatItalianLongDate(existing.date)}) eliminato dal Calendario.`,
           { id: existing.id, title: existing.title },
           {
             label: 'Mostra nel Calendario',

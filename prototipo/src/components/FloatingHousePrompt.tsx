@@ -8,7 +8,8 @@ const CLOSE_DISTANCE_PX = 72;
 const HOVER_INTENT_MS = 300;
 
 export const FloatingHousePrompt: React.FC = () => {
-  const { navigateTo, sendChatMessage } = useAppState();
+  const { navigateTo, sendChatMessage, chatThreads, activeChatSessionId, chatHistory } =
+    useAppState();
   const { startVoiceSession } = useVoiceAgentContext();
 
   const [isExpanded, setIsExpanded] = useState(false);
@@ -104,13 +105,24 @@ export const FloatingHousePrompt: React.FC = () => {
   }, [isExpanded, isLockedOpen]);
 
   const handleSubmitPrompt = (text: string, attachedDocs: DocumentItem[]) => {
-    const cleanTabTitle = text.length > 26 ? `${text.slice(0, 26)}…` : text;
+    const flowId = 'trovare-informazione';
+    const hasOngoingMessages = (chatThreads[flowId]?.length ?? 0) > 0;
+    const activeSessionId = activeChatSessionId[flowId];
+    const activeHistoryEntry = activeSessionId
+      ? chatHistory.find((entry) => entry.id === activeSessionId)
+      : undefined;
+    const fallbackTitle = text.length > 26 ? `${text.slice(0, 26)}…` : text;
+    const tabTitle =
+      hasOngoingMessages && activeHistoryEntry?.title
+        ? activeHistoryEntry.title
+        : fallbackTitle;
+
     setIsExpanded(false);
     setShouldAutoFocus(false);
-    navigateTo('/chat/trovare-informazione', cleanTabTitle, 'chat');
-    sendChatMessage('trovare-informazione', text, undefined, {
+    navigateTo('/chat/trovare-informazione', tabTitle, 'chat');
+    sendChatMessage(flowId, text, undefined, {
       attachedDocs,
-      resetThread: true,
+      resetThread: false,
     });
   };
 

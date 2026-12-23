@@ -5,6 +5,8 @@ import {
   FolderOpen,
   CalendarDays,
   FileText,
+  History,
+  MessageSquare,
   Upload,
   AudioLines,
   Plus,
@@ -20,18 +22,22 @@ function TabFavicon({ icon, active }: { icon: AppTabIcon; active: boolean }) {
   const cls = active ? 'w-4 h-4 text-[#0f6b52] shrink-0' : 'w-4 h-4 text-[#616161] shrink-0';
   switch (icon) {
     case 'home':
-      return <Home className={cls} />;
+      return <Home className={cls} data-tab-icon="home" />;
     case 'library':
-      return <FolderOpen className={cls} />;
+      return <FolderOpen className={cls} data-tab-icon="library" />;
+    case 'document':
+      return <FileText className={cls} data-tab-icon="document" />;
+    case 'history':
+      return <History className={cls} data-tab-icon="history" />;
     case 'calendar':
-      return <CalendarDays className={cls} />;
+      return <CalendarDays className={cls} data-tab-icon="calendar" />;
     case 'upload':
-      return <Upload className={cls} />;
+      return <Upload className={cls} data-tab-icon="upload" />;
     case 'voice':
-      return <AudioLines className={cls} />;
+      return <AudioLines className={cls} data-tab-icon="voice" />;
     case 'chat':
     default:
-      return <FileText className={cls} />;
+      return <MessageSquare className={cls} data-tab-icon="chat" />;
   }
 }
 

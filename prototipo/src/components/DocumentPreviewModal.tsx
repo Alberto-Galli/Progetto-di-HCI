@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   Eye,
   FileText,
-  ExternalLink,
   Calendar,
   Clock,
   Share2,
@@ -16,6 +15,12 @@ import {
   VolumeX,
   Building2,
   MoreVertical,
+  Pencil,
+  CheckCircle2,
+  Info,
+  Save,
+  Table2,
+  FileWarning,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
@@ -41,11 +46,14 @@ export const DocumentPreviewModal: React.FC = () => {
     chatHistory,
     documentChatThreads,
     selectedDocumentId,
+    shareDocumentIds,
     closeDocumentModal,
     toggleFavoriteDocument,
     deleteDocuments,
+    updateDocumentContent,
     openShareModal,
     openDocumentChat,
+    openDocumentInNewTab,
     triggerPrintDocument,
   } = useAppState();
 
@@ -62,17 +70,36 @@ export const DocumentPreviewModal: React.FC = () => {
       .find((s) => s.id === selectedDocumentId)?.transientDoc;
   const { isTtsSpeaking, ttsSourceId, speakText, stopSpeaking } = useVoiceAgentContext();
 
-  const [viewMode, setViewMode] = useState<'overview' | 'full'>('overview');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [draftCategory, setDraftCategory] = useState('');
+  const [draftExpirationLabel, setDraftExpirationLabel] = useState('');
+  const [draftExpirationDate, setDraftExpirationDate] = useState('');
+  const [draftProperty, setDraftProperty] = useState('');
+  const [draftSummary, setDraftSummary] = useState('');
+  const [draftHighlightedClause, setDraftHighlightedClause] = useState('');
+  const [draftExtractedText, setDraftExtractedText] = useState('');
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   const docTtsId = doc ? `doc-preview-${doc.id}` : '';
   const isReadingDoc = Boolean(doc) && isTtsSpeaking && ttsSourceId === docTtsId;
 
-  // Reset view mode & menu when opening a different document
+  const populateDraftFromDoc = useCallback((target: NonNullable<typeof doc>) => {
+    setDraftName(target.name ?? '');
+    setDraftCategory(target.category ?? '');
+    setDraftExpirationLabel(target.expirationLabel ?? '');
+    setDraftExpirationDate(target.expirationDate ?? target.expiryDate ?? '');
+    setDraftProperty(target.property ?? '');
+    setDraftSummary(target.summary ?? target.excerptBody ?? '');
+    setDraftHighlightedClause(target.highlightedClause ?? '');
+    setDraftExtractedText(target.extractedText ?? target.excerptBody ?? '');
+  }, []);
+
+  // Reset edit mode & menu when opening a different document
   useEffect(() => {
-    setViewMode('overview');
     setMoreMenuOpen(false);
+    setIsEditing(false);
   }, [doc?.id]);
 
   // Stop TTS automatically whenever the modal closes or switches document
@@ -86,6 +113,7 @@ export const DocumentPreviewModal: React.FC = () => {
 
   const handleClose = useCallback(() => {
     setMoreMenuOpen(false);
+    setIsEditing(false);
     if (isReadingDoc) {
       stopSpeaking();
     }
@@ -104,21 +132,23 @@ export const DocumentPreviewModal: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleMouseDown);
   }, [moreMenuOpen]);
 
-  // Close menu first, then modal on Escape
+  // Close menu first, then exit edit mode, then modal on Escape (ignore when ShareDocumentModal is open)
   useEffect(() => {
     if (!doc) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (moreMenuOpen) {
-          setMoreMenuOpen(false);
-        } else {
-          handleClose();
-        }
+      if (e.key !== 'Escape') return;
+      if (shareDocumentIds && shareDocumentIds.length > 0) return;
+      if (moreMenuOpen) {
+        setMoreMenuOpen(false);
+      } else if (isEditing) {
+        setIsEditing(false);
+      } else {
+        handleClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [doc, moreMenuOpen, handleClose]);
+  }, [doc, shareDocumentIds, moreMenuOpen, isEditing, handleClose]);
 
   if (!doc) return null;
 
@@ -139,17 +169,36 @@ export const DocumentPreviewModal: React.FC = () => {
     speakText(textToRead, docTtsId);
   };
 
-  const hasLocalFile = Boolean(doc.fileUrl);
-  const isPdf = doc.format === 'PDF' || doc.mimeType === 'application/pdf';
-  const isImage =
-    doc.format === 'PNG' ||
-    doc.format === 'JPEG' ||
-    doc.format === 'WEBP' ||
-    Boolean(doc.mimeType?.startsWith('image/'));
-  const isTxt = doc.format === 'TXT' || doc.mimeType === 'text/plain';
-
   const archivedLabel = formatItalianDate(doc.archivedAt);
   const expiryLabel = formatItalianDate(doc.expirationDate ?? doc.expiryDate);
+  const expirationFieldLabel = doc.expirationLabel || 'Scadenza';
+
+  const handleStartEdit = () => {
+    populateDraftFromDoc(doc);
+    setMoreMenuOpen(false);
+    setIsEditing(true);
+  };
+
+  const handleCancelEdit = () => {
+    setIsEditing(false);
+  };
+
+  const handleSaveEdit = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const cleanedName = draftName.trim();
+    if (!cleanedName) return;
+    updateDocumentContent(doc.id, {
+      name: cleanedName,
+      category: draftCategory.trim() || undefined,
+      expirationLabel: draftExpirationLabel.trim() || undefined,
+      expirationDate: draftExpirationDate.trim() || null,
+      property: draftProperty.trim(),
+      summary: draftSummary.trim(),
+      highlightedClause: draftHighlightedClause.trim() || undefined,
+      extractedText: draftExtractedText,
+    });
+    setIsEditing(false);
+  };
 
   return (
     <div
@@ -176,8 +225,41 @@ export const DocumentPreviewModal: React.FC = () => {
               </div>
             </div>
 
-            {/* Right: Ascolta + Favorite + "..." Dropdown (Condividi, Stampa) + Close */}
+            {/* Right: Modifica + Ascolta + Favorite + "..." Dropdown (Condividi, Stampa) + Close */}
             <div className="flex items-center gap-1.5 shrink-0">
+              {/* Modifica (direct deterministic editing — P1) */}
+              {!isEditing ? (
+                <button
+                  type="button"
+                  onClick={handleStartEdit}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[13px] font-semibold transition-colors cursor-pointer bg-[#f4f6f5] hover:bg-[#e5ebe8] text-[#1c1c1c]"
+                  title="Modifica i dati e il testo del documento"
+                  aria-label="Modifica documento"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-[#0f6b52]" />
+                  <span>Modifica</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleCancelEdit}
+                    className="inline-flex items-center h-9 px-3.5 rounded-full text-[13px] font-semibold bg-[#f4f6f5] hover:bg-[#e5ebe8] text-[#4a524f] cursor-pointer"
+                  >
+                    Annulla
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSaveEdit()}
+                    disabled={!draftName.trim()}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-[13px] font-semibold bg-[#0f6b52] hover:bg-[#0c5944] text-white cursor-pointer disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Salva modifiche</span>
+                  </button>
+                </div>
+              )}
+
               {/* Ascolta (TTS via VoiceAgentContext) */}
               <button
                 type="button"
@@ -276,62 +358,314 @@ export const DocumentPreviewModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Internal View Mode Switch: Overview vs Documento completo */}
-          <div className="flex items-center justify-between gap-3">
-            <div
-              role="tablist"
-              aria-label="Modalità di visualizzazione documento"
-              className="inline-flex items-center bg-[#f3f6f5] rounded-full p-1 border border-[#e5eae8]"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={viewMode === 'overview'}
-                onClick={() => setViewMode('overview')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-semibold transition-all cursor-pointer ${
-                  viewMode === 'overview'
-                    ? 'bg-white text-[#0f6b52] shadow-2xs'
-                    : 'text-[#616966] hover:text-[#141414]'
-                }`}
-              >
+          {/* Internal View Mode Switch: Riepilogo AI vs Documento completo */}
+          {!isEditing && (
+            <div className="flex items-center justify-between gap-3">
+              <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#edf5f1] border border-[#cde3d8] text-[13px] font-semibold text-[#0f6b52]">
                 <FileText className="w-3.5 h-3.5" />
-                Overview
-              </button>
+                Riepilogo AI
+              </span>
+
               <button
                 type="button"
-                role="tab"
-                aria-selected={viewMode === 'full'}
-                onClick={() => setViewMode('full')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-semibold transition-all cursor-pointer ${
-                  viewMode === 'full'
-                    ? 'bg-white text-[#0f6b52] shadow-2xs'
-                    : 'text-[#616966] hover:text-[#141414]'
-                }`}
+                onClick={() => openDocumentInNewTab(doc.id)}
+                className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-[#f4f6f5] hover:bg-[#e5eeea] border border-[#dce3e0] text-[13px] font-semibold text-[#141414] transition-colors cursor-pointer"
+                title="Apri il documento completo in una nuova scheda dell’app"
               >
-                <Eye className="w-3.5 h-3.5" />
-                Documento completo
+                <Eye className="w-3.5 h-3.5 text-[#0f6b52]" />
+                <span>Documento completo</span>
               </button>
             </div>
-
-            {hasLocalFile && (
-              <a
-                href={doc.fileUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0f6b52] hover:underline"
-              >
-                Apri in nuova scheda
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
-          </div>
+          )}
         </div>
 
         {/* Modal Body */}
         <div className="p-6 bg-[#f6f8f7] flex-1 overflow-y-auto">
-          {viewMode === 'overview' ? (
-            /* OVERVIEW MODE: Metadata, Expiry, Summary & Key Highlights */
+          {isEditing ? (
+            /* INLINE EDIT MODE (P1: Direct Deterministic Editing) */
+            <form
+              id="document-edit-form"
+              onSubmit={handleSaveEdit}
+              className="max-w-[780px] mx-auto bg-white rounded-[22px] border border-[#e7ecea] p-6 shadow-2xs space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#f0f3f2]">
+                <div>
+                  <h4 className="text-[16px] font-semibold text-[#141414]">
+                    Modifica documento
+                  </h4>
+                  <p className="text-[12.5px] text-[#6b7270]">
+                    Aggiorna metadati, riepilogo AI e testo completo. Le modifiche sono salvate immediatamente.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2 space-y-1.5">
+                  <label
+                    htmlFor="doc-edit-name"
+                    className="block text-[12px] font-semibold uppercase tracking-wider text-[#616966]"
+                  >
+                    Titolo *
+                  </label>
+                  <input
+                    id="doc-edit-name"
+                    type="text"
+                    required
+                    value={draftName}
+                    onChange={(e) => setDraftName(e.target.value)}
+                    placeholder="Titolo del documento"
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-[#f8faf9] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[14px] text-[#141414]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="doc-edit-category"
+                    className="block text-[12px] font-semibold uppercase tracking-wider text-[#616966]"
+                  >
+                    Categoria
+                  </label>
+                  <input
+                    id="doc-edit-category"
+                    type="text"
+                    value={draftCategory}
+                    onChange={(e) => setDraftCategory(e.target.value)}
+                    placeholder="Es. Contratto di locazione, Bolletta, Visura"
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-[#f8faf9] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[14px] text-[#141414]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="doc-edit-property"
+                    className="block text-[12px] font-semibold uppercase tracking-wider text-[#616966]"
+                  >
+                    Immobile / Indirizzo
+                  </label>
+                  <input
+                    id="doc-edit-property"
+                    type="text"
+                    value={draftProperty}
+                    onChange={(e) => setDraftProperty(e.target.value)}
+                    placeholder="Es. Via Roma 14, Milano"
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-[#f8faf9] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[14px] text-[#141414]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="doc-edit-expiration-label"
+                    className="block text-[12px] font-semibold uppercase tracking-wider text-[#616966]"
+                  >
+                    Tipo scadenza
+                  </label>
+                  <input
+                    id="doc-edit-expiration-label"
+                    type="text"
+                    value={draftExpirationLabel}
+                    onChange={(e) => setDraftExpirationLabel(e.target.value)}
+                    placeholder="Es. Scadenza pagamento, Fine prima durata contratto"
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-[#f8faf9] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[14px] text-[#141414]"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="doc-edit-expiration-date"
+                    className="block text-[12px] font-semibold uppercase tracking-wider text-[#616966]"
+                  >
+                    Data scadenza
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="doc-edit-expiration-date"
+                      type="date"
+                      value={draftExpirationDate}
+                      onChange={(e) => setDraftExpirationDate(e.target.value)}
+                      className="flex-1 h-10 px-3.5 rounded-[12px] bg-[#f8faf9] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[14px] text-[#141414]"
+                    />
+                    {draftExpirationDate && (
+                      <button
+                        type="button"
+                        onClick={() => setDraftExpirationDate('')}
+                        className="h-10 px-3 rounded-[12px] bg-[#f4f6f5] hover:bg-[#e7ecea] text-[12.5px] font-medium text-[#505855] cursor-pointer"
+                        title="Rimuovi data di scadenza"
+                      >
+                        Rimuovi
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="doc-edit-summary"
+                  className="block text-[12px] font-semibold uppercase tracking-wider text-[#616966]"
+                >
+                  Riepilogo AI
+                </label>
+                <textarea
+                  id="doc-edit-summary"
+                  rows={4}
+                  value={draftSummary}
+                  onChange={(e) => setDraftSummary(e.target.value)}
+                  placeholder="Sintesi chiara del documento e punti principali"
+                  className="w-full p-3.5 rounded-[12px] bg-[#f8faf9] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[14px] leading-relaxed text-[#141414] resize-y"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="doc-edit-clause"
+                  className="block text-[12px] font-semibold uppercase tracking-wider text-[#616966]"
+                >
+                  Passaggio chiave evidenziato
+                </label>
+                <textarea
+                  id="doc-edit-clause"
+                  rows={3}
+                  value={draftHighlightedClause}
+                  onChange={(e) => setDraftHighlightedClause(e.target.value)}
+                  placeholder="Clausola, scadenza o importo chiave da mettere in evidenza"
+                  className="w-full p-3.5 rounded-[12px] bg-[#fffdf4] border border-[#ebd99a] focus:bg-white focus:border-[#c99700] focus:outline-none text-[14px] leading-relaxed text-[#141414] resize-y"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="doc-edit-text"
+                  className="block text-[12px] font-semibold uppercase tracking-wider text-[#616966]"
+                >
+                  Testo / Contenuto completo del documento
+                </label>
+                <textarea
+                  id="doc-edit-text"
+                  rows={12}
+                  value={draftExtractedText}
+                  onChange={(e) => setDraftExtractedText(e.target.value)}
+                  placeholder="Contenuto completo (supporta marcatori [PAGINA N] e tabelle Markdown)"
+                  className="w-full p-3.5 rounded-[12px] bg-[#f8faf9] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[13.5px] leading-relaxed font-mono text-[#1f1f1f] resize-y"
+                />
+              </div>
+            </form>
+          ) : (
+            /* RIEPILOGO AI MODE: Metadata, Scan Report, Expiry, Summary & Key Highlights */
             <div className="space-y-4 max-w-[780px] mx-auto min-h-full flex flex-col">
+              {/* Decision 2: Unreadable / Too Large Error Banner or Scan Report Card */}
+              {doc.readStatus === 'unreadable' ? (
+                <div className="rounded-[18px] bg-red-50 border border-red-200 p-4 flex items-start gap-3 text-red-900">
+                  <FileWarning className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-[14px] font-semibold">
+                      Documento illeggibile o qualità insufficiente
+                    </p>
+                    <p className="text-[13px] leading-relaxed text-red-800">
+                      {doc.readErrorMessage ||
+                        'Non è stato possibile leggere in modo affidabile il testo di questo file.'}
+                    </p>
+                    <p className="text-[12.5px] text-red-700">
+                      Come risolvere: carica una scansione più nitida o un PDF nativo con testo selezionabile, oppure usa il tasto «Modifica» per inserire manualmente i dati.
+                    </p>
+                  </div>
+                </div>
+              ) : doc.readStatus === 'too_large' ? (
+                <div className="rounded-[18px] bg-amber-50 border border-amber-200 p-4 flex items-start gap-3 text-amber-950">
+                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-[14px] font-semibold">
+                      File troppo grande per l’analisi automatica
+                    </p>
+                    <p className="text-[13px] leading-relaxed text-amber-900">
+                      {doc.readErrorMessage ||
+                        'Il documento supera i limiti consigliati per l’analisi automatica completa.'}
+                    </p>
+                    <p className="text-[12.5px] text-amber-800">
+                      Come risolvere: comprimi il PDF oppure dividilo in più file più piccoli (es. singole sezioni o allegati).
+                    </p>
+                  </div>
+                </div>
+              ) : doc.scanReport ? (
+                <div className="bg-white rounded-[18px] border border-[#e3eae7] p-4 space-y-3 shadow-2xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[12px] font-semibold uppercase tracking-wider text-[#52605b]">
+                        Prima scansione
+                      </span>
+                      {doc.scanReport.isReadable && !doc.scanReport.hasScanOrOcrIssues ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#e6f5ee] text-[#0f6b52] text-[11.5px] font-semibold">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Leggibile
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#fff5d6] text-[#8a6100] text-[11.5px] font-semibold">
+                          <AlertTriangle className="w-3 h-3" />
+                          Verifica consigliata
+                        </span>
+                      )}
+                      {doc.scanReport.hasTables && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#eef3fb] text-[#28538a] text-[11.5px] font-semibold">
+                          <Table2 className="w-3 h-3" />
+                          Tabelle rilevate
+                        </span>
+                      )}
+                      {doc.scanReport.hasMissingOrAnomalousData && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11.5px] font-semibold">
+                          <AlertTriangle className="w-3 h-3" />
+                          Dati da verificare
+                        </span>
+                      )}
+                    </div>
+                    {typeof doc.pageCount === 'number' && doc.pageCount > 0 && (
+                      <span className="text-[12px] font-medium text-[#6b7270]">
+                        {doc.pageCount} {doc.pageCount === 1 ? 'pagina' : 'pagine'}
+                      </span>
+                    )}
+                  </div>
+
+                  {doc.scanReport.issues.length > 0 ? (
+                    <ul className="space-y-2">
+                      {doc.scanReport.issues.map((issue, idx) => {
+                        const isError = issue.severity === 'error';
+                        const isWarning = issue.severity === 'warning';
+                        return (
+                          <li
+                            key={`${issue.kind}-${idx}`}
+                            className={`flex items-start gap-2.5 rounded-[12px] px-3 py-2 text-[13px] ${
+                              isError
+                                ? 'bg-red-50 text-red-900 border border-red-200/70'
+                                : isWarning
+                                  ? 'bg-[#fff9e6] text-[#6d4c00] border border-[#f0dfa2]'
+                                  : 'bg-[#f4f7f6] text-[#33403b] border border-[#e3eae7]'
+                            }`}
+                          >
+                            {isError || isWarning ? (
+                              <AlertTriangle
+                                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                  isError ? 'text-red-600' : 'text-[#c28a00]'
+                                }`}
+                              />
+                            ) : (
+                              <Info className="w-4 h-4 shrink-0 mt-0.5 text-[#0f6b52]" />
+                            )}
+                            <span className="flex-1 leading-snug">{issue.message}</span>
+                            {typeof issue.page === 'number' && (
+                              <span className="px-2 py-0.5 rounded-full bg-white/85 border border-black/10 text-[11px] font-semibold shrink-0">
+                                Pag. {issue.page}
+                              </span>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="text-[13px] text-[#505855]">
+                      Nessun problema rilevato durante la prima scansione del documento.
+                    </p>
+                  )}
+                </div>
+              ) : null}
+
               {/* Essential Metadata Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="bg-white rounded-[18px] border border-[#e7ecea] p-3.5 flex items-center gap-3">
@@ -371,8 +705,8 @@ export const DocumentPreviewModal: React.FC = () => {
                     <Calendar className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#7c8582]">
-                      Scadenza
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#7c8582] truncate" title={expirationFieldLabel}>
+                      {expirationFieldLabel}
                     </p>
                     <p className="text-[13.5px] font-semibold text-[#141414] truncate">
                       {expiryLabel || 'Nessuna scadenza'}
@@ -381,7 +715,7 @@ export const DocumentPreviewModal: React.FC = () => {
                 </div>
               </div>
 
-              {/* Summary & Key Points Card (No OCR badge, no "Apri documento completo" link) */}
+              {/* Summary & Key Points Card */}
               <div className="bg-white rounded-[22px] border border-[#e7ecea] p-6 shadow-2xs space-y-4 flex-1">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#f0f3f2]">
                   <span className="text-[12px] font-semibold tracking-wider uppercase text-[#6b7270]">
@@ -413,119 +747,83 @@ export const DocumentPreviewModal: React.FC = () => {
                 )}
               </div>
             </div>
-          ) : (
-            /* FULL DOCUMENT MODE */
-            <div className="bg-white rounded-[20px] border border-[#e3e8e6] overflow-hidden shadow-xs h-full min-h-[420px] flex flex-col">
-              {hasLocalFile && isPdf ? (
-                <iframe
-                  src={doc.fileUrl}
-                  title={doc.name}
-                  className="w-full border-0 flex-1 h-[58vh] min-h-[420px]"
-                />
-              ) : hasLocalFile && isImage ? (
-                <div className="p-6 flex items-center justify-center bg-[#fafafa] flex-1">
-                  <img
-                    src={doc.fileUrl}
-                    alt={doc.name}
-                    className="max-w-full max-h-[58vh] object-contain rounded-[12px]"
-                  />
-                </div>
-              ) : hasLocalFile && isTxt ? (
-                <pre className="p-6 text-[14px] leading-relaxed text-[#1f1f1f] whitespace-pre-wrap font-mono overflow-y-auto flex-1">
-                  {doc.extractedText || doc.excerptBody}
-                </pre>
-              ) : (
-                /* Full formatted document sheet */
-                <div className="p-7 sm:p-10 max-w-[740px] mx-auto w-full space-y-6">
-                  <div className="border-b border-[#ecefef] pb-4 flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-[11.5px] font-semibold uppercase tracking-wider text-[#7c8582]">
-                        Contenuto completo · {doc.format}
-                      </p>
-                      <h4 className="text-[22px] font-semibold text-[#141414] mt-1">
-                        {doc.excerptTitle}
-                      </h4>
-                    </div>
-                    <span className="text-[12.5px] text-[#6b7270]">
-                      Aggiornato: {doc.updatedAt}
-                    </span>
-                  </div>
-
-                  <div className="space-y-4 text-[15.5px] leading-[1.8] text-[#222222] whitespace-pre-line">
-                    <p>{doc.extractedText || doc.excerptBody}</p>
-                    {doc.summary && doc.summary !== doc.excerptBody && (
-                      <div className="rounded-2xl bg-[#f7faf8] border border-[#e3ece7] p-4 text-[14.5px] text-[#333]">
-                        <p className="text-[11.5px] font-semibold uppercase tracking-wider text-[#0f6b52] mb-1">
-                          Sintesi estratta
-                        </p>
-                        <p>{doc.summary}</p>
-                      </div>
-                    )}
-                    {doc.highlightedClause && (
-                      <div className="bg-[#fff9e2] border-l-4 border-[#e0a800] rounded-r-[12px] p-4 text-[14.5px]">
-                        <p className="text-[11.5px] font-semibold uppercase tracking-wide text-[#8a5b00] mb-1">
-                          Clausola / Nota evidenziata
-                        </p>
-                        <p className="font-medium text-[#1f1f1f]">{doc.highlightedClause}</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
           )}
         </div>
 
-        {/* Footer: Left Hold-to-Delete (3s) · Right Chat CTA */}
+        {/* Footer: Left 1-click Delete (or Edit Cancel/Save) · Right Chat CTA */}
         <div className="px-6 py-3.5 bg-white border-t border-[#edf0ef] flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <HoldToDeleteButton
-            variant="modal"
-            durationMs={3000}
-            idleLabel="Elimina documento (tieni 3s)"
-            ariaLabel={`Tieni premuto 3 secondi per eliminare ${doc.name}`}
-            onComplete={() => {
-              if (isReadingDoc) stopSpeaking();
-              deleteDocuments([doc.id]);
-              closeDocumentModal();
-            }}
-          />
-
-          <div className="flex items-center gap-2 shrink-0">
-            {existingDocChatCount > 0 && (
+          {isEditing ? (
+            <>
               <button
                 type="button"
-                onClick={() => {
-                  handleClose();
-                  openDocumentChat(doc.id, { fresh: true });
-                }}
-                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#f4f6f5] hover:bg-[#e8eeeb] text-[#141414] text-[13px] font-semibold cursor-pointer"
-                title="Apri una nuova chat vuota su questo documento"
+                onClick={handleCancelEdit}
+                className="inline-flex items-center h-9 px-4 rounded-full bg-[#f4f6f5] hover:bg-[#e8eeeb] text-[#4a524f] text-[13px] font-semibold cursor-pointer"
               >
-                <MessageSquarePlus className="w-4 h-4 text-[#0f6b52]" />
-                Nuova chat
+                Annulla
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                handleClose();
-                openDocumentChat(doc.id);
-              }}
-              className="inline-flex items-center gap-2 h-9 px-5 rounded-full bg-[#0f6b52] hover:bg-[#0c5944] text-white text-[13.5px] font-semibold transition-colors cursor-pointer"
-            >
-              {existingDocChatCount > 0 ? (
-                <>
-                  <MessageSquare className="w-4 h-4" />
-                  Continua chat ({existingDocChatCount})
-                </>
-              ) : (
-                <>
-                  <MessageSquarePlus className="w-4 h-4" />
-                  Chiedi ad House
-                </>
-              )}
-            </button>
-          </div>
+              <button
+                type="submit"
+                form="document-edit-form"
+                disabled={!draftName.trim()}
+                className="inline-flex items-center gap-2 h-9 px-5 rounded-full bg-[#0f6b52] hover:bg-[#0c5944] text-white text-[13.5px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-4 h-4" />
+                Salva modifiche
+              </button>
+            </>
+          ) : (
+            <>
+              <HoldToDeleteButton
+                variant="modal"
+                durationMs={3000}
+                idleLabel="Elimina (tieni 3s)"
+                title="Tieni premuto 3 secondi per eliminare il documento"
+                ariaLabel={`Tieni premuto 3 secondi per eliminare ${doc.name}`}
+                onComplete={() => {
+                  if (isReadingDoc) stopSpeaking();
+                  deleteDocuments([doc.id]);
+                  closeDocumentModal();
+                }}
+              />
+
+              <div className="flex items-center gap-2 shrink-0">
+                {existingDocChatCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleClose();
+                      openDocumentChat(doc.id, { fresh: true });
+                    }}
+                    className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#f4f6f5] hover:bg-[#e8eeeb] text-[#141414] text-[13px] font-semibold cursor-pointer"
+                    title="Apri una nuova chat vuota su questo documento"
+                  >
+                    <MessageSquarePlus className="w-4 h-4 text-[#0f6b52]" />
+                    Nuova chat
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleClose();
+                    openDocumentChat(doc.id);
+                  }}
+                  className="inline-flex items-center gap-2 h-9 px-5 rounded-full bg-[#0f6b52] hover:bg-[#0c5944] text-white text-[13.5px] font-semibold transition-colors cursor-pointer"
+                >
+                  {existingDocChatCount > 0 ? (
+                    <>
+                      <MessageSquare className="w-4 h-4" />
+                      Continua chat ({existingDocChatCount})
+                    </>
+                  ) : (
+                    <>
+                      <MessageSquarePlus className="w-4 h-4" />
+                      Chiedi ad House
+                    </>
+                  )}
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>

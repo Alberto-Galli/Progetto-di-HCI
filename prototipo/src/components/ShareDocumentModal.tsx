@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Share2, Link2, Check, Mail, Send } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 
@@ -7,10 +7,25 @@ export const ShareDocumentModal: React.FC = () => {
   const [email, setEmail] = useState('');
   const [copied, setCopied] = useState(false);
 
+  // Capture-phase Escape handler so only ShareDocumentModal closes (Problema 15)
+  useEffect(() => {
+    if (!shareDocumentIds || shareDocumentIds.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        closeShareModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [shareDocumentIds, closeShareModal]);
+
   if (!shareDocumentIds || shareDocumentIds.length === 0) return null;
 
   const targetDocs = documents.filter((d) => shareDocumentIds.includes(d.id));
-  const shareUrl = `${window.location.origin}/library?share=${shareDocumentIds.join(',')}`;
+  const shareUrl = `${window.location.origin}/archive?share=${shareDocumentIds.join(',')}`;
   const titleText =
     targetDocs.length === 1
       ? targetDocs[0].name

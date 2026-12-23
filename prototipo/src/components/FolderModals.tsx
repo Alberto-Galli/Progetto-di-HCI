@@ -1,8 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { X, Folder, FolderPlus, FolderInput, Trash2 } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { X, Folder, FolderPlus, FolderInput, Trash2, Copy, Check } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { COLOR_PRESETS } from '../data/mockData';
-import { HoldToDeleteButton } from './HoldToDeleteButton';
 import type { FolderItem } from '../types/app';
 
 export type FolderModalState =
@@ -20,6 +19,7 @@ interface FolderModalsProps {
 export const FolderModals: React.FC<FolderModalsProps> = ({ modal, onClose }) => {
   const {
     folders,
+    documents,
     createFolder,
     renameFolder,
     deleteFolder,
@@ -31,6 +31,8 @@ export const FolderModals: React.FC<FolderModalsProps> = ({ modal, onClose }) =>
   const [name, setName] = useState('');
   const [color, setColor] = useState<string>(COLOR_PRESETS[0]);
   const [selectedDestId, setSelectedDestId] = useState<string | null>(null);
+  const [confirmName, setConfirmName] = useState('');
+  const [copiedName, setCopiedName] = useState(false);
 
   useEffect(() => {
     if (!modal) return;
@@ -41,8 +43,63 @@ export const FolderModals: React.FC<FolderModalsProps> = ({ modal, onClose }) =>
       setName(modal.folder.name);
     } else if (modal.kind === 'move') {
       setSelectedDestId(null);
+    } else if (modal.kind === 'delete') {
+      setConfirmName('');
+      setCopiedName(false);
     }
   }, [modal]);
+
+  useEffect(() => {
+    if (!modal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modal, onClose]);
+
+  const deleteScope = useMemo(() => {
+    if (!modal || modal.kind !== 'delete') return { subfolderCount: 0, docCount: 0 };
+    const toRemove = new Set<string>([modal.folder.id]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const f of folders) {
+        if (f.parentId && toRemove.has(f.parentId) && !toRemove.has(f.id)) {
+          toRemove.add(f.id);
+          changed = true;
+        }
+      }
+    }
+    return {
+      subfolderCount: toRemove.size - 1,
+      docCount: documents.filter((d) => d.folderId && toRemove.has(d.folderId)).length,
+    };
+  }, [documents, folders, modal]);
+
+  const handleCopyFolderName = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+      } catch {
+        // Ignore fallback copy failure
+      }
+      document.body.removeChild(textarea);
+    }
+    setCopiedName(true);
+    window.setTimeout(() => setCopiedName(false), 1800);
+  };
 
   if (!modal) return null;
 
@@ -275,37 +332,111 @@ export const FolderModals: React.FC<FolderModalsProps> = ({ modal, onClose }) =>
           </div>
         )}
 
-        {/* DELETE FOLDER CONFIRMATION */}
+        {/* DELETE FOLDER CONFIRMATION (type folder name + Copy button) */}
         {modal.kind === 'delete' && (
-          <div className="space-y-4">
-            <div className="flex items-center gap-2.5 text-red-600">
-              <Trash2 className="w-5 h-5" />
-              <h3 className="text-[20px] font-semibold">Elimina cartella</h3>
-            </div>
-            <p className="text-[14.5px] text-[#444] leading-relaxed">
-              Eliminando la cartella <strong>{modal.folder.name}</strong> verranno eliminati anche
-              tutti i documenti e le sottocartelle al suo interno. Potrai comunque annullare
-              l’operazione entro 5 secondi.
-            </p>
-            <div className="flex justify-end gap-2.5 pt-2">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (confirmName.trim() !== modal.folder.name) return;
+              deleteFolder(modal.folder.id);
+              onClose();
+            }}
+            className="space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5 text-red-600">
+                <Trash2 className="w-5 h-5" />
+                <h3 className="text-[20px] font-semibold">Conferma eliminazione cartella</h3>
+              </div>
               <button
                 type="button"
                 onClick={onClose}
-                className="h-10 px-5 rounded-full border border-[#e0e0e0] bg-white text-[14px] font-semibold cursor-pointer"
+                className="w-8 h-8 rounded-full bg-[#f5f5f5] hover:bg-[#e8e8e8] flex items-center justify-center cursor-pointer"
+                aria-label="Chiudi"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-[14px] text-[#444] leading-relaxed">
+              Verrà eliminata la cartella e tutto il suo contenuto
+              {deleteScope.docCount > 0 || deleteScope.subfolderCount > 0
+                ? ` (${deleteScope.docCount} ${deleteScope.docCount === 1 ? 'documento' : 'documenti'}${deleteScope.subfolderCount > 0 ? ` e ${deleteScope.subfolderCount} ${deleteScope.subfolderCount === 1 ? 'sottocartella' : 'sottocartelle'}` : ''})`
+                : ' (attualmente vuota)'}
+              . Potrai comunque annullare l’operazione entro 5 secondi.
+            </p>
+
+            {/* Folder name display with adjacent Copy button */}
+            <div className="space-y-1.5">
+              <span className="block text-[12px] font-semibold uppercase tracking-wider text-[#6b7270]">
+                Nome della cartella da scrivere
+              </span>
+              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-[12px] bg-[#f7f7f7] border border-[#e3e7e5]">
+                <span className="text-[14.5px] font-semibold text-[#141414] truncate select-all">
+                  {modal.folder.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyFolderName(modal.folder.name)}
+                  className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                    copiedName
+                      ? 'bg-[#def0e5] text-[#0f6b52]'
+                      : 'bg-white hover:bg-[#edf5f1] border border-[#d6dedb] text-[#141414]'
+                  }`}
+                  title="Copia il nome della cartella"
+                  aria-label="Copia nome cartella"
+                >
+                  {copiedName ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Copiato</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copia nome</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="confirm-folder-delete-input"
+                className="block text-[12.5px] font-medium text-[#55605c]"
+              >
+                Per confermare, scrivi o incolla il nome esatto della cartella:
+              </label>
+              <input
+                id="confirm-folder-delete-input"
+                type="text"
+                autoFocus
+                value={confirmName}
+                onChange={(e) => setConfirmName(e.target.value)}
+                placeholder="Scrivi o incolla il nome della cartella"
+                className="w-full h-11 bg-[#f7f7f7] rounded-[12px] border border-[#dce3e0] focus:bg-white focus:border-red-500 px-3.5 text-[14.5px] text-[#141414] outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-10 px-5 rounded-full border border-[#e0e0e0] bg-white hover:bg-[#f7f7f7] text-[14px] font-semibold cursor-pointer"
               >
                 Annulla
               </button>
-              <HoldToDeleteButton
-                variant="modal"
-                durationMs={3000}
-                idleLabel="Elimina (tieni 3s)"
-                onComplete={() => {
-                  deleteFolder(modal.folder.id);
-                  onClose();
-                }}
-              />
+              <button
+                type="submit"
+                disabled={confirmName.trim() !== modal.folder.name}
+                className="inline-flex items-center gap-1.5 h-10 px-5 rounded-full bg-red-600 hover:bg-red-700 disabled:bg-red-200 disabled:text-white/80 disabled:cursor-not-allowed text-white text-[14px] font-semibold cursor-pointer transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+                Elimina cartella
+              </button>
             </div>
-          </div>
+          </form>
         )}
       </div>
     </div>

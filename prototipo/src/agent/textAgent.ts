@@ -5,26 +5,33 @@ import type {
   AgentToolDefinition,
   AppStateData,
   ChatMessage,
+  DocumentCitation,
+  DocumentEditDiff,
   DocumentItem,
   ExecutedActionPill,
   JsonSchemaProperty,
+  PendingCalendarProposal,
   ToolExecutionResult,
   WebCitation,
 } from '../types/app';
 
-const TEXT_MODEL_CHAIN = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'] as const;
+const TEXT_MODEL_CHAIN = ['gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'] as const;
 const DEFAULT_TEXT_MODEL = TEXT_MODEL_CHAIN[0];
 const MAX_AGENT_STEPS = 6;
 
 export interface TextAgentReply {
   text: string;
   sourceBadge: string;
+  citations: DocumentCitation[];
   executedActions: ExecutedActionPill[];
   actionLinks: ActionLink[];
   deletedDocuments?: DocumentItem[];
   webCitations: WebCitation[];
   searchQueries: string[];
   highlightDoc?: DocumentItem | null;
+  isError?: boolean;
+  pendingCalendarProposal?: PendingCalendarProposal;
+  documentDiffs?: DocumentEditDiff[];
 }
 
 // Sequential queue to prevent rate-limit bursts across parallel chat requests
@@ -89,11 +96,65 @@ function toFunctionDeclarations(tools: AgentToolDefinition[]): FunctionDeclarati
   });
 }
 
+function deriveCitationsFromReply(
+  replyText: string,
+  candidateDocs: DocumentItem[]
+): DocumentCitation[] {
+  const lowerReply = replyText.toLowerCase();
+  const matched: DocumentCitation[] = [];
+
+  for (const doc of candidateDocs) {
+    const baseName = doc.name.replace(/\.[^.]+$/, '').toLowerCase();
+    const mentionsDoc =
+      lowerReply.includes(doc.name.toLowerCase()) ||
+      (baseName.length > 4 && lowerReply.includes(baseName)) ||
+      candidateDocs.length === 1;
+    if (!mentionsDoc) continue;
+
+    // Extract page reference from reply or first [PAGINA N] marker inside extractedText
+    const pageMatchInReply = replyText.match(/(?:pag(?:ina|\.)\s*)(\d{1,3})/i);
+    const firstPageInDoc = (doc.extractedText || '').match(/\[PAGINA\s+(\d{1,3})\]/i);
+    const page = pageMatchInReply
+      ? parseInt(pageMatchInReply[1], 10)
+      : firstPageInDoc
+        ? parseInt(firstPageInDoc[1], 10)
+        : undefined;
+
+    // Extract closest section header around that page if present
+    let section: string | undefined;
+    const text = doc.extractedText || '';
+    if (text) {
+      const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+      const artLine = lines.find(
+        (l) =>
+          !l.startsWith('[PAGINA') &&
+          !l.startsWith('|') &&
+          (l.startsWith('Art.') ||
+            l.startsWith('Sintesi') ||
+            l.startsWith('Dati intervento') ||
+            l.startsWith('Analisi combustione') ||
+            l.startsWith('Consumi'))
+      );
+      if (artLine) section = artLine.slice(0, 60);
+    }
+
+    matched.push({
+      docId: doc.id,
+      docName: doc.name,
+      ...(page ? { page } : {}),
+      ...(section ? { section } : {}),
+    });
+  }
+
+  return matched;
+}
+
 function buildTextSystemInstruction(
   state: AppStateData,
   attachedIds: string[],
   isFirstTurn: boolean,
-  extraDocs: DocumentItem[] = []
+  extraDocs: DocumentItem[] = [],
+  hasExplicitSources = false
 ): string {
   const snapshot = getAgentContext(state);
 
@@ -106,40 +167,48 @@ function buildTextSystemInstruction(
     const folderName = d.folderId
       ? state.folders.find((f) => f.id === d.folderId)?.name ?? 'Archivio'
       : 'Archivio';
+    const isUnreadable =
+      d.readStatus === 'unreadable' ||
+      d.readStatus === 'too_large' ||
+      (!d.extractedText &&
+        !d.excerptBody &&
+        (!d.summary || /caricato dal dispositivo locale/i.test(d.summary)));
+    if (isUnreadable) {
+      return [
+        `--- DOCUMENTO [id="${d.id}"] [NON LEGGIBILE / INCOMPLETO] ---`,
+        `Titolo: ${d.name} | Formato: ${d.format} | Stato lettura: ${d.readStatus ?? 'unreadable'}`,
+        `Motivo: ${d.readErrorMessage || 'Il testo e le tabelle del file non sono stati letti correttamente.'}`,
+        `REGOLA TASSATIVA: NON usare altri documenti al posto di questo! Spiega chiaramente all'utente che non è stato possibile leggere "${d.name}", riporta il motivo e chiedi se vuole ricaricare una versione più nitida oppure consultare un altro documento dell'Archivio.`,
+      ].join('\n');
+    }
     const overview = d.summary || d.excerptBody;
     const fullBody = d.extractedText || overview;
     return [
-      `--- DOCUMENTO [id="${d.id}"]${isAttached ? ' [GIA NELLE SOURCES DELLA CHAT - PRIORITA MASSIMA]' : ''} ---`,
-      `Titolo: ${d.name} | Formato: ${d.format} | Cartella: ${folderName} | Categoria: ${d.category ?? d.property} | Preferito: ${d.isFavorite ? 'sì' : 'no'}${d.expirationDate ? ` | Scadenza: ${d.expirationDate}` : ''}`,
-      `AI Overview attuale: ${overview}`,
-      `Contenuto estratto: ${fullBody}`,
+      `--- DOCUMENTO [id="${d.id}"]${isAttached ? ' [FONTE ATTIVA NELLA CHAT - PRIORITA MASSIMA]' : ''} ---`,
+      `Titolo: ${d.name} | Formato: ${d.format} | Cartella: ${folderName} | Categoria: ${d.category ?? d.property} | Preferito: ${d.isFavorite ? 'sì' : 'no'}${d.expirationDate ? ` | ${d.expirationLabel || 'Scadenza'}: ${d.expirationDate}` : ''}`,
+      `Riepilogo AI attuale: ${overview}`,
+      `Contenuto estratto (con tabelle Markdown e marcatori [PAGINA N]):\n${fullBody}`,
       ...(d.highlightedClause ? [`Passaggio evidenziato: ${d.highlightedClause}`] : []),
     ].join('\n');
   };
 
   const activeSourceDocs = allAvailableDocs.filter((d) => attachedIds.includes(d.id));
-  const otherArchiveDocs = allAvailableDocs.filter((d) => !attachedIds.includes(d.id));
 
-  const docsBlock =
-    activeSourceDocs.length > 0
-      ? [
-          '=== DOCUMENTI ATTIVI NELLE SOURCES DELLA CHAT (PRIORITÀ MASSIMA) ===',
-          activeSourceDocs.map((d) => formatFullDoc(d, true)).join('\n\n'),
-          ...(otherArchiveDocs.length > 0
-            ? [
-                '\n=== ALTRI DOCUMENTI IN ARCHIVIO (CONSULTA SOLO SE RICHIESTO ESPLICITAMENTE) ===',
-                otherArchiveDocs
-                  .map((d) => {
-                    const folderName = d.folderId
-                      ? state.folders.find((f) => f.id === d.folderId)?.name ?? 'Archivio'
-                      : 'Archivio';
-                    return `- [id="${d.id}"] ${d.name} (${d.category ?? d.property}, cartella: ${folderName}${d.expirationDate ? `, scadenza: ${d.expirationDate}` : ''})`;
-                  })
-                  .join('\n'),
-              ]
-            : []),
-        ].join('\n')
-      : allAvailableDocs.map((d) => formatFullDoc(d, false)).join('\n\n');
+  let docsBlock: string;
+  if (hasExplicitSources) {
+    if (activeSourceDocs.length === 0) {
+      docsBlock =
+        '=== TUTTE LE FONTI DELLA CHAT SONO ATTUALMENTE DISATTIVATE ===\nREGOLA TASSATIVA: l’utente ha disattivato tutti i selettori nel pannello Fonti. NON usare alcun documento dell’Archivio per rispondere. Informa chiaramente l’utente che non ci sono fonti attive e invitalo a riattivare almeno un documento nel pannello Fonti.';
+    } else {
+      docsBlock = [
+        '=== DOCUMENTI ATTIVI NELLE FONTI DELLA CHAT (ISOLAMENTO STRETTO) ===',
+        activeSourceDocs.map((d) => formatFullDoc(d, true)).join('\n\n'),
+        '\nREGOLA DI ISOLAMENTO: rispondi SOLO utilizzando i documenti elencati sopra. Non sostituire mai un documento illeggibile con un altro file dell’Archivio senza consenso esplicito dell’utente.',
+      ].join('\n');
+    }
+  } else {
+    docsBlock = allAvailableDocs.map((d) => formatFullDoc(d, false)).join('\n\n');
+  }
 
   const greetingRule = isFirstTurn
     ? 'Se opportuno per la prima risposta, puoi aprire in modo naturale e cordiale presentandoti come House.'
@@ -147,11 +216,15 @@ function buildTextSystemInstruction(
 
   return `Sei **House**, l'assistente domestico intelligente integrato in HomeDoc: naturale, proattivo, competente in gestione della casa, burocrazia, contratti, utenze, manutenzione, scadenze e organizzazione personale.
 
-STILE E LINGUA:
+STILE, LINGUA E CITAZIONI OBBLIGATORIE:
 - Rispondi sempre in italiano naturale, chiaro, diretto e non robotico.
+- Usa sempre il formato orario 24 ore (es. 09:00, 15:30 — mai AM/PM) e le date leggibili in italiano (es. 21 dicembre 2026 — mai formato ISO YYYY-MM-DD nel testo per l'utente).
 - Parla in prima persona singolare e dai del "tu" all'utente.
 - ${greetingRule}
 - Non mostrare mai ID tecnici interni (come "doc-bolletta-luce" o "folder-affitto") nelle risposte all'utente: usa sempre i nomi leggibili.
+- **CITAZIONI OBBLIGATORIE:** ogni volta che riporti un dato preso da un documento, cita sempre subito **nome del documento**, **numero di pagina** (dai marcatori \`[PAGINA N]\`, es. \`Pag. 1\`) e **sezione** (se presente). Non cambiare il numero di pagina tra una risposta e l'altra.
+- **LETTURA TABELLE:** il contenuto estratto può contenere tabelle Markdown (\`| colonna | valore |\`): leggile con massima attenzione riga per riga prima di dichiarare assente un importo o una scadenza.
+- **FILE ILLEGGIBILE:** se un documento risulta \`[NON LEGGIBILE / INCOMPLETO]\`, non sostituirlo mai con un altro file dell'Archivio e non inventare dati: avvisa chiaramente l'utente del problema e di come rimediare.
 
 PERIMETRO DI COMPETENZA CONSENTITO (AMBITO ESCLUSIVO):
 Puoi rispondere, ragionare ed eseguire azioni (usando sia i documenti/eventi dell'utente sia la tua conoscenza generale) **esclusivamente** nei seguenti ambiti:
@@ -310,22 +383,16 @@ async function callBackendOrDirectGemini(params: {
   };
 }
 
-function buildOfflineFallbackReply(
-  prompt: string,
-  state: AppStateData
-): TextAgentReply {
-  const docsSummary =
-    state.documents.length > 0
-      ? state.documents.map((d) => `- **${d.name}** (${d.category ?? d.property})`).join('\n')
-      : 'Nessun documento presente al momento.';
-
+function buildOfflineFallbackReply(prompt: string): TextAgentReply {
   return {
-    text: `Al momento non riesco a contattare il modello Gemini (chiave API non configurata o offline) per elaborare la richiesta "${prompt.trim()}".\n\nI tuoi documenti attualmente in archivio sono:\n${docsSummary}\n\nConfigura \`VITE_GEMINI_API_KEY\` (in locale) o \`GEMINI_API_KEY\` (su server) per attivare l'agente completo.`,
-    sourceBadge: 'House · Offline',
+    text: `Al momento non riesco a raggiungere il servizio di analisi per rispondere a "${prompt.trim()}". Controlla la connessione internet o premi **Riprova** tra qualche secondo.`,
+    sourceBadge: 'House · Non raggiungibile',
+    citations: [],
     executedActions: [],
     actionLinks: [],
     webCitations: [],
     searchQueries: [],
+    isError: true,
   };
 }
 
@@ -334,6 +401,7 @@ export async function runTextAgent(params: {
   history: ChatMessage[];
   attachedDocIds: string[];
   extraDocs?: DocumentItem[];
+  hasExplicitSources?: boolean;
   getState: () => AppStateData;
   agentTools: AgentToolDefinition[];
   executeTool: (toolName: string, args: Record<string, unknown>) => ToolExecutionResult;
@@ -346,6 +414,7 @@ export async function runTextAgent(params: {
     }
 
     const extraDocs = params.extraDocs ?? [];
+    const hasExplicitSources = Boolean(params.hasExplicitSources);
     const isFirstTurn = params.history.length === 0;
     const functionDeclarations = toFunctionDeclarations(params.agentTools);
 
@@ -362,6 +431,8 @@ export async function runTextAgent(params: {
     const executedActions: ExecutedActionPill[] = [];
     const actionLinksMap = new Map<string, ActionLink>();
     const deletedDocumentsList: DocumentItem[] = [];
+    const documentDiffs: DocumentEditDiff[] = [];
+    let pendingCalendarProposal: PendingCalendarProposal | undefined;
     let finalText = '';
     let lastModel = DEFAULT_TEXT_MODEL as string;
 
@@ -378,7 +449,8 @@ export async function runTextAgent(params: {
           freshState,
           params.attachedDocIds,
           isFirstTurn && step === 0,
-          extraDocs
+          extraDocs,
+          hasExplicitSources
         );
 
         const llmRes = await callBackendOrDirectGemini({
@@ -390,7 +462,7 @@ export async function runTextAgent(params: {
         });
 
         if (!llmRes) {
-          return buildOfflineFallbackReply(params.prompt, freshState);
+          return buildOfflineFallbackReply(params.prompt);
         }
 
         lastModel = llmRes.model;
@@ -408,15 +480,42 @@ export async function runTextAgent(params: {
             `[Step ${step + 1}] Tool call: ${call.name}`,
             JSON.stringify(call.args)
           );
-          const res = params.executeTool(call.name, call.args);
+          // For calendar create/update from chat, require explicit user confirmation inline (Problema 8)
+          const enrichedArgs =
+            call.name === 'create_calendar_event' || call.name === 'update_calendar_event'
+              ? { ...call.args, _proposeOnly: true }
+              : call.args;
+          const res = params.executeTool(call.name, enrichedArgs);
           params.onLogEvent?.(
             'tool',
             `[Step ${step + 1}] Tool result (${res.ok ? 'OK' : 'ERR'}): ${call.name}`,
             res.message
           );
 
+          const resData =
+            res.data && typeof res.data === 'object'
+              ? (res.data as Record<string, unknown>)
+              : null;
+
+          if (resData?.pendingCalendarProposal) {
+            pendingCalendarProposal = resData.pendingCalendarProposal as PendingCalendarProposal;
+            executedActions.push({
+              summary: res.message,
+              ctaType: 'calendar',
+              status: 'warning',
+            });
+          } else {
+            executedActions.push({
+              summary: res.message,
+              status: res.ok ? 'success' : 'warning',
+            });
+          }
+
+          if (resData?.documentDiff) {
+            documentDiffs.push(resData.documentDiff as DocumentEditDiff);
+          }
+
           if (res.ok) {
-            executedActions.push({ summary: res.message });
             if (res.actionLink) {
               const linkKey = `${res.actionLink.type}:${res.actionLink.eventId ?? res.actionLink.docId ?? res.actionLink.folderId ?? 'root'}`;
               if (!actionLinksMap.has(linkKey)) {
@@ -452,7 +551,7 @@ export async function runTextAgent(params: {
             `Ho eseguito: ${llmRes.functionCalls.map((c) => c.name).join(', ')}.`,
         });
 
-        currentPrompt = `Risultati dei tool eseguiti:\n${toolExecutionSummaries.join('\n')}\n\nSe servono altri tool per completare la richiesta dell'utente, eseguili ora; altrimenti rispondi all'utente in italiano naturale confermando chiaramente il risultato senza menzionare ID tecnici.`;
+        currentPrompt = `Risultati dei tool eseguiti:\n${toolExecutionSummaries.join('\n')}\n\nSe servono altri tool per completare la richiesta dell'utente, eseguili ora; altrimenti rispondi all'utente in italiano naturale (orari 24h e date in italiano) citando sempre documento, pagina e sezione senza menzionare ID tecnici. Se c'è una proposta calendario in attesa di conferma, invita l'utente a premere Conferma o Annulla nella scheda sotto.`;
       }
 
       if (!finalText) {
@@ -462,12 +561,22 @@ export async function runTextAgent(params: {
             : 'Ho completato l’operazione richiesta.';
       }
 
+      const freshStateAfter = params.getState();
+      const allCandidateDocs = [
+        ...freshStateAfter.documents,
+        ...extraDocs.filter((ed) => !freshStateAfter.documents.some((d) => d.id === ed.id)),
+      ].filter((d) => (!hasExplicitSources ? true : params.attachedDocIds.includes(d.id)));
+      const citations = deriveCitationsFromReply(finalText, allCandidateDocs);
+
       return {
         text: finalText,
         sourceBadge: `House · ${lastModel}`,
+        citations,
         executedActions,
         actionLinks: Array.from(actionLinksMap.values()),
         ...(deletedDocumentsList.length > 0 ? { deletedDocuments: deletedDocumentsList } : {}),
+        ...(pendingCalendarProposal ? { pendingCalendarProposal } : {}),
+        ...(documentDiffs.length > 0 ? { documentDiffs } : {}),
         webCitations: [],
         searchQueries: [],
       };
@@ -478,12 +587,14 @@ export async function runTextAgent(params: {
       const errMsg = err instanceof Error ? err.message : String(err);
       params.onLogEvent?.('error', 'Errore Agente Testuale', errMsg);
       return {
-        text: `Si è verificato un problema temporaneo nel contattare l'assistente (${errMsg}). Riprova tra qualche secondo.`,
+        text: 'Al momento non riesco a completare la risposta a causa di un problema temporaneo del servizio. Controlla la connessione e premi **Riprova**.',
         sourceBadge: 'House · Errore',
+        citations: [],
         executedActions,
         actionLinks: Array.from(actionLinksMap.values()),
         webCitations: [],
         searchQueries: [],
+        isError: true,
       };
     }
   });
