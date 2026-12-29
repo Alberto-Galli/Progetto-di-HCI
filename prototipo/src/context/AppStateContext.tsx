@@ -375,6 +375,10 @@ export interface AppStateContextValue extends AppStateData {
   askVoiceQuestion: (question: string) => void;
   toggleSpeakVoiceAnswer: () => void;
 
+  artisticBackgroundEnabled: boolean;
+  setArtisticBackgroundEnabled: (enabled: boolean) => void;
+  toggleArtisticBackground: () => void;
+
   // Global Toast & Undo Notifications
   showToast: (
     message: string,
@@ -720,6 +724,37 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [archiveSortBy, setArchiveSortByState] = useState<ArchiveSortBy>('archivedAt');
   const [archiveSortOrder, setArchiveSortOrderState] = useState<ArchiveSortOrder>('desc');
   const [archiveFavoritesOnly, setArchiveFavoritesOnly] = useState<boolean>(false);
+  const [artisticBackgroundEnabled, setArtisticBackgroundEnabledState] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('homedoc_artistic_bg_v1');
+      if (saved === 'false') return false;
+      return true;
+    } catch {
+      return true;
+    }
+  });
+
+  const setArtisticBackgroundEnabled = useCallback((enabled: boolean) => {
+    setArtisticBackgroundEnabledState(enabled);
+    try {
+      window.localStorage.setItem('homedoc_artistic_bg_v1', enabled ? 'true' : 'false');
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
+  const toggleArtisticBackground = useCallback(() => {
+    setArtisticBackgroundEnabledState((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('homedoc_artistic_bg_v1', next ? 'true' : 'false');
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
   const [highlightedArchiveDocIds, setHighlightedArchiveDocIdsState] = useState<string[]>([]);
   const [highlightedArchiveFolderIds, setHighlightedArchiveFolderIdsState] = useState<string[]>([]);
   const [highlightedArchiveBadge, setHighlightedArchiveBadgeState] = useState<string>('Nuovo');
@@ -5313,6 +5348,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       addSourcesToChat,
       sendChatMessage,
       sendDocumentChatMessage,
+      artisticBackgroundEnabled,
+      setArtisticBackgroundEnabled,
+      toggleArtisticBackground,
       showToast,
       updateMessagesInContext,
     ]
@@ -6517,6 +6555,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       clearHighlightedArchiveItems,
       clearHighlightedCalendarEvents,
       setActiveFolderIdWithFeedback,
+      artisticBackgroundEnabled,
+      setArtisticBackgroundEnabled,
+      toggleArtisticBackground,
       showToast,
     ]
   );
@@ -6917,6 +6958,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setVoiceMode,
       askVoiceQuestion,
       toggleSpeakVoiceAnswer,
+      artisticBackgroundEnabled,
+      setArtisticBackgroundEnabled,
+      toggleArtisticBackground,
       showToast,
       dismissToast,
       undoToast,
@@ -7065,6 +7109,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       resetUploadFlow,
       askVoiceQuestion,
       toggleSpeakVoiceAnswer,
+      artisticBackgroundEnabled,
+      setArtisticBackgroundEnabled,
+      toggleArtisticBackground,
       showToast,
       dismissToast,
       undoToast,

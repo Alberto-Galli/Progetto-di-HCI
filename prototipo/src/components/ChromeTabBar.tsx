@@ -14,6 +14,7 @@ import {
   User,
   MapPin,
   RotateCcw,
+  Sparkles,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import type { AppTabIcon } from '../types/app';
@@ -44,16 +45,22 @@ function TabFavicon({ icon, active }: { icon: AppTabIcon; active: boolean }) {
 }
 
 /** Concave outer bottom corner (Chrome inverted border-radius) */
-function ConcaveCorner({ side }: { side: 'left' | 'right' }) {
+function ConcaveCorner({
+  side,
+  artisticBg,
+}: {
+  side: 'left' | 'right';
+  artisticBg: boolean;
+}) {
   return (
     <svg
       width="12"
       height="12"
       viewBox="0 0 12 12"
       aria-hidden="true"
-      className={`pointer-events-none absolute bottom-0 w-[12px] h-[12px] text-[#faf9f6] ${
-        side === 'left' ? '-left-[12px]' : '-right-[12px]'
-      }`}
+      className={`pointer-events-none absolute bottom-0 w-[12px] h-[12px] ${
+        artisticBg ? 'text-[#faf9f6]' : 'text-white'
+      } ${side === 'left' ? '-left-[12px]' : '-right-[12px]'}`}
     >
       {side === 'left' ? (
         <path d="M12 0 L12 12 L0 12 A12 12 0 0 0 12 0 Z" fill="currentColor" />
@@ -69,6 +76,8 @@ export const ChromeTabBar: React.FC = () => {
   const {
     tabs,
     activeTabId,
+    artisticBackgroundEnabled,
+    toggleArtisticBackground,
     navigateTo,
     switchTab,
     openNewTab,
@@ -249,15 +258,15 @@ export const ChromeTabBar: React.FC = () => {
                 isCrowded ? 'min-w-[110px]' : 'min-w-[96px]'
               } cursor-pointer transition-colors duration-150 ${
                 isActive
-                  ? 'bg-[#faf9f6] rounded-t-[14px] text-[#141414] z-10'
+                  ? `${artisticBackgroundEnabled ? 'bg-[#faf9f6]' : 'bg-white'} rounded-t-[14px] text-[#141414] z-10`
                   : 'rounded-t-[12px] text-[#191919]/70 hover:bg-black/5 hover:text-[#141414]'
               } ${isDragging ? 'opacity-65' : ''}`}
             >
               {/* Active Tab Concave Bottom Outer Curves */}
               {isActive && (
                 <>
-                  <ConcaveCorner side="left" />
-                  <ConcaveCorner side="right" />
+                  <ConcaveCorner side="left" artisticBg={artisticBackgroundEnabled} />
+                  <ConcaveCorner side="right" artisticBg={artisticBackgroundEnabled} />
                 </>
               )}
 
@@ -420,6 +429,40 @@ export const ChromeTabBar: React.FC = () => {
                 <p className="text-[12px] text-[#5e6663] text-center leading-snug">
                   Ripristina i 15 documenti, le cartelle e gli eventi iniziali
                 </p>
+              </div>
+
+              <div className="border-t border-[#eef1f0] pt-3">
+                <div className="flex items-center justify-between gap-3 rounded-[12px] bg-[#f7faf8] border border-[#e6ede9] px-3 py-2.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Sparkles className="w-4 h-4 text-[#0f6b52] shrink-0" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-semibold text-[#141414] leading-tight">
+                        Sfondo artistico
+                      </p>
+                      <p className="text-[11.5px] text-[#5e6663] leading-tight mt-0.5">
+                        {artisticBackgroundEnabled ? 'Attivo' : 'Disattivo (sfondo bianco)'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={artisticBackgroundEnabled}
+                    aria-label="Attiva o disattiva sfondo artistico"
+                    onClick={toggleArtisticBackground}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                      artisticBackgroundEnabled
+                        ? 'bg-[#0f6b52] border-[#0f6b52]'
+                        : 'bg-[#d5ddda] border-[#c4ceca]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                        artisticBackgroundEnabled ? 'translate-x-[22px]' : 'translate-x-[3px]'
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
             </div>
           )}

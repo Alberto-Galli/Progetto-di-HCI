@@ -15,7 +15,7 @@ import { AbstractArtBackdrop } from './AbstractArtBackdrop';
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const location = useLocation();
-  const { activeTabId, documents, folders } = useAppState();
+  const { activeTabId, documents, folders, artisticBackgroundEnabled } = useAppState();
 
   const pageAnimationKey = location.pathname.startsWith('/archive')
     ? '/archive'
@@ -69,13 +69,23 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   }, [location.pathname, documents, folders]);
 
   return (
-    <div className="h-screen overflow-hidden bg-[#edf1ee] flex flex-col px-2 pb-2 pt-1 select-none">
+    <div
+      className={`h-screen overflow-hidden flex flex-col px-2 pb-2 pt-1 select-none transition-colors duration-200 ${
+        artisticBackgroundEnabled ? 'bg-[#edf1ee]' : 'bg-[#f5f5f5]'
+      }`}
+    >
       {/* Google Chrome-Style Tab Bar */}
       <ChromeTabBar />
 
-      {/* Main Warm Alabaster Rounded Surface with Abstract Artistic Backdrop */}
-      <main className="flex-1 min-h-0 bg-[#faf9f6] rounded-[24px] relative flex flex-col overflow-hidden shadow-[0_2px_10px_rgba(15,107,82,0.04)] select-text">
-        <AbstractArtBackdrop />
+      {/* Main Rounded Surface (warm alabaster + abstract art when enabled, crisp white when off) */}
+      <main
+        className={`flex-1 min-h-0 rounded-[24px] relative flex flex-col overflow-hidden select-text transition-colors duration-200 ${
+          artisticBackgroundEnabled
+            ? 'bg-[#faf9f6] shadow-[0_2px_10px_rgba(15,107,82,0.04)]'
+            : 'bg-white shadow-[0_1px_6px_rgba(0,0,0,0.03)]'
+        }`}
+      >
+        {artisticBackgroundEnabled && <AbstractArtBackdrop />}
         <div
           key={tabScopedPageKey}
           className={`relative z-10 flex-1 h-full min-h-0 flex flex-col overflow-hidden ${
