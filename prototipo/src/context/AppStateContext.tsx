@@ -33,6 +33,7 @@ import {
   resolveActiveSourceDocIds,
   runTextAgent,
 } from '../agent/textAgent';
+import { runInPlaceAgent } from '../agent/inPlaceAgent';
 import {
   addDaysIso,
   addMonthsIso,
@@ -64,6 +65,12 @@ import type {
   DocumentItem,
   EventModalPrefill,
   FolderItem,
+  InPlaceAgentResult,
+  InPlaceChatHandoff,
+  InPlaceDestructiveConfirmation,
+  InPlacePreviousTurnContext,
+  InPlaceScope,
+  InPlaceSnapshot,
   LiveConnectionState,
   LiveEventKind,
   LiveEventLogEntry,
@@ -139,6 +146,7 @@ export interface AppStateContextValue extends AppStateData {
   moveDocuments: (docIds: string[], targetFolderId: string | null) => DocumentItem[];
   createFolder: (name: string, parentId: string | null, color?: string) => FolderItem;
   renameFolder: (folderId: string, newName: string) => void;
+  updateFolderColor: (folderId: string, color: string) => void;
   deleteFolder: (folderId: string) => void;
   deleteDocuments: (docIds: string[]) => void;
   moveFolder: (folderId: string, targetParentId: string | null) => boolean;
@@ -156,8 +164,33 @@ export interface AppStateContextValue extends AppStateData {
   setArchiveSort: (by: ArchiveSortBy, order: ArchiveSortOrder) => void;
   setArchiveFavoritesOnly: React.Dispatch<React.SetStateAction<boolean>>;
   highlightedArchiveDocIds: string[];
-  setHighlightedArchiveDocIds: (docIds: string[]) => void;
+  highlightedArchiveFolderIds: string[];
+  highlightedArchiveBadge: string;
+  setHighlightedArchiveDocIds: (docIds: string[], badge?: string) => void;
+  setHighlightedArchiveFolderIds: (folderIds: string[], badge?: string) => void;
   clearHighlightedArchiveDocs: () => void;
+  clearHighlightedArchiveItems: () => void;
+  highlightedCalendarEventIds: string[];
+  setHighlightedCalendarEventIds: (eventIds: string[]) => void;
+  clearHighlightedCalendarEvents: () => void;
+  runInPlaceCommand: (
+    scope: InPlaceScope,
+    prompt: string,
+    options?: {
+      localHistory?: Array<{ role: 'user' | 'model'; text: string }>;
+      attachedDocs?: DocumentItem[];
+      attachedFolders?: FolderItem[];
+      previousTurn?: InPlacePreviousTurnContext;
+      signal?: AbortSignal;
+    }
+  ) => Promise<InPlaceAgentResult>;
+  confirmInPlaceDestructive: (
+    scope: InPlaceScope,
+    confirmation: InPlaceDestructiveConfirmation,
+    existingSnapshot?: InPlaceSnapshot
+  ) => InPlaceAgentResult;
+  restoreInPlaceSnapshot: (snapshot: InPlaceSnapshot) => void;
+  openHandoffChatInNewTab: (handoff: InPlaceChatHandoff) => void;
   toggleSelectDocument: (docId: string) => void;
   clearSelectedDocuments: () => void;
   toggleTagFilter: (tagId: string) => void;
@@ -688,6 +721,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [archiveSortOrder, setArchiveSortOrderState] = useState<ArchiveSortOrder>('desc');
   const [archiveFavoritesOnly, setArchiveFavoritesOnly] = useState<boolean>(false);
   const [highlightedArchiveDocIds, setHighlightedArchiveDocIdsState] = useState<string[]>([]);
+  const [highlightedArchiveFolderIds, setHighlightedArchiveFolderIdsState] = useState<string[]>([]);
+  const [highlightedArchiveBadge, setHighlightedArchiveBadgeState] = useState<string>('Nuovo');
+  const [highlightedCalendarEventIds, setHighlightedCalendarEventIdsState] = useState<string[]>([]);
+  const suppressToastsRef = useRef<boolean>(false);
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
   const [shareDocumentIds, setShareDocumentIds] = useState<string[] | null>(null);
@@ -862,6 +899,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const triggerUndoToast = useCallback(
     (message: string, payload: UndoActionPayload) => {
+      if (suppressToastsRef.current) return;
       if (undoTimerRef.current !== null) {
         window.clearTimeout(undoTimerRef.current);
         undoTimerRef.current = null;
@@ -1001,6 +1039,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       tone: ToastTone = 'success',
       options?: { groupKey?: string; durationMs?: number }
     ) => {
+      if (suppressToastsRef.current) return;
       const durationMs = options?.durationMs ?? 2800;
       const groupKey = options?.groupKey;
       const nowMs = Date.now();
@@ -1583,6 +1622,28 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [showToast]
   );
 
+  const updateFolderColor = useCallback(
+    (folderId: string, color: string) => {
+      const cleaned = color.trim();
+      if (!cleaned) return;
+      const target = stateRef.current.folders.find((f) => f.id === folderId);
+      const nextFolders = stateRef.current.folders.map((f) =>
+        f.id === folderId ? { ...f, color: cleaned } : f
+      );
+      stateRef.current = { ...stateRef.current, folders: nextFolders };
+      setFolders(nextFolders);
+      savePersistedSharedState({
+        documents: stateRef.current.documents,
+        folders: nextFolders,
+        events: stateRef.current.events,
+      });
+      if (target) {
+        showToast(`Colore aggiornato per "${target.name}"`, 'success');
+      }
+    },
+    [showToast]
+  );
+
   const deleteFolder = useCallback(
     (folderId: string) => {
       const liveFolders = stateRef.current.folders;
@@ -1732,20 +1793,23 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         showToast('Non puoi spostare una cartella dentro sé stessa', 'warning');
         return false;
       }
+      const liveFolders = stateRef.current.folders;
       let cursor = targetParentId;
       while (cursor) {
         if (cursor === folderId) {
           showToast('Non puoi spostare una cartella dentro una sua sottocartella', 'warning');
           return false;
         }
-        const parent = folders.find((f) => f.id === cursor);
+        const parent = liveFolders.find((f) => f.id === cursor);
         cursor = parent?.parentId ?? null;
       }
-      const moving = folders.find((f) => f.id === folderId);
-      const dest = targetParentId ? folders.find((f) => f.id === targetParentId) : null;
-      setFolders((prev) =>
-        prev.map((f) => (f.id === folderId ? { ...f, parentId: targetParentId } : f))
+      const moving = liveFolders.find((f) => f.id === folderId);
+      const dest = targetParentId ? liveFolders.find((f) => f.id === targetParentId) : null;
+      const nextFolders = liveFolders.map((f) =>
+        f.id === folderId ? { ...f, parentId: targetParentId } : f
       );
+      stateRef.current = { ...stateRef.current, folders: nextFolders };
+      setFolders(nextFolders);
       if (moving) {
         showToast(
           `Cartella "${moving.name}" spostata in ${dest ? dest.name : 'Archivio'}`,
@@ -1754,7 +1818,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       return true;
     },
-    [folders, showToast]
+    [showToast]
   );
 
   const moveDocument = useCallback(
@@ -1764,16 +1828,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const dest = targetFolderId
         ? stateRef.current.folders.find((f) => f.id === targetFolderId)
         : null;
-      setDocuments((prev) => {
-        const next = prev.map((d) =>
-          d.id === docId ? { ...d, folderId: targetFolderId } : d
-        );
-        savePersistedSharedState({
-          documents: next,
-          folders: stateRef.current.folders,
-          events: stateRef.current.events,
-        });
-        return next;
+      const nextDocs = stateRef.current.documents.map((d) =>
+        d.id === docId ? { ...d, folderId: targetFolderId } : d
+      );
+      stateRef.current = { ...stateRef.current, documents: nextDocs };
+      setDocuments(nextDocs);
+      savePersistedSharedState({
+        documents: nextDocs,
+        folders: stateRef.current.folders,
+        events: stateRef.current.events,
       });
       if (doc && !options?.silentToast) {
         showToast(
@@ -1791,16 +1854,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const idSet = new Set(docIds);
       const matched = stateRef.current.documents.filter((d) => idSet.has(d.id));
       if (matched.length === 0) return [];
-      setDocuments((prev) => {
-        const next = prev.map((d) =>
-          idSet.has(d.id) ? { ...d, folderId: targetFolderId } : d
-        );
-        savePersistedSharedState({
-          documents: next,
-          folders: stateRef.current.folders,
-          events: stateRef.current.events,
-        });
-        return next;
+      const nextDocs = stateRef.current.documents.map((d) =>
+        idSet.has(d.id) ? { ...d, folderId: targetFolderId } : d
+      );
+      stateRef.current = { ...stateRef.current, documents: nextDocs };
+      setDocuments(nextDocs);
+      savePersistedSharedState({
+        documents: nextDocs,
+        folders: stateRef.current.folders,
+        events: stateRef.current.events,
       });
       const dest = targetFolderId
         ? stateRef.current.folders.find((f) => f.id === targetFolderId)
@@ -1821,14 +1883,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const target = stateRef.current.documents.find((d) => d.id === docId);
       if (!target) return null;
       const updatedDoc: DocumentItem = { ...target, isFavorite };
-      setDocuments((prev) => {
-        const next = prev.map((d) => (d.id === docId ? updatedDoc : d));
-        savePersistedSharedState({
-          documents: next,
-          folders: stateRef.current.folders,
-          events: stateRef.current.events,
-        });
-        return next;
+      const nextDocs = stateRef.current.documents.map((d) =>
+        d.id === docId ? updatedDoc : d
+      );
+      stateRef.current = { ...stateRef.current, documents: nextDocs };
+      setDocuments(nextDocs);
+      savePersistedSharedState({
+        documents: nextDocs,
+        folders: stateRef.current.folders,
+        events: stateRef.current.events,
       });
       showToast(
         isFavorite
@@ -1848,14 +1911,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const target = stateRef.current.documents.find((d) => d.id === docId);
       if (!target) return null;
       const updatedDoc: DocumentItem = { ...target, name: cleaned };
-      setDocuments((prev) => {
-        const next = prev.map((d) => (d.id === docId ? updatedDoc : d));
-        savePersistedSharedState({
-          documents: next,
-          folders: stateRef.current.folders,
-          events: stateRef.current.events,
-        });
-        return next;
+      const nextDocs = stateRef.current.documents.map((d) =>
+        d.id === docId ? updatedDoc : d
+      );
+      stateRef.current = { ...stateRef.current, documents: nextDocs };
+      setDocuments(nextDocs);
+      savePersistedSharedState({
+        documents: nextDocs,
+        folders: stateRef.current.folders,
+        events: stateRef.current.events,
       });
       showToast(`Documento rinominato in "${cleaned}"`, 'success');
       return updatedDoc;
@@ -1887,14 +1951,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ...(updates.iconType ? { iconType: updates.iconType } : {}),
         ...(updates.updatedAt ? { updatedAt: updates.updatedAt } : {}),
       };
-      setDocuments((prev) => {
-        const next = prev.map((d) => (d.id === docId ? updatedDoc : d));
-        savePersistedSharedState({
-          documents: next,
-          folders: stateRef.current.folders,
-          events: stateRef.current.events,
-        });
-        return next;
+      const nextDocs = stateRef.current.documents.map((d) =>
+        d.id === docId ? updatedDoc : d
+      );
+      stateRef.current = { ...stateRef.current, documents: nextDocs };
+      setDocuments(nextDocs);
+      savePersistedSharedState({
+        documents: nextDocs,
+        folders: stateRef.current.folders,
+        events: stateRef.current.events,
       });
       showToast(`Metadati aggiornati per "${target.name}"`, 'success');
       return updatedDoc;
@@ -1913,14 +1978,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         summary: cleaned,
         excerptBody: cleaned,
       };
-      setDocuments((prev) => {
-        const next = prev.map((d) => (d.id === docId ? updatedDoc : d));
-        savePersistedSharedState({
-          documents: next,
-          folders: stateRef.current.folders,
-          events: stateRef.current.events,
-        });
-        return next;
+      const nextDocs = stateRef.current.documents.map((d) =>
+        d.id === docId ? updatedDoc : d
+      );
+      stateRef.current = { ...stateRef.current, documents: nextDocs };
+      setDocuments(nextDocs);
+      savePersistedSharedState({
+        documents: nextDocs,
+        folders: stateRef.current.folders,
+        events: stateRef.current.events,
       });
       showToast(`Riepilogo AI aggiornato per "${target.name}"`, 'success');
       return updatedDoc;
@@ -1979,14 +2045,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }).format(new Date()),
       };
 
-      setDocuments((prev) => {
-        const next = prev.map((d) => (d.id === docId ? updatedDoc : d));
-        savePersistedSharedState({
-          documents: next,
-          folders: stateRef.current.folders,
-          events: stateRef.current.events,
-        });
-        return next;
+      const nextDocs = stateRef.current.documents.map((d) =>
+        d.id === docId ? updatedDoc : d
+      );
+      stateRef.current = { ...stateRef.current, documents: nextDocs };
+      setDocuments(nextDocs);
+      savePersistedSharedState({
+        documents: nextDocs,
+        folders: stateRef.current.folders,
+        events: stateRef.current.events,
       });
       triggerUndoToast(`Modifiche salvate in "${updatedDoc.name}"`, {
         kind: 'document-edit',
@@ -2116,12 +2183,31 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const clearSelectedDocuments = useCallback(() => setSelectedDocumentIds([]), []);
 
-  const setHighlightedArchiveDocIds = useCallback((docIds: string[]) => {
+  const setHighlightedArchiveDocIds = useCallback((docIds: string[], badge = 'Nuovo') => {
+    setHighlightedArchiveBadgeState(badge);
     setHighlightedArchiveDocIdsState(docIds);
+  }, []);
+
+  const setHighlightedArchiveFolderIds = useCallback((folderIds: string[], badge = 'Aggiornato') => {
+    setHighlightedArchiveBadgeState(badge);
+    setHighlightedArchiveFolderIdsState(folderIds);
   }, []);
 
   const clearHighlightedArchiveDocs = useCallback(() => {
     setHighlightedArchiveDocIdsState((prev) => (prev.length === 0 ? prev : []));
+  }, []);
+
+  const clearHighlightedArchiveItems = useCallback(() => {
+    setHighlightedArchiveDocIdsState((prev) => (prev.length === 0 ? prev : []));
+    setHighlightedArchiveFolderIdsState((prev) => (prev.length === 0 ? prev : []));
+  }, []);
+
+  const setHighlightedCalendarEventIds = useCallback((eventIds: string[]) => {
+    setHighlightedCalendarEventIdsState(eventIds);
+  }, []);
+
+  const clearHighlightedCalendarEvents = useCallback(() => {
+    setHighlightedCalendarEventIdsState((prev) => (prev.length === 0 ? prev : []));
   }, []);
 
   const toggleTagFilter = useCallback((tagId: string) => {
@@ -4751,6 +4837,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   // --- Calendar Actions ---
+  const setCalendarViewSynced = useCallback((view: CalendarViewMode) => {
+    setCalendarView(view);
+    stateRef.current = { ...stateRef.current, calendarView: view };
+  }, []);
+
   const syncCalendarCursor = useCallback((isoDate: string) => {
     const dt = parseIsoDate(isoDate);
     setCalendarCursorDate(isoDate);
@@ -4923,7 +5014,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const occurrenceDates = expandRecurringDates(input.date, input.recurrence);
       const isRecurring = occurrenceDates.length > 1;
       const recurrenceGroupId = isRecurring ? `rec-${Date.now()}` : undefined;
-      const baseId = Date.now();
+      const baseId = `${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
 
       const createdList: CalendarEvent[] = occurrenceDates.map((occDate, idx) => ({
         id: idx === 0 ? `ev-${baseId}` : `ev-${baseId}-${idx}`,
@@ -6241,6 +6332,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       createAgentTools(() => stateRef.current, {
         createFolder,
         renameFolder,
+        updateFolderColor,
         moveFolder,
         deleteFolder,
         moveDocuments,
@@ -6260,6 +6352,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [
       createFolder,
       renameFolder,
+      updateFolderColor,
       moveFolder,
       deleteFolder,
       moveDocuments,
@@ -6305,7 +6398,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return errorResult;
       }
 
-      if (toolName !== 'set_agent_status') {
+      const shouldShowActingStatus =
+        toolName !== 'set_agent_status' && !suppressToastsRef.current;
+
+      if (shouldShowActingStatus) {
         setAgentStatus('acting');
       }
 
@@ -6322,7 +6418,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ...prev.slice(0, 49),
       ]);
 
-      if (toolName !== 'set_agent_status') {
+      if (shouldShowActingStatus) {
         setTimeout(() => {
           setAgentStatus((curr) => (curr === 'acting' ? 'idle' : curr));
         }, 800);
@@ -6336,6 +6432,349 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const getAgentContextSnapshot = useCallback(
     () => getAgentContext(stateRef.current),
     []
+  );
+
+  const captureInPlaceSnapshot = useCallback((scope: InPlaceScope): InPlaceSnapshot => {
+    const st = stateRef.current;
+    if (scope === 'archive') {
+      return {
+        scope: 'archive',
+        documents: st.documents.map((d) => ({ ...d, tagIds: [...d.tagIds], tags: [...d.tags] })),
+        folders: st.folders.map((f) => ({ ...f })),
+        activeFolderId: st.activeFolderId,
+        librarySearchQuery: st.librarySearchQuery,
+        archiveSortBy: st.archiveSortBy,
+        archiveSortOrder: st.archiveSortOrder,
+        archiveFavoritesOnly: st.archiveFavoritesOnly,
+      };
+    }
+    return {
+      scope: 'calendar',
+      events: st.events.map((e) => ({
+        ...e,
+        ...(e.attachments ? { attachments: e.attachments.map((a) => ({ ...a })) } : {}),
+        ...(e.recurrence ? { recurrence: { ...e.recurrence } } : {}),
+      })),
+      calendarView: st.calendarView,
+      calendarCursorDate: st.calendarCursorDate,
+      calendarYear: st.calendarYear,
+      calendarMonth: st.calendarMonth,
+    };
+  }, []);
+
+  const restoreInPlaceSnapshot = useCallback(
+    (snapshot: InPlaceSnapshot, options?: { silent?: boolean }) => {
+      if (snapshot.scope === 'archive') {
+        setDocuments(snapshot.documents);
+        setFolders(snapshot.folders);
+        setActiveFolderIdWithFeedback(snapshot.activeFolderId);
+        setLibrarySearchQuery(snapshot.librarySearchQuery);
+        setArchiveSortByState(snapshot.archiveSortBy);
+        setArchiveSortOrderState(snapshot.archiveSortOrder);
+        setArchiveFavoritesOnly(snapshot.archiveFavoritesOnly);
+        clearHighlightedArchiveItems();
+        stateRef.current = {
+          ...stateRef.current,
+          documents: snapshot.documents,
+          folders: snapshot.folders,
+          activeFolderId: snapshot.activeFolderId,
+          librarySearchQuery: snapshot.librarySearchQuery,
+          archiveSortBy: snapshot.archiveSortBy,
+          archiveSortOrder: snapshot.archiveSortOrder,
+          archiveFavoritesOnly: snapshot.archiveFavoritesOnly,
+        };
+        savePersistedSharedState({
+          documents: snapshot.documents,
+          folders: snapshot.folders,
+          events: stateRef.current.events,
+        });
+      } else {
+        setEvents(snapshot.events);
+        setCalendarView(snapshot.calendarView);
+        setCalendarCursorDate(snapshot.calendarCursorDate);
+        setCalendarYear(snapshot.calendarYear);
+        setCalendarMonth(snapshot.calendarMonth);
+        clearHighlightedCalendarEvents();
+        stateRef.current = {
+          ...stateRef.current,
+          events: snapshot.events,
+          calendarView: snapshot.calendarView,
+          calendarCursorDate: snapshot.calendarCursorDate,
+          calendarYear: snapshot.calendarYear,
+          calendarMonth: snapshot.calendarMonth,
+        };
+        savePersistedSharedState({
+          documents: stateRef.current.documents,
+          folders: stateRef.current.folders,
+          events: snapshot.events,
+        });
+      }
+      if (!options?.silent) {
+        showToast('Modifiche annullate', 'info', { groupKey: 'inplace-undo' });
+      }
+    },
+    [
+      clearHighlightedArchiveItems,
+      clearHighlightedCalendarEvents,
+      setActiveFolderIdWithFeedback,
+      showToast,
+    ]
+  );
+
+  const runInPlaceCommand = useCallback(
+    async (
+      scope: InPlaceScope,
+      prompt: string,
+      options?: {
+        localHistory?: Array<{ role: 'user' | 'model'; text: string }>;
+        attachedDocs?: DocumentItem[];
+        attachedFolders?: FolderItem[];
+        previousTurn?: InPlacePreviousTurnContext;
+        signal?: AbortSignal;
+      }
+    ): Promise<InPlaceAgentResult> => {
+      const snapshot = captureInPlaceSnapshot(scope);
+      const executeSilentTool = (toolName: string, args: Record<string, unknown>) => {
+        suppressToastsRef.current = true;
+        try {
+          return executeAgentTool(toolName, args);
+        } finally {
+          suppressToastsRef.current = false;
+        }
+      };
+
+      const viewBridge = {
+        setActiveFolderId: (folderId: string | null) => {
+          setActiveFolderIdWithFeedback(folderId);
+          stateRef.current = { ...stateRef.current, activeFolderId: folderId };
+        },
+        setLibrarySearchQuery: (query: string) => {
+          setLibrarySearchQuery(query);
+          stateRef.current = { ...stateRef.current, librarySearchQuery: query };
+        },
+        setArchiveSort: (by: ArchiveSortBy, order: ArchiveSortOrder) => {
+          setArchiveSortByState(by);
+          setArchiveSortOrderState(order);
+          stateRef.current = {
+            ...stateRef.current,
+            archiveSortBy: by,
+            archiveSortOrder: order,
+          };
+        },
+        setArchiveFavoritesOnly: (only: boolean) => {
+          setArchiveFavoritesOnly(only);
+          stateRef.current = { ...stateRef.current, archiveFavoritesOnly: only };
+        },
+        setCalendarView: (view: CalendarViewMode) => {
+          setCalendarView(view);
+          stateRef.current = { ...stateRef.current, calendarView: view };
+        },
+        goToDateMonth: (isoDate: string) => {
+          goToDateMonth(isoDate);
+        },
+        goToTodayMonth: () => {
+          goToTodayMonth();
+        },
+      };
+
+      const result = await runInPlaceAgent({
+        scope,
+        prompt,
+        localHistory: options?.localHistory ?? [],
+        attachedDocs: options?.attachedDocs,
+        attachedFolders: options?.attachedFolders,
+        previousTurn: options?.previousTurn,
+        rollbackToSnapshot: (prevSnap) => restoreInPlaceSnapshot(prevSnap, { silent: true }),
+        getState: () => stateRef.current,
+        agentTools,
+        executeTool: executeSilentTool,
+        viewBridge,
+        snapshot,
+        onLogEvent: addLiveEvent,
+        signal: options?.signal,
+      });
+
+      if (result.kind === 'executed' || result.kind === 'confirm_destructive') {
+        if (scope === 'archive') {
+          if (result.navigateToFolderId !== undefined) {
+            setActiveFolderIdWithFeedback(result.navigateToFolderId);
+            setLibrarySearchQuery('');
+          }
+          const badge = result.highlightBadge ?? 'Aggiornato';
+          if (result.kind === 'executed') {
+            setHighlightedArchiveBadgeState(badge);
+            setHighlightedArchiveDocIdsState(result.highlightedDocIds ?? []);
+            setHighlightedArchiveFolderIdsState(result.highlightedFolderIds ?? []);
+          } else if (
+            (result.highlightedDocIds && result.highlightedDocIds.length > 0) ||
+            (result.highlightedFolderIds && result.highlightedFolderIds.length > 0)
+          ) {
+            setHighlightedArchiveBadgeState(badge);
+            setHighlightedArchiveDocIdsState(result.highlightedDocIds ?? []);
+            setHighlightedArchiveFolderIdsState(result.highlightedFolderIds ?? []);
+          }
+        } else {
+          if (result.navigateToCalendarDate) {
+            goToDateMonth(result.navigateToCalendarDate);
+          }
+          if (result.kind === 'executed') {
+            setHighlightedCalendarEventIdsState(result.highlightedEventIds ?? []);
+          } else if (result.highlightedEventIds && result.highlightedEventIds.length > 0) {
+            setHighlightedCalendarEventIdsState(result.highlightedEventIds);
+          }
+        }
+      }
+
+      return result;
+    },
+    [
+      addLiveEvent,
+      agentTools,
+      captureInPlaceSnapshot,
+      executeAgentTool,
+      goToDateMonth,
+      goToTodayMonth,
+      restoreInPlaceSnapshot,
+      setActiveFolderIdWithFeedback,
+    ]
+  );
+
+  const confirmInPlaceDestructive = useCallback(
+    (
+      scope: InPlaceScope,
+      confirmation: InPlaceDestructiveConfirmation,
+      existingSnapshot?: InPlaceSnapshot
+    ): InPlaceAgentResult => {
+      const snapshot = existingSnapshot ?? captureInPlaceSnapshot(scope);
+      const prevChanges = confirmation.preparatoryChanges ?? [];
+      suppressToastsRef.current = true;
+      try {
+        if (confirmation.kind === 'delete_documents') {
+          deleteDocuments(confirmation.docIds);
+          persistNow();
+          return {
+            kind: 'executed',
+            summary:
+              confirmation.docIds.length === 1
+                ? `Documento «${confirmation.items[0]?.label ?? ''}» eliminato dall’Archivio.`
+                : `${confirmation.docIds.length} documenti eliminati dall’Archivio.`,
+            changes: [
+              ...prevChanges,
+              ...confirmation.items.map((it) => ({
+                label: `Eliminato: ${it.label}`,
+                kind: 'deleted' as const,
+              })),
+            ],
+            snapshot,
+            canUndo: true,
+          };
+        }
+
+        if (confirmation.kind === 'delete_folder') {
+          deleteFolder(confirmation.folderId);
+          persistNow();
+          return {
+            kind: 'executed',
+            summary:
+              prevChanges.length > 0
+                ? `Operazione completata: documenti riorganizzati e cartella «${confirmation.folderName}» eliminata.`
+                : `Cartella «${confirmation.folderName}» eliminata dall’Archivio.`,
+            changes: [
+              ...prevChanges,
+              {
+                label: `Eliminata cartella «${confirmation.folderName}»${
+                  confirmation.documentCount > 0
+                    ? ` (${confirmation.documentCount} ${
+                        confirmation.documentCount === 1 ? 'documento' : 'documenti'
+                      })`
+                    : ''
+                }`,
+                kind: 'deleted' as const,
+              },
+            ],
+            snapshot,
+            canUndo: true,
+          };
+        }
+
+        // delete_calendar_events_bulk
+        const toDelete = new Set(confirmation.eventIds);
+        const nextEvents = stateRef.current.events.filter((ev) => !toDelete.has(ev.id));
+        stateRef.current = { ...stateRef.current, events: nextEvents };
+        setEvents(nextEvents);
+        setIsEventModalOpen(false);
+        setEditingEventId(null);
+        setEventModalPrefill(null);
+        clearHighlightedCalendarEvents();
+        savePersistedSharedState({
+          documents: stateRef.current.documents,
+          folders: stateRef.current.folders,
+          events: nextEvents,
+        });
+        return {
+          kind: 'executed',
+          summary: `${confirmation.eventIds.length} ${
+            confirmation.eventIds.length === 1 ? 'evento eliminato' : 'eventi eliminati'
+          } dal Calendario.`,
+          changes: [
+            ...prevChanges,
+            ...confirmation.items.slice(0, 4).map((it) => ({
+              label: `Eliminato: ${it.label}`,
+              kind: 'deleted' as const,
+            })),
+          ],
+          snapshot,
+          canUndo: true,
+        };
+      } finally {
+        suppressToastsRef.current = false;
+      }
+    },
+    [
+      captureInPlaceSnapshot,
+      clearHighlightedCalendarEvents,
+      deleteDocuments,
+      deleteFolder,
+      persistNow,
+    ]
+  );
+
+  const openHandoffChatInNewTab = useCallback(
+    (handoff: InPlaceChatHandoff) => {
+      saveTabViewState(activeTabId);
+      const flowId: ChatFlowId = 'trovare-informazione';
+      const fallbackTitle =
+        handoff.originalPrompt.length > 26
+          ? `${handoff.originalPrompt.slice(0, 26)}…`
+          : handoff.originalPrompt || 'Nuova chat';
+      const newTab: AppTab = {
+        id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: fallbackTitle,
+        route: '/chat/trovare-informazione',
+        icon: 'chat',
+      };
+      const cleanState = createCleanTabViewState();
+      tabViewStateRef.current[newTab.id] = cleanState;
+      applyTabViewState(cleanState);
+      stateRef.current = { ...stateRef.current, activeTabId: newTab.id };
+      setTabs((prev) => [...prev, newTab]);
+      setActiveTabId(newTab.id);
+      navigate('/chat/trovare-informazione');
+
+      sendChatMessage(flowId, handoff.originalPrompt, undefined, {
+        attachedDocs: handoff.attachedDocs ?? [],
+        attachedFolders: handoff.attachedFolders ?? [],
+        resetThread: true,
+      });
+    },
+    [
+      activeTabId,
+      applyTabViewState,
+      createCleanTabViewState,
+      navigate,
+      saveTabViewState,
+      sendChatMessage,
+    ]
   );
 
   // Sync forward refs for the unified text agent
@@ -6367,6 +6806,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       moveDocuments,
       createFolder,
       renameFolder,
+      updateFolderColor,
       deleteFolder,
       deleteDocuments,
       moveFolder,
@@ -6380,8 +6820,19 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setArchiveSort,
       setArchiveFavoritesOnly,
       highlightedArchiveDocIds,
+      highlightedArchiveFolderIds,
+      highlightedArchiveBadge,
       setHighlightedArchiveDocIds,
+      setHighlightedArchiveFolderIds,
       clearHighlightedArchiveDocs,
+      clearHighlightedArchiveItems,
+      highlightedCalendarEventIds,
+      setHighlightedCalendarEventIds,
+      clearHighlightedCalendarEvents,
+      runInPlaceCommand,
+      confirmInPlaceDestructive,
+      restoreInPlaceSnapshot,
+      openHandoffChatInNewTab,
       toggleSelectDocument,
       clearSelectedDocuments,
       toggleTagFilter,
@@ -6432,7 +6883,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       openChatFromVoiceTranscript,
       toggleSourceDocument,
       uploadCorrectedSubentroDocument,
-      setCalendarView,
+      setCalendarView: setCalendarViewSynced,
       goToPreviousPeriod,
       goToNextPeriod,
       goToPreviousMonth,
@@ -6509,6 +6960,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       moveDocuments,
       createFolder,
       renameFolder,
+      updateFolderColor,
       deleteFolder,
       deleteDocuments,
       moveFolder,
@@ -6522,8 +6974,19 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setArchiveSort,
       setArchiveFavoritesOnly,
       highlightedArchiveDocIds,
+      highlightedArchiveFolderIds,
+      highlightedArchiveBadge,
       setHighlightedArchiveDocIds,
+      setHighlightedArchiveFolderIds,
       clearHighlightedArchiveDocs,
+      clearHighlightedArchiveItems,
+      highlightedCalendarEventIds,
+      setHighlightedCalendarEventIds,
+      clearHighlightedCalendarEvents,
+      runInPlaceCommand,
+      confirmInPlaceDestructive,
+      restoreInPlaceSnapshot,
+      openHandoffChatInNewTab,
       toggleSelectDocument,
       clearSelectedDocuments,
       toggleTagFilter,

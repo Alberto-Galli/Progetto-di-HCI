@@ -437,6 +437,96 @@ export interface LiveEventLogEntry {
   detail?: string;
 }
 
+export type InPlaceScope = 'archive' | 'calendar';
+
+export interface InPlaceChangeItem {
+  label: string;
+  kind: 'created' | 'updated' | 'moved' | 'deleted' | 'view';
+}
+
+export type InPlaceDestructiveConfirmation =
+  | {
+      kind: 'delete_documents';
+      title: string;
+      warning: string;
+      items: Array<{ id: string; label: string; sublabel?: string }>;
+      docIds: string[];
+      preparatoryChanges?: InPlaceChangeItem[];
+    }
+  | {
+      kind: 'delete_folder';
+      title: string;
+      warning: string;
+      items: Array<{ id: string; label: string; sublabel?: string }>;
+      folderId: string;
+      folderName: string;
+      subfolderCount: number;
+      documentCount: number;
+      preparatoryChanges?: InPlaceChangeItem[];
+    }
+  | {
+      kind: 'delete_calendar_events_bulk';
+      title: string;
+      warning: string;
+      items: Array<{ id: string; label: string; sublabel?: string }>;
+      eventIds: string[];
+      preparatoryChanges?: InPlaceChangeItem[];
+    };
+
+export interface InPlaceChatHandoff {
+  originalPrompt: string;
+  shortAnswer: string;
+  reason?: string;
+  suggestedDocIds?: string[];
+  suggestedFolderIds?: string[];
+  attachedDocs?: DocumentItem[];
+  attachedFolders?: FolderItem[];
+}
+
+export type InPlaceSnapshot =
+  | {
+      scope: 'archive';
+      documents: DocumentItem[];
+      folders: FolderItem[];
+      activeFolderId: string | null;
+      librarySearchQuery: string;
+      archiveSortBy: ArchiveSortBy;
+      archiveSortOrder: ArchiveSortOrder;
+      archiveFavoritesOnly: boolean;
+    }
+  | {
+      scope: 'calendar';
+      events: CalendarEvent[];
+      calendarView: CalendarViewMode;
+      calendarCursorDate: string;
+      calendarYear: number;
+      calendarMonth: number;
+    };
+
+export interface InPlacePreviousTurnContext {
+  prompt: string;
+  summary: string;
+  changes: string[];
+  snapshot: InPlaceSnapshot;
+  pendingDestructiveTitle?: string;
+}
+
+export interface InPlaceAgentResult {
+  kind: 'executed' | 'confirm_destructive' | 'handoff_chat' | 'clarification' | 'error';
+  summary: string;
+  changes: InPlaceChangeItem[];
+  highlightedDocIds?: string[];
+  highlightedFolderIds?: string[];
+  highlightedEventIds?: string[];
+  highlightBadge?: string;
+  navigateToFolderId?: string | null;
+  navigateToCalendarDate?: string;
+  destructiveConfirmation?: InPlaceDestructiveConfirmation;
+  chatHandoff?: InPlaceChatHandoff;
+  snapshot?: InPlaceSnapshot;
+  canUndo: boolean;
+}
+
 export interface ToolExecutionResult {
   ok: boolean;
   success?: boolean;
@@ -536,7 +626,7 @@ export interface AgentContextSnapshot {
       summary?: string;
       isUserUploaded?: boolean;
     }>;
-    folders: Array<{ id: string; name: string; parentId: string | null; itemCount: number }>;
+    folders: Array<{ id: string; name: string; parentId: string | null; color: string; itemCount: number }>;
     events: Array<{ id: string; title: string; date: string; time?: string; subtitle: string; type: CalendarEventType }>;
     ocrIssues: Array<{ id: string; pageLabel: string; detectedText: string; status: string }>;
   };

@@ -125,6 +125,12 @@ export interface PromptBarProps {
   onStateChange?: (state: PromptBarStateSnapshot) => void;
   /** Sources already present in the current chat that the user can mention unambiguously with "@" */
   mentionableSources?: ChatSourceItem[];
+  /** Optional custom rotating placeholder suggestions (used e.g. by in-place Archive / Calendar House bar) */
+  customSuggestions?: readonly string[];
+  /** Optional external busy state for in-place AI execution */
+  externalBusy?: boolean;
+  /** Optional callback to abort external in-place AI execution */
+  onExternalStop?: () => void;
 }
 
 export const PromptBar: React.FC<PromptBarProps> = ({
@@ -134,6 +140,9 @@ export const PromptBar: React.FC<PromptBarProps> = ({
   autoFocus = false,
   onStateChange,
   mentionableSources,
+  customSuggestions,
+  externalBusy = false,
+  onExternalStop,
 }) => {
   const {
     documents,
@@ -154,6 +163,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
   } = useVoiceAgentContext();
 
   const isAiBusy =
+    externalBusy ||
     isChatProcessing ||
     isChatStreaming ||
     agentStatus === 'thinking' ||
@@ -193,16 +203,19 @@ export const PromptBar: React.FC<PromptBarProps> = ({
 
   // Rotating placeholder suggestions every 10s when input is empty & idle
   const hasMentionableSources = Boolean(mentionableSources && mentionableSources.length > 0);
-  const suggestionPool = hasMentionableSources
-    ? CHAT_WITH_SOURCES_SUGGESTIONS
-    : GENERAL_PROMPT_SUGGESTIONS;
+  const suggestionPool =
+    customSuggestions && customSuggestions.length > 0
+      ? customSuggestions
+      : hasMentionableSources
+        ? CHAT_WITH_SOURCES_SUGGESTIONS
+        : GENERAL_PROMPT_SUGGESTIONS;
   const [suggestionIdx, setSuggestionIdx] = useState(0);
   const [isPlaceholderFading, setIsPlaceholderFading] = useState(false);
 
   useEffect(() => {
     setSuggestionIdx(0);
     setIsPlaceholderFading(false);
-  }, [hasMentionableSources]);
+  }, [hasMentionableSources, customSuggestions]);
 
   useEffect(() => {
     if (isDictating || value.length > 0) return;
@@ -669,6 +682,9 @@ export const PromptBar: React.FC<PromptBarProps> = ({
   };
 
   const handleStopAiGeneration = () => {
+    if (externalBusy && onExternalStop) {
+      onExternalStop();
+    }
     if (isChatProcessing || isChatStreaming) {
       stopChatGeneration();
     }

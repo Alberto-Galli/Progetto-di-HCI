@@ -182,6 +182,20 @@ export const ChatHistoryPage: React.FC = () => {
     [selectedIds, visibleIdSet]
   );
 
+  const isSelectionMode = activeSelectedIds.length > 0;
+
+  // Exit multi-select mode with Escape (unless currently renaming an entry)
+  useEffect(() => {
+    if (!isSelectionMode || editingId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedIds([]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSelectionMode, editingId]);
+
   const allVisibleSelected =
     filteredHistory.length > 0 && activeSelectedIds.length === filteredHistory.length;
 
@@ -384,63 +398,6 @@ export const ChatHistoryPage: React.FC = () => {
                 )}
               </div>
             )}
-
-            {/* Multi-select Bulk Actions Bar */}
-            {activeSelectedIds.length > 0 && (
-              <div
-                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-[14px] bg-[#edf6f2] border border-[#cde3d8] animate-modal-in"
-                role="toolbar"
-                aria-label="Azioni sulle chat selezionate"
-              >
-                <div className="inline-flex items-center gap-2">
-                  <span className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded-full bg-[#0f6b52] text-white text-[11.5px] font-bold">
-                    {activeSelectedIds.length}
-                  </span>
-                  <span className="text-[13px] font-semibold text-[#141414]">
-                    {activeSelectedIds.length === 1 ? 'chat selezionata' : 'chat selezionate'}
-                  </span>
-                </div>
-
-                <div className="inline-flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleBulkArchive}
-                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-white hover:bg-[#f4f8f6] border border-[#cde3d8] text-[#0f6b52] text-[12.5px] font-semibold cursor-pointer transition-colors"
-                  >
-                    {activeSection === 'active' ? (
-                      <>
-                        <Archive className="w-3.5 h-3.5" />
-                        <span>Archivia</span>
-                      </>
-                    ) : (
-                      <>
-                        <ArchiveRestore className="w-3.5 h-3.5" />
-                        <span>Ripristina</span>
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleBulkDelete}
-                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 text-[12.5px] font-semibold cursor-pointer transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Elimina</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSelectedIds([])}
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-[#5c6562] hover:bg-black/5 cursor-pointer"
-                    title="Deseleziona tutte"
-                    aria-label="Annulla selezione"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Scrollable Multi-Row List */}
@@ -513,7 +470,11 @@ export const ChatHistoryPage: React.FC = () => {
               </button>
             </div>
           ) : (
-            <div className="flex-1 min-h-0 overflow-y-auto prompt-textarea-scroll divide-y divide-[#eff2f1]">
+            <div
+              className={`flex-1 min-h-0 overflow-y-auto prompt-textarea-scroll divide-y divide-[#eff2f1] ${
+                isSelectionMode ? 'pb-20' : ''
+              }`}
+            >
               {filteredHistory.map((entry) => {
                 const isActive = activeSessionIds.has(entry.id);
                 const isEditing = editingId === entry.id;
@@ -527,19 +488,34 @@ export const ChatHistoryPage: React.FC = () => {
                   <div
                     key={entry.id}
                     data-chat-history-id={entry.id}
+                    data-selected={isSelected ? 'true' : 'false'}
                     role={isEditing ? undefined : 'button'}
                     tabIndex={isEditing ? undefined : 0}
-                    onClick={() => {
-                      if (!isEditing) openChatFromHistory(entry.id);
-                    }}
-                    onKeyDown={(e) => {
+                    onClick={(e) => {
                       if (isEditing) return;
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
+                      if (isSelectionMode) {
+                        handleToggleSelect(e, entry.id);
+                      } else {
                         openChatFromHistory(entry.id);
                       }
                     }}
-                    className={`w-full text-left px-5 py-4 flex items-center justify-between gap-3 transition-colors group ${
+                    onKeyDown={(e) => {
+                      if (isEditing) return;
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        if (isSelectionMode) {
+                          setSelectedIds((prev) =>
+                            prev.includes(entry.id)
+                              ? prev.filter((id) => id !== entry.id)
+                              : [...prev, entry.id]
+                          );
+                        } else {
+                          openChatFromHistory(entry.id);
+                        }
+                      }
+                    }}
+                    className={`w-full text-left px-5 py-4 flex items-center justify-between gap-3 transition-colors group select-none ${
                       isEditing ? 'bg-[#f7faf8]' : 'cursor-pointer'
                     } ${
                       isSelected
@@ -713,6 +689,65 @@ export const ChatHistoryPage: React.FC = () => {
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {/* Floating Multi-Select Bulk Actions Pill (Zero layout shift, consistent with Archive toolbar) */}
+          {isSelectionMode && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-4 animate-modal-in">
+              <div
+                role="toolbar"
+                aria-label="Azioni sulle chat selezionate"
+                className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 bg-white/95 backdrop-blur-md text-[#141414] border border-[#cde3d8] rounded-full px-3.5 py-2 shadow-[0_14px_38px_rgba(15,107,82,0.16)]"
+              >
+                <div className="inline-flex items-center gap-2 pl-1 pr-1.5">
+                  <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-[#edf5f1] text-[#0f6b52] text-[12.5px] font-bold">
+                    {activeSelectedIds.length}
+                  </span>
+                  <span className="text-[13px] font-semibold text-[#141414] whitespace-nowrap">
+                    {activeSelectedIds.length === 1 ? 'selezionata' : 'selezionate'}
+                  </span>
+                </div>
+
+                <div className="w-px h-5 bg-[#e1e7e4]" />
+
+                <button
+                  type="button"
+                  onClick={handleBulkArchive}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#edf5f1] hover:bg-[#def0e5] text-[#0f6b52] text-[12.5px] font-semibold cursor-pointer transition-colors"
+                >
+                  {activeSection === 'active' ? (
+                    <>
+                      <Archive className="w-3.5 h-3.5" />
+                      <span>Archivia</span>
+                    </>
+                  ) : (
+                    <>
+                      <ArchiveRestore className="w-3.5 h-3.5" />
+                      <span>Ripristina</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleBulkDelete}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-red-50 hover:bg-red-100 border border-red-200/80 text-red-700 text-[12.5px] font-semibold cursor-pointer transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Elimina</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="w-8 h-8 rounded-full hover:bg-[#f1f3f2] flex items-center justify-center text-[#6b7270] hover:text-[#141414] cursor-pointer ml-0.5 transition-colors"
+                  title="Deseleziona tutte (Esc)"
+                  aria-label="Annulla selezione"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           )}
         </div>

@@ -87,7 +87,7 @@ export interface TextAgentReply {
 
 // Sequential queue to prevent rate-limit bursts across parallel chat requests
 let textCallQueue: Promise<unknown> = Promise.resolve();
-function enqueueTextApiCall<T>(task: () => Promise<T>): Promise<T> {
+export function enqueueTextApiCall<T>(task: () => Promise<T>): Promise<T> {
   const next = textCallQueue.then(task, task);
   textCallQueue = next.catch(() => undefined);
   return next;
@@ -129,7 +129,7 @@ function toGeminiSchema(prop: JsonSchemaProperty): Schema {
   return schema;
 }
 
-function toFunctionDeclarations(tools: AgentToolDefinition[]): FunctionDeclaration[] {
+export function toFunctionDeclarations(tools: AgentToolDefinition[]): FunctionDeclaration[] {
   return tools.map((tool) => {
     const properties: Record<string, Schema> = {};
     for (const [key, prop] of Object.entries(tool.parameters.properties)) {
@@ -656,7 +656,7 @@ DOCUMENTI DELL'UTENTE:
 ${docsBlock || '(Nessun documento presente in archivio)'}`;
 }
 
-interface RawLlmResponse {
+export interface RawLlmResponse {
   text: string;
   functionCalls: Array<{ name: string; args: Record<string, unknown> }>;
   webCitations: WebCitation[];
@@ -665,7 +665,7 @@ interface RawLlmResponse {
   usedSearch: boolean;
 }
 
-async function callBackendOrDirectGemini(params: {
+export async function callBackendOrDirectGemini(params: {
   systemInstruction: string;
   prompt: string;
   history: Array<{ role: 'user' | 'model'; text: string }>;

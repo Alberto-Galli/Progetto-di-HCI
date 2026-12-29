@@ -405,6 +405,7 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
         id: f.id,
         name: f.name,
         parentId: f.parentId,
+        color: f.color,
         itemCount:
           state.folders.filter((sub) => sub.parentId === f.id).length +
           state.documents.filter((doc) => doc.folderId === f.id).length,

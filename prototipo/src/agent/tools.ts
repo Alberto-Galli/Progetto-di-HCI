@@ -28,6 +28,7 @@ import type {
 export interface AgentToolActionBridge {
   createFolder: (name: string, parentId: string | null, color?: string) => FolderItem;
   renameFolder: (folderId: string, newName: string) => void;
+  updateFolderColor: (folderId: string, color: string) => void;
   moveFolder: (folderId: string, targetParentId: string | null) => boolean;
   deleteFolder: (folderId: string) => void;
   moveDocuments: (docIds: string[], targetFolderId: string | null) => DocumentItem[];
@@ -88,6 +89,30 @@ function failResult(message: string): ToolExecutionResult {
     success: false,
     message,
   };
+}
+
+function resolveFolderColorInput(raw: unknown): string | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  const s = String(raw).trim();
+  if (!s) return undefined;
+  if (/^#[0-9a-f]{3,8}$/i.test(s)) return s;
+  const lower = s.toLowerCase();
+  const named: Record<string, string> = {
+    verde: '#0f6b52',
+    'verde scuro': '#0f6b52',
+    'verde acqua': '#28b28d',
+    menta: '#28b28d',
+    giallo: '#eab308',
+    arancione: '#f97316',
+    rosso: '#ef4444',
+    rosa: '#ec4899',
+    viola: '#8b5cf6',
+    blu: '#0ea5e9',
+    azzurro: '#0ea5e9',
+    grigio: '#64748b',
+    ardesia: '#64748b',
+  };
+  return named[lower];
 }
 
 function findFolderByIdOrName(folders: FolderItem[], raw: unknown): FolderItem | null {
@@ -228,7 +253,7 @@ export function createAgentTools(
           }
           parentId = parentFolder?.id ?? null;
         }
-        const color = args.color ? String(args.color) : undefined;
+        const color = resolveFolderColorInput(args.color);
         const created = actions.createFolder(name, parentId, color);
         actions.persistNow();
         const parentName = parentId
@@ -236,11 +261,50 @@ export function createAgentTools(
           : 'Archivio';
         return okResult(
           `Cartella "${created.name}" creata dentro ${parentName}.`,
-          { id: created.id, name: created.name, parentFolderId: created.parentId },
+          { id: created.id, name: created.name, parentFolderId: created.parentId, color: created.color },
           {
             label: 'Mostra in Archivio',
             type: 'archive',
             folderId: created.id,
+          }
+        );
+      },
+    },
+    {
+      name: 'update_folder_color',
+      description: 'Cambia il colore di una cartella esistente nell’Archivio.',
+      parameters: {
+        type: 'object',
+        properties: {
+          folderId: {
+            type: 'string',
+            description: 'ID (o nome) della cartella di cui cambiare il colore.',
+          },
+          color: {
+            type: 'string',
+            description: 'Nuovo colore esadecimale (es. #64748b, #0f6b52, #8b5cf6, #0ea5e9, #f97316, #eab308).',
+          },
+        },
+        required: ['folderId', 'color'],
+      },
+      sampleArgs: { folderId: 'folder-condominio', color: '#0ea5e9' },
+      execute: (args) => {
+        const state = getState();
+        const folder = findFolderByIdOrName(state.folders, args.folderId);
+        if (!folder) return failResult(`Cartella "${String(args.folderId ?? '')}" non trovata.`);
+        const resolvedColor = resolveFolderColorInput(args.color);
+        if (!resolvedColor) {
+          return failResult(`Colore "${String(args.color ?? '')}" non valido. Usa un codice esadecimale come #64748b.`);
+        }
+        actions.updateFolderColor(folder.id, resolvedColor);
+        actions.persistNow();
+        return okResult(
+          `Colore della cartella "${folder.name}" aggiornato.`,
+          { id: folder.id, name: folder.name, color: resolvedColor },
+          {
+            label: 'Mostra in Archivio',
+            type: 'archive',
+            folderId: folder.id,
           }
         );
       },
@@ -391,7 +455,8 @@ export function createAgentTools(
           (d) => d.folderId !== null && targetFolderIds.has(d.folderId)
         );
 
-        if (args.confirmed !== true) {
+        const isEmptyFolder = nestedSubfolders.length === 0 && nestedDocs.length === 0;
+        if (args.confirmed !== true && !isEmptyFolder) {
           return {
             ok: false,
             success: false,

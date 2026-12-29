@@ -20,6 +20,7 @@ import {
   FolderOpen,
   Loader2,
   AlertTriangle,
+  Trash2,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { FolderModals, type FolderModalState } from '../components/FolderModals';
@@ -86,7 +87,10 @@ function createMultiDragGhost(label: string): HTMLDivElement {
 interface FolderCardProps {
   folder: FolderItem;
   itemCount: number;
+  isEmpty?: boolean;
   countUnit?: { singular: string; plural: string };
+  highlighted?: boolean;
+  highlightBadge?: string;
   isDropTarget: boolean;
   dropBadgeLabel?: string;
   isMenuOpen: boolean;
@@ -106,7 +110,10 @@ interface FolderCardProps {
 const FolderCard: React.FC<FolderCardProps> = ({
   folder,
   itemCount,
+  isEmpty = false,
   countUnit = { singular: 'elemento', plural: 'elementi' },
+  highlighted = false,
+  highlightBadge = 'Aggiornata',
   isDropTarget,
   dropBadgeLabel = 'Rilascia qui',
   isMenuOpen,
@@ -150,6 +157,8 @@ const FolderCard: React.FC<FolderCardProps> = ({
 
   return (
     <div
+      id={`archive-folder-${folder.id}`}
+      data-highlighted={highlighted ? 'true' : 'false'}
       draggable={!isMenuOpen}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
@@ -171,7 +180,9 @@ const FolderCard: React.FC<FolderCardProps> = ({
       } ${
         isDropTarget
           ? 'ring-2 ring-[#0f6b52] bg-[#def0e5]/75 scale-[1.01] shadow-sm'
-          : 'bg-[#f8f9f9] border border-[#eaeded] hover:border-[#cfd8d5] hover:bg-[#f2f6f4]'
+          : highlighted
+            ? 'bg-[#e3f4ec] border-2 border-[#0f6b52] shadow-[0_6px_20px_rgba(15,107,82,0.18)]'
+            : 'bg-[#f8f9f9] border border-[#eaeded] hover:border-[#cfd8d5] hover:bg-[#f2f6f4]'
       }`}
     >
       {/* Compact stylized folder silhouette preserving its characteristic shape */}
@@ -189,7 +200,14 @@ const FolderCard: React.FC<FolderCardProps> = ({
 
       {/* Folder title & item count */}
       <div className="min-w-0 flex-1">
-        <p className="text-[14px] font-semibold text-[#141414] truncate">{folder.name}</p>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <p className="text-[14px] font-semibold text-[#141414] truncate">{folder.name}</p>
+          {highlighted && (
+            <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#0f6b52] text-white text-[10px] font-semibold shrink-0">
+              {highlightBadge}
+            </span>
+          )}
+        </div>
         <p className="text-[12px] text-[#737373]">
           {itemCount} {itemCount === 1 ? countUnit.singular : countUnit.plural}
         </p>
@@ -256,17 +274,33 @@ const FolderCard: React.FC<FolderCardProps> = ({
               Sposta in...
             </button>
             <div className="my-1 border-t border-[#f0f2f1]" />
-            <HoldToDeleteButton
-              variant="menu"
-              durationMs={3000}
-              idleLabel="Elimina (tieni 3s)"
-              title="Tieni premuto 3 secondi per procedere all'eliminazione della cartella"
-              ariaLabel={`Tieni premuto 3 secondi per eliminare la cartella ${folder.name}`}
-              onComplete={() => {
-                onCloseMenu();
-                onDelete();
-              }}
-            />
+            {isEmpty ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onCloseMenu();
+                  onDelete();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] text-[13px] font-medium text-red-600 hover:bg-red-50 cursor-pointer text-left"
+                title="Elimina cartella vuota"
+                aria-label={`Elimina la cartella vuota ${folder.name}`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Elimina
+              </button>
+            ) : (
+              <HoldToDeleteButton
+                variant="menu"
+                durationMs={3000}
+                idleLabel="Elimina (tieni 3s)"
+                title="Tieni premuto 3 secondi per procedere all'eliminazione della cartella"
+                ariaLabel={`Tieni premuto 3 secondi per eliminare la cartella ${folder.name}`}
+                onComplete={() => {
+                  onCloseMenu();
+                  onDelete();
+                }}
+              />
+            )}
           </div>
         )}
       </div>
@@ -287,6 +321,7 @@ interface DocumentRowCardProps {
   selected: boolean;
   isDragging?: boolean;
   highlighted?: boolean;
+  highlightBadge?: string;
   parentFolderName?: string;
   showInFolderAction?: () => void;
   onToggleSelect: () => void;
@@ -301,6 +336,7 @@ const DocumentRowCard: React.FC<DocumentRowCardProps> = ({
   selected,
   isDragging = false,
   highlighted = false,
+  highlightBadge = 'Nuovo',
   parentFolderName,
   showInFolderAction,
   onToggleSelect,
@@ -398,7 +434,7 @@ const DocumentRowCard: React.FC<DocumentRowCardProps> = ({
           )}
           {highlighted && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0f6b52] text-white font-semibold text-[11px]">
-              Nuovo
+              {highlightBadge}
             </span>
           )}
           {expiryLabel && (
@@ -460,13 +496,16 @@ export const LibraryPage: React.FC = () => {
     archiveSortOrder,
     archiveFavoritesOnly: showFavoritesOnly,
     highlightedArchiveDocIds,
-    clearHighlightedArchiveDocs,
+    highlightedArchiveFolderIds,
+    highlightedArchiveBadge,
+    clearHighlightedArchiveItems,
     selectedDocumentIds,
     setLibrarySearchQuery,
     setActiveFolderId,
     setArchiveFavoritesOnly: setShowFavoritesOnly,
     openDocumentModal,
     toggleFavoriteDocument,
+    deleteFolder,
     deleteDocuments,
     moveFolder,
     moveDocument,
@@ -500,22 +539,28 @@ export const LibraryPage: React.FC = () => {
     };
   }, []);
 
-  // Keep newly uploaded documents highlighted until the user clicks anywhere (or presses Escape)
+  // Keep highlighted documents/folders visible until the user clicks outside the floating House bar (or presses Escape)
   useEffect(() => {
-    if (highlightedArchiveDocIds.length === 0) return;
+    if (highlightedArchiveDocIds.length === 0 && highlightedArchiveFolderIds.length === 0) return;
 
     const scrollRaf = window.requestAnimationFrame(() => {
-      const firstEl = document.getElementById(`archive-doc-${highlightedArchiveDocIds[0]}`);
+      const targetId =
+        highlightedArchiveFolderIds.length > 0
+          ? `archive-folder-${highlightedArchiveFolderIds[0]}`
+          : `archive-doc-${highlightedArchiveDocIds[0]}`;
+      const firstEl = document.getElementById(targetId);
       firstEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
 
     let attached = false;
-    const handleClearOnInteraction = () => {
-      clearHighlightedArchiveDocs();
+    const handleClearOnInteraction = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-floating-house-prompt="true"]')) return;
+      clearHighlightedArchiveItems();
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        clearHighlightedArchiveDocs();
+        clearHighlightedArchiveItems();
       }
     };
 
@@ -533,7 +578,7 @@ export const LibraryPage: React.FC = () => {
         window.removeEventListener('keydown', handleKeyDown, true);
       }
     };
-  }, [highlightedArchiveDocIds, clearHighlightedArchiveDocs]);
+  }, [highlightedArchiveDocIds, highlightedArchiveFolderIds, clearHighlightedArchiveItems]);
 
   // Recursive favorite document count per folder (includes descendant subfolders, cycle-safe)
   const favoriteCountByFolder = useMemo(() => {
@@ -969,7 +1014,11 @@ export const LibraryPage: React.FC = () => {
       </div>
 
       {/* Scrollable Body: Breadcrumb directly below demarcation line + Folders + Documents */}
-      <div className="flex-1 overflow-y-auto px-6 sm:px-10 lg:px-14 pb-36 pt-3.5 space-y-5">
+      <div
+        className={`flex-1 overflow-y-auto px-6 sm:px-10 lg:px-14 pt-3.5 space-y-5 ${
+          visibleDocs.length > 0 ? 'pb-28' : 'pb-16'
+        }`}
+      >
         {/* Interactive Drop-Target Breadcrumb (Archivio > ...) */}
         <nav aria-label="Percorso cartelle" className="flex items-center flex-wrap gap-1 min-w-0">
           <button
@@ -1026,25 +1075,6 @@ export const LibraryPage: React.FC = () => {
             );
           })}
         </nav>
-        {/* Search active banner (Problema 18) */}
-        {isSearching && (
-          <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 rounded-[14px] bg-[#edf5f1] border border-[#cde3d8] text-[#0f6b52]">
-            <div className="flex items-center gap-2 text-[13.5px] font-medium min-w-0">
-              <Search className="w-4 h-4 shrink-0" />
-              <span className="truncate">
-                Risultati per «{librarySearchQuery.trim()}» · Le cartelle sono nascoste durante la ricerca
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setLibrarySearchQuery('')}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-white hover:bg-[#e1f1e9] border border-[#b9dac9] text-[#0f6b52] text-[12.5px] font-semibold cursor-pointer shrink-0 transition-colors"
-            >
-              <X className="w-3.5 h-3.5" />
-              Cancella ricerca
-            </button>
-          </div>
-        )}
 
         {/* LEVEL 4: Sub-Folders Grid (Compact Icons, Drag & Drop preserved) */}
         {visibleFolders.length > 0 && (
@@ -1062,6 +1092,9 @@ export const LibraryPage: React.FC = () => {
                 <FolderCard
                   key={folder.id}
                   folder={folder}
+                  highlighted={highlightedArchiveFolderIds.includes(folder.id)}
+                  highlightBadge={highlightedArchiveBadge}
+                  isEmpty={countFolderItems(folder.id) === 0}
                   itemCount={
                     showFavoritesOnly
                       ? (favoriteCountByFolder.get(folder.id) ?? 0)
@@ -1099,7 +1132,13 @@ export const LibraryPage: React.FC = () => {
                       itemLabel: folder.name,
                     })
                   }
-                  onDelete={() => setFolderModal({ kind: 'delete', folder })}
+                  onDelete={() => {
+                    if (countFolderItems(folder.id) === 0) {
+                      deleteFolder(folder.id);
+                    } else {
+                      setFolderModal({ kind: 'delete', folder });
+                    }
+                  }}
                   onDragStart={handleDragStartFolder(folder)}
                   onDragEnd={handleDragEndItem}
                   onDragOver={(e) => {
@@ -1154,6 +1193,11 @@ export const LibraryPage: React.FC = () => {
                         highlightedDocId === doc.id ||
                         highlightedArchiveDocIds.includes(doc.id)
                       }
+                      highlightBadge={
+                        highlightedArchiveDocIds.includes(doc.id)
+                          ? highlightedArchiveBadge
+                          : 'Trovato'
+                      }
                       parentFolderName={parentFolderName}
                       showInFolderAction={
                         isSearching ? () => handleShowInFolder(doc) : undefined
@@ -1168,7 +1212,7 @@ export const LibraryPage: React.FC = () => {
                 })}
               </div>
             ) : (
-              <div className="rounded-[20px] border border-dashed border-[#dce2df] bg-[#fafcfb] py-12 px-6 text-center space-y-2">
+              <div className="rounded-[20px] border border-dashed border-[#dce2df] bg-[#fafcfb] py-8 px-6 text-center space-y-2">
                 {showFavoritesOnly && !isSearching ? (
                   <>
                     <p className="text-[15px] font-medium text-[#3d4441]">
@@ -1311,8 +1355,8 @@ export const LibraryPage: React.FC = () => {
         </div>
       )}
 
-      {/* Bottom Centered "House" Pill expanding on hover into shared PromptBar */}
-      <FloatingHousePrompt />
+      {/* Bottom Centered "House" Pill expanding into in-place Archive AI bar */}
+      <FloatingHousePrompt mode="archive" />
 
       {/* Folder CRUD Modals */}
       <FolderModals modal={folderModal} onClose={() => setFolderModal(null)} />

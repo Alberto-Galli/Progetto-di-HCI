@@ -155,8 +155,9 @@ function formatAgendaDateLabel(ev: CalendarEvent): string {
 const ChunkedAgendaList: React.FC<{
   events: CalendarEvent[];
   selectedDay: string | null;
+  highlightedEventIds?: string[];
   onSelectEvent: (ev: CalendarEvent) => void;
-}> = ({ events, selectedDay, onSelectEvent }) => {
+}> = ({ events, selectedDay, highlightedEventIds = [], onSelectEvent }) => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const [visibleCount, setVisibleCount] = useState(AGENDA_CHUNK_SIZE);
@@ -210,20 +211,25 @@ const ChunkedAgendaList: React.FC<{
       className="flex-1 min-h-0 calendar-always-scroll pr-1.5 pb-16 space-y-2.5"
     >
       {visibleEvents.map((ev) => {
-        const isHighlighted = ev.date === selectedDay;
+        const isAiHighlighted = highlightedEventIds.includes(ev.id);
+        const isHighlighted = ev.date === selectedDay || isAiHighlighted;
         return (
           <div
             key={ev.id}
+            data-agenda-event-id={ev.id}
+            data-highlighted={isAiHighlighted ? 'true' : 'false'}
             onClick={() => onSelectEvent(ev)}
             role="button"
             tabIndex={0}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') onSelectEvent(ev);
             }}
-            className={`flex items-start gap-3 p-3 rounded-[16px] cursor-pointer transition-colors border ${
-              isHighlighted
-                ? 'bg-white border-[#0f6b52]/30 shadow-xs'
-                : 'bg-white/80 hover:bg-white border-transparent hover:border-[#e6e6e6]'
+            className={`flex items-start gap-3 p-3 rounded-[16px] cursor-pointer transition-all border ${
+              isAiHighlighted
+                ? 'bg-[#e3f4ec] border-[#0f6b52] ring-2 ring-[#0f6b52]/35 shadow-[0_4px_16px_rgba(15,107,82,0.14)]'
+                : isHighlighted
+                  ? 'bg-white border-[#0f6b52]/30 shadow-xs'
+                  : 'bg-white/80 hover:bg-white border-transparent hover:border-[#e6e6e6]'
             }`}
           >
             <span
@@ -319,6 +325,8 @@ export const CalendarPage: React.FC = () => {
     todayScrollTick,
     events,
     selectedCalendarDay,
+    highlightedCalendarEventIds,
+    clearHighlightedCalendarEvents,
     setCalendarView,
     goToPreviousPeriod,
     goToNextPeriod,
@@ -343,6 +351,60 @@ export const CalendarPage: React.FC = () => {
       }
     };
   }, []);
+
+  // Scroll smoothly to AI-modified calendar events and keep them highlighted until user clicks outside House bar
+  useEffect(() => {
+    if (highlightedCalendarEventIds.length === 0) return;
+    const firstId = highlightedCalendarEventIds[0];
+    const firstEv = events.find((e) => e.id === firstId);
+
+    const scrollRaf = window.requestAnimationFrame(() => {
+      if (calendarView === 'week' && weekScrollRef.current && firstEv) {
+        if (firstEv.isAllDay || !firstEv.startTime) {
+          weekScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+          const targetMinutes = Math.max(0, timeToMinutes(firstEv.startTime) - 60);
+          weekScrollRef.current.scrollTo({
+            top: (targetMinutes / 60) * WEEK_HOUR_HEIGHT,
+            behavior: 'smooth',
+          });
+        }
+      }
+      window.setTimeout(() => {
+        const el = document.querySelector(`[data-calendar-event-id="${firstId}"]`);
+        if (el instanceof HTMLElement) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 80);
+    });
+
+    let attached = false;
+    const handleClearOnInteraction = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-floating-house-prompt="true"]')) return;
+      clearHighlightedCalendarEvents();
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        clearHighlightedCalendarEvents();
+      }
+    };
+
+    const armTimer = window.setTimeout(() => {
+      attached = true;
+      window.addEventListener('pointerdown', handleClearOnInteraction, true);
+      window.addEventListener('keydown', handleKeyDown, true);
+    }, 250);
+
+    return () => {
+      window.cancelAnimationFrame(scrollRaf);
+      window.clearTimeout(armTimer);
+      if (attached) {
+        window.removeEventListener('pointerdown', handleClearOnInteraction, true);
+        window.removeEventListener('keydown', handleKeyDown, true);
+      }
+    };
+  }, [highlightedCalendarEventIds, events, calendarView, clearHighlightedCalendarEvents]);
 
   // Position Week view scroll so 08:00 is the first visible row right under the sticky All-Day header
   useEffect(() => {
@@ -626,6 +688,7 @@ export const CalendarPage: React.FC = () => {
           <ChunkedAgendaList
             events={upcomingEvents}
             selectedDay={selectedCalendarDay}
+            highlightedEventIds={highlightedCalendarEventIds}
             onSelectEvent={handleAgendaEventClick}
           />
         </aside>
@@ -692,12 +755,15 @@ export const CalendarPage: React.FC = () => {
                       >
                         {allDayEvents.map((ev) => {
                           const textColor = getContrastTextColor(ev.color);
-                          const isHighlighted = ev.id === highlightedEventId;
+                          const isHighlighted =
+                            ev.id === highlightedEventId ||
+                            highlightedCalendarEventIds.includes(ev.id);
                           const recurring = isRecurringEvent(ev);
                           return (
                             <button
                               key={ev.id}
                               data-calendar-event-id={ev.id}
+                              data-highlighted={isHighlighted ? 'true' : 'false'}
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -778,12 +844,15 @@ export const CalendarPage: React.FC = () => {
                       {/* Full-duration positioned event blocks */}
                       {positionedEvents.map(({ event: ev, topPx, heightPx, colIndex, colCount, zIndex }) => {
                         const textColor = getContrastTextColor(ev.color);
-                        const isHighlighted = ev.id === highlightedEventId;
+                        const isHighlighted =
+                          ev.id === highlightedEventId ||
+                          highlightedCalendarEventIds.includes(ev.id);
                         const recurring = isRecurringEvent(ev);
                         return (
                           <button
                             key={ev.id}
                             data-calendar-event-id={ev.id}
+                            data-highlighted={isHighlighted ? 'true' : 'false'}
                             data-overlap-col={colIndex}
                             data-overlap-cols={colCount}
                             type="button"
@@ -905,12 +974,15 @@ export const CalendarPage: React.FC = () => {
                       <div className="flex flex-col gap-1">
                         {dayEvents.map((ev) => {
                           const textColor = getContrastTextColor(ev.color);
-                          const isHighlighted = ev.id === highlightedEventId;
+                          const isHighlighted =
+                            ev.id === highlightedEventId ||
+                            highlightedCalendarEventIds.includes(ev.id);
                           const recurring = isRecurringEvent(ev);
                           return (
                             <button
                               key={ev.id}
                               data-calendar-event-id={ev.id}
+                              data-highlighted={isHighlighted ? 'true' : 'false'}
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -953,8 +1025,8 @@ export const CalendarPage: React.FC = () => {
         )}
       </div>
 
-      {/* Bottom Centered "House" Pill expanding on hover into shared PromptBar */}
-      <FloatingHousePrompt />
+      {/* Bottom Centered "House" Pill expanding into in-place Calendar AI bar */}
+      <FloatingHousePrompt mode="calendar" />
     </div>
   );
 };
