@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   X,
   Check,
@@ -78,6 +78,7 @@ export const NewEventModal: React.FC = () => {
   const [description, setDescription] = useState('');
   const [date, setDate] = useState(getTodayIso());
   const [isAllDay, setIsAllDay] = useState(false);
+  const [eventType, setEventType] = useState<'appuntamento' | 'scadenza'>('appuntamento');
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('10:00');
   const [recurrenceFrequency, setRecurrenceFrequency] =
@@ -87,6 +88,7 @@ export const NewEventModal: React.FC = () => {
   const [recurrenceCount, setRecurrenceCount] = useState<number>(6);
   const [attachments, setAttachments] = useState<CalendarAttachment[]>([]);
   const [archivePickerOpen, setArchivePickerOpen] = useState(false);
+  const [archiveSearch, setArchiveSearch] = useState('');
   const [location, setLocation] = useState('');
   const [reminder, setReminder] = useState<string>('1 giorno prima');
   const [savedFlash, setSavedFlash] = useState(false);
@@ -102,8 +104,13 @@ export const NewEventModal: React.FC = () => {
     start: '09:00',
     end: '10:00',
   });
-  // Tracks whether user manually changed non-title fields for discard confirmation
+  // Tracks full initial form snapshot for dirty-check in both create & edit modes
   const initialSnapshotRef = useRef<{
+    title: string;
+    description: string;
+    location: string;
+    eventType: 'appuntamento' | 'scadenza';
+    attachmentsSig: string;
     date: string;
     isAllDay: boolean;
     startTime: string;
@@ -115,6 +122,11 @@ export const NewEventModal: React.FC = () => {
     recurrenceUntil: string;
     recurrenceCount: number;
   }>({
+    title: '',
+    description: '',
+    location: '',
+    eventType: 'appuntamento',
+    attachmentsSig: '',
     date: getTodayIso(),
     isAllDay: false,
     startTime: '09:00',
@@ -167,6 +179,7 @@ export const NewEventModal: React.FC = () => {
       setDescription(editingEvent.description || '');
       setDate(editingEvent.date);
       setIsAllDay(editingEvent.isAllDay);
+      setEventType(editingEvent.type);
       setStartTime(st);
       setEndTime(et);
       setRecurrenceFrequency(recFreq);
@@ -174,10 +187,17 @@ export const NewEventModal: React.FC = () => {
       setRecurrenceUntil(recUntil);
       setRecurrenceCount(recCount);
       savedTimePairRef.current = { start: st, end: et };
-      setAttachments(editingEvent.attachments ?? []);
+      const initAtts = editingEvent.attachments ?? [];
+      setAttachments(initAtts);
+      setArchiveSearch('');
       setLocation(editingEvent.location || '');
       setReminder(editingEvent.reminder || 'Nessuno');
       initialSnapshotRef.current = {
+        title: editingEvent.title,
+        description: editingEvent.description || '',
+        location: editingEvent.location || '',
+        eventType: editingEvent.type,
+        attachmentsSig: initAtts.map((a) => a.id).sort().join(','),
         date: editingEvent.date,
         isAllDay: editingEvent.isAllDay,
         startTime: st,
@@ -192,6 +212,8 @@ export const NewEventModal: React.FC = () => {
     } else {
       const preDate = eventModalPrefill?.date || selectedCalendarDay || getTodayIso();
       const preAllDay = eventModalPrefill?.isAllDay ?? false;
+      const preType: 'appuntamento' | 'scadenza' =
+        eventModalPrefill?.type ?? (preAllDay ? 'scadenza' : 'appuntamento');
       const preStart = eventModalPrefill?.startTime || '09:00';
       const preEnd = eventModalPrefill?.endTime || getDefaultEndTime(preStart);
       const defaultColor = CALENDAR_COLOR_PALETTE[0].hex;
@@ -202,6 +224,7 @@ export const NewEventModal: React.FC = () => {
       setDescription('');
       setDate(preDate);
       setIsAllDay(preAllDay);
+      setEventType(preType);
       setStartTime(preStart);
       setEndTime(preEnd);
       setRecurrenceFrequency('none');
@@ -210,9 +233,15 @@ export const NewEventModal: React.FC = () => {
       setRecurrenceCount(6);
       savedTimePairRef.current = { start: preStart, end: preEnd };
       setAttachments([]);
+      setArchiveSearch('');
       setLocation('');
       setReminder(defaultReminder);
       initialSnapshotRef.current = {
+        title: '',
+        description: '',
+        location: '',
+        eventType: preType,
+        attachmentsSig: '',
         date: preDate,
         isAllDay: preAllDay,
         startTime: preStart,
@@ -241,34 +270,54 @@ export const NewEventModal: React.FC = () => {
     }
   }, [isEventModalOpen, isViewMode]);
 
-  const hasUnsavedCreationData = (): boolean => {
-    if (effectiveMode !== 'create') return false;
-    const hasTitle = title.trim().length > 0;
-    if (!hasTitle) return false;
+  const hasUnsavedChanges = useCallback((): boolean => {
+    if (isViewMode) return false;
     const snap = initialSnapshotRef.current;
+    const currentAttSig = attachments.map((a) => a.id).sort().join(',');
     return (
-      description.trim().length > 0 ||
-      location.trim().length > 0 ||
-      attachments.length > 0 ||
+      title !== snap.title ||
+      description !== snap.description ||
+      location !== snap.location ||
+      eventType !== snap.eventType ||
+      currentAttSig !== snap.attachmentsSig ||
       reminder !== snap.reminder ||
       color !== snap.color ||
       date !== snap.date ||
       isAllDay !== snap.isAllDay ||
       recurrenceFrequency !== snap.recurrenceFrequency ||
+      recurrenceEndMode !== snap.recurrenceEndMode ||
+      recurrenceUntil !== snap.recurrenceUntil ||
+      recurrenceCount !== snap.recurrenceCount ||
       (!isAllDay && (startTime !== snap.startTime || endTime !== snap.endTime))
     );
-  };
+  }, [
+    isViewMode,
+    title,
+    description,
+    location,
+    eventType,
+    attachments,
+    reminder,
+    color,
+    date,
+    isAllDay,
+    recurrenceFrequency,
+    recurrenceEndMode,
+    recurrenceUntil,
+    recurrenceCount,
+    startTime,
+    endTime,
+  ]);
 
-  const handleCloseRequest = () => {
-    if (hasUnsavedCreationData()) {
+  const handleCloseRequest = useCallback(() => {
+    if (hasUnsavedChanges()) {
       setShowDiscardConfirm(true);
     } else {
       closeEventModal();
     }
-  };
+  }, [hasUnsavedChanges, closeEventModal]);
 
   // Keyboard shortcut: Escape closes popovers / discard dialog / modal.
-  // No Delete/Canc shortcuts for cancelling or deleting events.
   useEffect(() => {
     if (!isEventModalOpen) return;
 
@@ -297,7 +346,15 @@ export const NewEventModal: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  });
+  }, [
+    isEventModalOpen,
+    showDiscardConfirm,
+    colorPickerOpen,
+    archivePickerOpen,
+    isViewMode,
+    closeEventModal,
+    handleCloseRequest,
+  ]);
 
   if (!isEventModalOpen) return null;
 
@@ -436,7 +493,7 @@ export const NewEventModal: React.FC = () => {
     setSavedFlash(true);
 
     const payload = {
-      title: trimmedTitle.slice(0, 40),
+      title: trimmedTitle.slice(0, 80),
       description: description.trim() || undefined,
       date,
       isAllDay,
@@ -446,7 +503,7 @@ export const NewEventModal: React.FC = () => {
       attachments,
       location: location.trim() || undefined,
       reminder,
-      type: (isAllDay ? 'scadenza' : 'appuntamento') as 'appuntamento' | 'scadenza',
+      type: eventType,
       recurrence: buildRecurrenceRule(),
     };
 
@@ -751,7 +808,7 @@ export const NewEventModal: React.FC = () => {
                     ref={titleInputRef}
                     type="text"
                     value={title}
-                    maxLength={40}
+                    maxLength={80}
                     aria-required="true"
                     aria-invalid={Boolean(titleError)}
                     aria-describedby={titleError ? 'event-title-error' : undefined}
@@ -771,14 +828,14 @@ export const NewEventModal: React.FC = () => {
                   />
                   <span
                     className={`pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11.5px] font-semibold tabular-nums ${
-                      title.length >= 40
+                      title.length >= 80
                         ? 'text-red-600'
-                        : title.length >= 34
+                        : title.length >= 70
                           ? 'text-amber-600'
-                          : 'text-[#8a8a8a]'
+                          : 'text-[#5e6663]'
                     }`}
                   >
-                    {title.length}/40
+                    {title.length}/80
                   </span>
                 </div>
 
@@ -850,6 +907,34 @@ export const NewEventModal: React.FC = () => {
                   <span>{titleError}</span>
                 </p>
               )}
+            </div>
+
+            {/* 1b. Tipo evento (indipendente da Tutto il giorno) */}
+            <div className="flex items-center gap-2" role="group" aria-label="Tipo di evento">
+              <button
+                type="button"
+                aria-pressed={eventType === 'appuntamento'}
+                onClick={() => setEventType('appuntamento')}
+                className={`flex-1 h-9 rounded-full text-[13px] font-semibold border transition-colors cursor-pointer ${
+                  eventType === 'appuntamento'
+                    ? 'bg-[#edf5f1] border-[#0f6b52] text-[#0f6b52]'
+                    : 'bg-[#f7f7f7] border-[#e5e5e5] text-[#4a524f] hover:bg-[#efefef]'
+                }`}
+              >
+                Appuntamento
+              </button>
+              <button
+                type="button"
+                aria-pressed={eventType === 'scadenza'}
+                onClick={() => setEventType('scadenza')}
+                className={`flex-1 h-9 rounded-full text-[13px] font-semibold border transition-colors cursor-pointer ${
+                  eventType === 'scadenza'
+                    ? 'bg-[#fff5d6] border-[#c28a00] text-[#7a5400]'
+                    : 'bg-[#f7f7f7] border-[#e5e5e5] text-[#4a524f] hover:bg-[#efefef]'
+                }`}
+              >
+                Scadenza
+              </button>
             </div>
 
             {/* 2. Descrizione */}
@@ -1157,28 +1242,55 @@ export const NewEventModal: React.FC = () => {
                         className="fixed inset-0 z-20"
                         onClick={() => setArchivePickerOpen(false)}
                       />
-                      <div className="absolute left-0 mt-1.5 z-30 w-[290px] max-h-[200px] overflow-y-auto bg-white rounded-[16px] border border-[#e5e5e5] shadow-[0_12px_32px_rgba(0,0,0,0.14)] p-1.5 space-y-0.5 animate-modal-in">
-                        {documents.map((doc) => {
-                          const attached = attachments.some((a) => a.documentId === doc.id);
-                          return (
-                            <button
-                              key={doc.id}
-                              type="button"
-                              onClick={() => handleToggleArchiveDoc(doc.id, doc.name, doc.size)}
-                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[10px] text-left text-[12.5px] cursor-pointer ${
-                                attached
-                                  ? 'bg-[#def0e5] text-[#0f6b52] font-semibold'
-                                  : 'hover:bg-[#f5f5f5] text-[#141414]'
-                              }`}
-                            >
-                              <span className="inline-flex items-center gap-1.5 min-w-0">
-                                <FileText className="w-3.5 h-3.5 shrink-0" />
-                                <span className="truncate">{doc.name}</span>
-                              </span>
-                              {attached && <Check className="w-3.5 h-3.5 shrink-0" />}
-                            </button>
-                          );
-                        })}
+                      <div className="absolute left-0 mt-1.5 z-30 w-[290px] max-w-[calc(100vw-2rem)] max-h-[240px] flex flex-col bg-white rounded-[16px] border border-[#e5e5e5] shadow-[0_12px_32px_rgba(0,0,0,0.14)] p-2 space-y-1.5 animate-modal-in">
+                        <input
+                          type="search"
+                          value={archiveSearch}
+                          onChange={(e) => setArchiveSearch(e.target.value)}
+                          placeholder="Cerca documento..."
+                          aria-label="Cerca documento nell'archivio"
+                          className="w-full h-8 px-2.5 rounded-[10px] bg-[#f5f7f6] border border-[#dce3e0] text-[12.5px] text-[#141414] placeholder:text-[#6e7773] shrink-0"
+                        />
+                        <div className="overflow-y-auto space-y-0.5 flex-1 min-h-0">
+                          {(() => {
+                            const q = archiveSearch.trim().toLowerCase();
+                            const filtered = q
+                              ? documents.filter(
+                                  (d) =>
+                                    d.name.toLowerCase().includes(q) ||
+                                    (d.property || '').toLowerCase().includes(q)
+                                )
+                              : documents;
+                            if (filtered.length === 0) {
+                              return (
+                                <p className="px-2.5 py-3 text-[12.5px] text-[#5e6663] text-center">
+                                  Nessun documento disponibile
+                                </p>
+                              );
+                            }
+                            return filtered.map((doc) => {
+                              const attached = attachments.some((a) => a.documentId === doc.id);
+                              return (
+                                <button
+                                  key={doc.id}
+                                  type="button"
+                                  onClick={() => handleToggleArchiveDoc(doc.id, doc.name, doc.size)}
+                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[10px] text-left text-[12.5px] cursor-pointer ${
+                                    attached
+                                      ? 'bg-[#def0e5] text-[#0f6b52] font-semibold'
+                                      : 'hover:bg-[#f5f5f5] text-[#141414]'
+                                  }`}
+                                >
+                                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                                    <span className="truncate">{doc.name}</span>
+                                  </span>
+                                  {attached && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                </button>
+                              );
+                            });
+                          })()}
+                        </div>
                       </div>
                     </>
                   )}

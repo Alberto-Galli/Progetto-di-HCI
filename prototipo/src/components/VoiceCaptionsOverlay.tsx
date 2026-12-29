@@ -46,10 +46,10 @@ export const VoiceCaptionsOverlay: React.FC = () => {
         'Stampa questo documento',
       ];
     }
-    if (currentRoute === '/library') {
+    if (currentRoute.startsWith('/archive')) {
       return ['Ordina per scadenza', 'Crea cartella Bollette', 'Ordina per nome'];
     }
-    if (currentRoute === '/calendario') {
+    if (currentRoute.startsWith('/calendar')) {
       return ['Quali impegni ho in calendario?', 'Apri l’archivio'];
     }
     if (currentRoute.startsWith('/chat/')) {
@@ -63,14 +63,28 @@ export const VoiceCaptionsOverlay: React.FC = () => {
   }, [currentRoute, selectedDocumentId]);
 
   // VoiceLivePage already renders full-screen live status, micVolume and transcripts
-  if (currentRoute === '/voce-live') return null;
+  if (currentRoute === '/voce-live' || currentRoute === '/voce') return null;
 
   if (!isActive && !liveError) return null;
 
-  // Compact restore pill when captions are hidden
+  // Compact restore pill when captions are hidden (always keep liveError visible!)
   if (isActive && !captionsVisible) {
     return (
-      <div className="fixed bottom-4 right-4 z-40 flex items-center gap-2">
+      <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2">
+        {liveError && (
+          <div className="w-full max-w-[360px] flex items-start gap-2 bg-[#fff5f5] border border-[#fecaca] text-[#991b1b] rounded-[16px] px-3.5 py-2 text-[12.5px] shadow-md animate-modal-in">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span className="flex-1 leading-snug">{liveError}</span>
+            <button
+              type="button"
+              onClick={() => setLiveError(null)}
+              className="text-[#991b1b]/70 hover:text-[#991b1b] cursor-pointer"
+              aria-label="Chiudi errore"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         <button
           type="button"
           onClick={() => setCaptionsVisible(true)}

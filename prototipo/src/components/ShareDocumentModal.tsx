@@ -56,8 +56,8 @@ export const ShareDocumentModal: React.FC = () => {
     if (!canNativeShare) return;
     try {
       await navigator.share({
-        title: `HomeDoc · ${titleText}`,
-        text: `Condivisione documento da HomeDoc: ${titleText}`,
+        title: `Housedoc · ${titleText}`,
+        text: `Condivisione documento da Housedoc: ${titleText}`,
         url: shareUrl,
       });
       showToast('Condivisione completata', 'success');
@@ -72,6 +72,9 @@ export const ShareDocumentModal: React.FC = () => {
       onClick={closeShareModal}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="share-modal-title"
         className="w-full max-w-[540px] bg-white rounded-[32px] border border-[#e6e6e6] shadow-[0px_20px_72px_0px_rgba(0,0,0,0.18)] overflow-hidden animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
@@ -81,7 +84,7 @@ export const ShareDocumentModal: React.FC = () => {
               <Share2 className="w-4 h-4" />
             </span>
             <div className="min-w-0">
-              <h3 className="text-[20px] font-semibold text-[#141414]">Condividi</h3>
+              <h3 id="share-modal-title" className="text-[20px] font-semibold text-[#141414]">Condividi</h3>
               <p className="text-[13px] text-[#616161] truncate">{titleText}</p>
             </div>
           </div>
@@ -98,9 +101,9 @@ export const ShareDocumentModal: React.FC = () => {
         <div className="p-6 space-y-5">
           {/* Copy shareable link */}
           <div className="space-y-2">
-            <label className="block text-[13px] font-semibold text-[#141414]">
+            <p className="block text-[13px] font-semibold text-[#141414]">
               Link condivisibile
-            </label>
+            </p>
             <div className="flex items-center gap-2">
               <div className="flex-1 h-11 bg-[#f7f7f7] rounded-[12px] px-3.5 flex items-center gap-2 min-w-0">
                 <Link2 className="w-4 h-4 text-[#616161] shrink-0" />
@@ -119,13 +122,14 @@ export const ShareDocumentModal: React.FC = () => {
 
           {/* Send via Email */}
           <form onSubmit={handleSendEmail} className="space-y-2">
-            <label className="block text-[13px] font-semibold text-[#141414]">
+            <label htmlFor="share-email-input" className="block text-[13px] font-semibold text-[#141414]">
               Invia tramite email
             </label>
             <div className="flex items-center gap-2">
-              <div className="flex-1 h-11 bg-[#f7f7f7] rounded-[12px] px-3.5 flex items-center gap-2">
+              <div className="flex-1 h-11 bg-[#f7f7f7] border border-[#8a9490] focus-within:border-[#0f6b52] focus-within:ring-2 focus-within:ring-[#0f6b52]/40 rounded-[12px] px-3.5 flex items-center gap-2">
                 <Mail className="w-4 h-4 text-[#616161] shrink-0" />
                 <input
+                  id="share-email-input"
                   type="email"
                   required
                   value={email}
@@ -136,7 +140,7 @@ export const ShareDocumentModal: React.FC = () => {
               </div>
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 h-11 px-5 rounded-full bg-white border border-[#d4d4d4] text-[#141414] text-[13.5px] font-semibold cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 h-11 px-5 rounded-full bg-white border border-[#8a9490] text-[#141414] text-[13.5px] font-semibold cursor-pointer shrink-0"
               >
                 <Send className="w-3.5 h-3.5" />
                 Invia

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -759,10 +759,12 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
   const pageContainerRef = useRef<HTMLDivElement | null>(null);
-  const [dimensions, setDimensions] = useState<{ width: number; height: number }>({
-    width: 612 * scale,
-    height: 792 * scale,
+  const [baseDimensions, setBaseDimensions] = useState<{ width: number; height: number }>({
+    width: 595.28,
+    height: 841.89,
   });
+  const displayWidth = baseDimensions.width * scale;
+  const displayHeight = baseDimensions.height * scale;
   const [dragPreviewRects, setDragPreviewRects] = useState<PdfHighlightRect[]>([]);
   const [spotlightRects, setSpotlightRects] = useState<PdfHighlightRect[]>([]);
   const [textLayerVersion, setTextLayerVersion] = useState<number>(0);
@@ -792,16 +794,21 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         const page = await pdfDoc.getPage(pageNumber);
         if (cancelled) return;
 
+        const baseViewport = page.getViewport({ scale: 1 });
+        setBaseDimensions((prev) =>
+          Math.abs(prev.width - baseViewport.width) < 0.5 &&
+          Math.abs(prev.height - baseViewport.height) < 0.5
+            ? prev
+            : { width: baseViewport.width, height: baseViewport.height }
+        );
+
         const viewport = page.getViewport({ scale });
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        setDimensions({ width: viewport.width, height: viewport.height });
 
         const canvas = canvasRef.current;
         if (canvas) {
           canvas.width = Math.floor(viewport.width * dpr);
           canvas.height = Math.floor(viewport.height * dpr);
-          canvas.style.width = `${viewport.width}px`;
-          canvas.style.height = `${viewport.height}px`;
 
           const ctx = canvas.getContext('2d');
           if (ctx) {
@@ -999,7 +1006,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         registerPageRef(pageNumber, el);
       }}
       data-pdf-page={pageNumber}
-      style={{ width: dimensions.width, height: dimensions.height }}
+      style={{ width: displayWidth, height: displayHeight }}
       onPointerDown={handlePagePointerDown}
       onPointerMove={handlePagePointerMove}
       onPointerUp={handlePagePointerUp}
@@ -1012,7 +1019,11 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
       }`}
     >
       {/* Rendered PDF Canvas */}
-      <canvas ref={canvasRef} className="block rounded-[8px] pointer-events-none" />
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        className="block w-full h-full rounded-[8px] pointer-events-none"
+      />
 
       {/* Selectable Text Layer (official PDF.js TextLayer, active in Leggi mode) */}
       <div
@@ -1035,6 +1046,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                 <button
                   key={`${hl.id}-r-${rIdx}`}
                   type="button"
+                  tabIndex={toolMode === 'read' && rIdx === 0 ? 0 : -1}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -1199,14 +1211,15 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                           onClick={() => onUpdateStickyNote(note.id, { color: c })}
                           style={{ backgroundColor: COLOR_STYLES[c].swatch }}
                           aria-label={`Colore nota ${COLOR_STYLES[c].label}`}
-                          className={`w-4 h-4 rounded-full cursor-pointer border ${
-                            note.color === c ? 'border-[#141414] scale-110' : 'border-black/15'
+                          aria-pressed={note.color === c}
+                          className={`w-6 h-6 rounded-full cursor-pointer border ${
+                            note.color === c ? 'border-[#141414] scale-105' : 'border-black/15'
                           }`}
                         />
                       ))}
                     </div>
                     <div className="flex items-center gap-1">
-                      <span className="text-[10.5px] text-[#5c6663]">
+                      <span className="text-[12px] text-[#5c6663]">
                         {formatNoteTime(note.updatedAt)}
                       </span>
                       <button
@@ -1215,7 +1228,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                           onSelectNote(null);
                           onStartEditNote(null);
                         }}
-                        className="w-5 h-5 rounded-full flex items-center justify-center text-[#5c6663] hover:bg-black/10 cursor-pointer"
+                        className="w-6 h-6 rounded-full flex items-center justify-center text-[#5c6663] hover:bg-black/10 cursor-pointer"
                         aria-label="Chiudi nota"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -1231,6 +1244,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                         rows={4}
                         autoFocus
                         placeholder="Scrivi qui la tua nota sul passaggio…"
+                        aria-label="Testo della nota sticky"
                         onKeyDown={(e) => {
                           if (e.key === 'Escape') {
                             e.stopPropagation();
@@ -1245,7 +1259,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                             onStartEditNote(null);
                           }
                         }}
-                        className="w-full rounded-[10px] bg-white/85 border border-black/15 px-2.5 py-2 text-[13px] leading-relaxed text-[#141414] focus:outline-none focus:border-[#0f6b52] resize-y"
+                        className="w-full rounded-[10px] bg-white/85 border border-[#8a9490] px-2.5 py-2 text-[13px] leading-relaxed text-[#141414] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f6b52] focus:border-[#0f6b52] resize-y"
                       />
                       <div className="flex items-center justify-between gap-2">
                         <button
@@ -1376,6 +1390,91 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
   const [toolMode, setToolMode] = useState<PdfToolMode>('read');
   const [activeColor, setActiveColor] = useState<PdfHighlightColor>('yellow');
   const [scale, setScale] = useState<number>(1.05);
+  const pendingZoomAnchorRef = useRef<{
+    pageNum: number;
+    relX: number;
+    relY: number;
+    viewportOffsetX: number;
+    viewportOffsetY: number;
+  } | null>(null);
+
+  const captureZoomAnchor = useCallback((anchorClientX?: number, anchorClientY?: number) => {
+    const container = scrollAreaRef.current;
+    if (!container) return;
+    const containerRect = container.getBoundingClientRect();
+    const targetClientX = anchorClientX ?? containerRect.left + containerRect.width / 2;
+    const targetClientY = anchorClientY ?? containerRect.top + containerRect.height / 2;
+
+    let bestPage = 1;
+    let bestDist = Infinity;
+    let bestRect: DOMRect | null = null;
+
+    for (const [pKey, pageEl] of Object.entries(pageRefs.current)) {
+      if (!pageEl) continue;
+      const pNum = Number(pKey);
+      const r = pageEl.getBoundingClientRect();
+      if (targetClientY >= r.top && targetClientY <= r.bottom) {
+        bestPage = pNum;
+        bestRect = r;
+        bestDist = 0;
+        break;
+      }
+      const dist =
+        targetClientY < r.top ? r.top - targetClientY : targetClientY - r.bottom;
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestPage = pNum;
+        bestRect = r;
+      }
+    }
+
+    if (!bestRect) return;
+    pendingZoomAnchorRef.current = {
+      pageNum: bestPage,
+      relX: (targetClientX - bestRect.left) / Math.max(1, bestRect.width),
+      relY: (targetClientY - bestRect.top) / Math.max(1, bestRect.height),
+      viewportOffsetX: targetClientX - containerRect.left,
+      viewportOffsetY: targetClientY - containerRect.top,
+    };
+  }, []);
+
+  const applyZoomDelta = useCallback(
+    (delta: number, anchorClientX?: number, anchorClientY?: number) => {
+      setScale((prev) => {
+        const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((prev + delta).toFixed(2))));
+        if (next === prev) return prev;
+        if (!pendingZoomAnchorRef.current) {
+          captureZoomAnchor(anchorClientX, anchorClientY);
+        }
+        return next;
+      });
+    },
+    [captureZoomAnchor]
+  );
+
+  // Restore exact reading point synchronously after zoom resize (before paint — zero page jump!)
+  useLayoutEffect(() => {
+    const anchor = pendingZoomAnchorRef.current;
+    if (!anchor) return;
+    pendingZoomAnchorRef.current = null;
+
+    const container = scrollAreaRef.current;
+    const pageEl = pageRefs.current[anchor.pageNum];
+    if (!container || !pageEl) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const newPageRect = pageEl.getBoundingClientRect();
+    const pageLeftInScroll = newPageRect.left - containerRect.left + container.scrollLeft;
+    const pageTopInScroll = newPageRect.top - containerRect.top + container.scrollTop;
+
+    const nextScrollLeft =
+      pageLeftInScroll + anchor.relX * newPageRect.width - anchor.viewportOffsetX;
+    const nextScrollTop =
+      pageTopInScroll + anchor.relY * newPageRect.height - anchor.viewportOffsetY;
+
+    container.scrollLeft = Math.max(0, nextScrollLeft);
+    container.scrollTop = Math.max(0, nextScrollTop);
+  }, [scale]);
   const [openNoteId, setOpenNoteId] = useState<string | null>(null);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [selectedHighlightId, setSelectedHighlightId] = useState<string | null>(null);
@@ -1564,16 +1663,43 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
             : -0.1
           : Math.sign(-e.deltaY) * Math.max(0.03, Math.min(0.1, absDelta * 0.006));
 
-      setScale((prev) =>
-        Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number((prev + step).toFixed(2))))
-      );
+      applyZoomDelta(step, e.clientX, e.clientY);
     };
 
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => {
       el.removeEventListener('wheel', handleWheel);
     };
-  }, [isPdf]);
+  }, [applyZoomDelta, isPdf]);
+
+  // Dismiss open popovers, sticky notes, selection bar and AI spotlight with Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (pendingSelection) {
+        setPendingSelection(null);
+      } else if (annotationsMenuOpen) {
+        setAnnotationsMenuOpen(false);
+      } else if (openNoteId || editingNoteId) {
+        setOpenNoteId(null);
+        setEditingNoteId(null);
+      } else if (selectedHighlightId) {
+        setSelectedHighlightId(null);
+      } else if (spotlight && onClearSpotlight) {
+        onClearSpotlight();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    pendingSelection,
+    annotationsMenuOpen,
+    openNoteId,
+    editingNoteId,
+    selectedHighlightId,
+    spotlight,
+    onClearSpotlight,
+  ]);
 
   // Capture native text selection in Leggi mode
   const handleMouseUpOnViewer = () => {
@@ -1732,6 +1858,7 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
                   : 'text-[#55605c] hover:text-[#141414]'
               }`}
               title="Leggi e seleziona testo"
+              aria-pressed={toolMode === 'read'}
             >
               <MousePointer className="w-3.5 h-3.5" />
               <span>Leggi</span>
@@ -1757,6 +1884,7 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
                   : 'text-[#55605c] hover:text-[#141414]'
               }`}
               title="Trascina sul documento per evidenziare a mano"
+              aria-pressed={toolMode === 'highlight'}
             >
               <Highlighter className="w-3.5 h-3.5" />
               <span>Evidenzia</span>
@@ -1774,6 +1902,7 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
                   : 'text-[#55605c] hover:text-[#141414]'
               }`}
               title="Clicca un punto qualsiasi del PDF per inserire una nota sticky"
+              aria-pressed={toolMode === 'sticky'}
             >
               <StickyNote className="w-3.5 h-3.5" />
               <span>Nota sticky</span>
@@ -1790,9 +1919,10 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
                 style={{ backgroundColor: COLOR_STYLES[c].swatch }}
                 title={COLOR_STYLES[c].label}
                 aria-label={`Colore ${COLOR_STYLES[c].label}`}
-                className={`w-5 h-5 rounded-full cursor-pointer transition-transform border ${
+                aria-pressed={activeColor === c}
+                className={`w-6 h-6 rounded-full cursor-pointer transition-transform border ${
                   activeColor === c
-                    ? 'border-[#141414] scale-115 ring-2 ring-[#0f6b52]/25'
+                    ? 'border-[#141414] scale-110 ring-2 ring-[#0f6b52]/25'
                     : 'border-black/15 hover:scale-105'
                 }`}
               />
@@ -1805,7 +1935,7 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
           <div className="inline-flex items-center bg-[#f2f5f4] rounded-full p-0.5">
             <button
               type="button"
-              onClick={() => setScale((s) => Math.max(MIN_ZOOM, Number((s - 0.15).toFixed(2))))}
+              onClick={() => applyZoomDelta(-0.15)}
               className="w-6 h-6 rounded-full flex items-center justify-center text-[#4a524f] hover:bg-white cursor-pointer"
               title="Riduci zoom (Ctrl / Win + rotella)"
               aria-label="Riduci zoom"
@@ -1817,7 +1947,7 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
             </span>
             <button
               type="button"
-              onClick={() => setScale((s) => Math.min(MAX_ZOOM, Number((s + 0.15).toFixed(2))))}
+              onClick={() => applyZoomDelta(0.15)}
               className="w-6 h-6 rounded-full flex items-center justify-center text-[#4a524f] hover:bg-white cursor-pointer"
               title="Aumenta zoom (Ctrl / Win + rotella)"
               aria-label="Aumenta zoom"
@@ -1943,6 +2073,8 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
       {spotlight && spotlight.quotes.length > 0 && (
         <div
           data-spotlight-banner
+          role="status"
+          aria-live="polite"
           className="px-3.5 py-1.5 bg-[#f5f3ff] border-b border-[#ddd6fe] text-[#5b21b6] text-[12px] flex items-center justify-between gap-2 shrink-0"
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -1952,7 +2084,7 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
               {spotlight.quotes.slice(0, 2).map((q) => `«${q}»`).join(' · ')}
             </span>
             {totalSpotlightMatches > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-[#ede9fe] text-[#5b21b6] text-[10.5px] font-bold shrink-0">
+              <span className="px-2 py-0.5 rounded-full bg-[#ede9fe] text-[#5b21b6] text-[12px] font-bold shrink-0">
                 {totalSpotlightMatches} {totalSpotlightMatches === 1 ? 'punto' : 'punti'}
               </span>
             )}
@@ -1972,6 +2104,8 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
       {/* Multi-Page Scrollable PDF Canvas */}
       <div
         ref={scrollAreaRef}
+        data-pdf-scroll-area
+        style={{ overflowAnchor: 'none' }}
         onMouseUp={handleMouseUpOnViewer}
         onClick={() => {
           setSelectedHighlightId(null);
@@ -1983,8 +2117,12 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
         className="flex-1 min-h-0 overflow-auto prompt-textarea-scroll p-4 space-y-5"
       >
         {isLoading ? (
-          <div className="h-full min-h-[260px] flex flex-col items-center justify-center gap-2.5 text-[#55605c]">
-            <Loader2 className="w-6 h-6 animate-spin text-[#0f6b52]" />
+          <div
+            role="status"
+            aria-live="polite"
+            className="h-full min-h-[260px] flex flex-col items-center justify-center gap-2.5 text-[#55605c]"
+          >
+            <Loader2 className="w-6 h-6 animate-spin text-[#0f6b52]" aria-hidden="true" />
             <p className="text-[13.5px] font-medium">Caricamento PDF in corso…</p>
           </div>
         ) : loadError ? (
@@ -2090,13 +2228,14 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
                   onClick={() => handleSaveTextSelection(c)}
                   style={{ backgroundColor: COLOR_STYLES[c].swatch }}
                   title={`Evidenzia in ${COLOR_STYLES[c].label.toLowerCase()}`}
-                  className="w-5 h-5 rounded-full cursor-pointer hover:scale-115 transition-transform border border-white/40"
+                  aria-label={`Evidenzia in ${COLOR_STYLES[c].label}`}
+                  className="w-6 h-6 rounded-full cursor-pointer hover:scale-110 transition-transform border border-white/40"
                 />
               ))}
               <button
                 type="button"
                 onClick={() => setPendingSelection(null)}
-                className="w-5 h-5 rounded-full flex items-center justify-center text-white/70 hover:text-white cursor-pointer"
+                className="w-6 h-6 rounded-full flex items-center justify-center text-white/70 hover:text-white cursor-pointer"
                 aria-label="Chiudi"
               >
                 <X className="w-3.5 h-3.5" />

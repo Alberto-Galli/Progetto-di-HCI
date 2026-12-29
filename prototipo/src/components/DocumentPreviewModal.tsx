@@ -226,6 +226,9 @@ export const DocumentPreviewModal: React.FC = () => {
       onClick={handleClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="doc-preview-title"
         className="w-full max-w-[760px] max-h-[88vh] bg-white border border-[#e5eae8] rounded-[24px] shadow-[0px_24px_72px_0px_rgba(0,0,0,0.16)] overflow-hidden animate-modal-in flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
@@ -234,9 +237,9 @@ export const DocumentPreviewModal: React.FC = () => {
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <DocumentTypeIcon doc={doc} size="md" />
             <div className="min-w-0">
-              <h3 className="text-[17px] font-semibold text-[#181c1a] truncate leading-snug" title={doc.name}>
+              <h2 id="doc-preview-title" className="text-[17px] font-semibold text-[#181c1a] truncate leading-snug" title={doc.name}>
                 {doc.name}
-              </h3>
+              </h2>
               <p className="text-[12.5px] text-[#68726e] truncate">
                 {doc.format} · {doc.size}
                 {typeof doc.pageCount === 'number' && doc.pageCount > 0
@@ -290,11 +293,12 @@ export const DocumentPreviewModal: React.FC = () => {
                   onClick={() => toggleFavoriteDocument(doc.id)}
                   className={`w-8.5 h-8.5 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                     doc.isFavorite
-                      ? 'text-[#d98a00] bg-[#fff7dc]'
+                      ? 'text-[#9a5f00] bg-[#fff7dc]'
                       : 'text-[#68726e] hover:bg-[#f2f5f3]'
                   }`}
                   title={doc.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
                   aria-label={doc.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+                  aria-pressed={Boolean(doc.isFavorite)}
                 >
                   <Star className={`w-4 h-4 ${doc.isFavorite ? 'fill-current' : ''}`} />
                 </button>
@@ -310,15 +314,20 @@ export const DocumentPreviewModal: React.FC = () => {
                     }`}
                     title="Altre opzioni"
                     aria-label="Altre opzioni"
+                    aria-haspopup="menu"
                     aria-expanded={moreMenuOpen}
                   >
                     <MoreVertical className="w-4 h-4" />
                   </button>
 
                   {moreMenuOpen && (
-                    <div className="absolute right-0 top-10 z-40 w-[172px] bg-white rounded-[14px] border border-[#e3e8e6] shadow-[0_12px_32px_rgba(0,0,0,0.12)] p-1.5 space-y-0.5 animate-modal-in">
+                    <div
+                      role="menu"
+                      className="absolute right-0 top-10 z-40 w-[172px] bg-white rounded-[14px] border border-[#e3e8e6] shadow-[0_12px_32px_rgba(0,0,0,0.12)] p-1.5 space-y-0.5 animate-modal-in"
+                    >
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => {
                           setMoreMenuOpen(false);
                           openShareModal([doc.id]);
@@ -330,6 +339,7 @@ export const DocumentPreviewModal: React.FC = () => {
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         onClick={() => {
                           setMoreMenuOpen(false);
                           triggerPrintDocument(doc.id);
@@ -408,7 +418,7 @@ export const DocumentPreviewModal: React.FC = () => {
                     value={draftName}
                     onChange={(e) => setDraftName(e.target.value)}
                     placeholder="Titolo del documento"
-                    className="w-full h-10 px-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[14px] text-[#141414]"
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#8a9490] focus:bg-white focus:border-[#0f6b52] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f6b52] text-[14px] text-[#141414]"
                   />
                 </div>
 
@@ -425,7 +435,7 @@ export const DocumentPreviewModal: React.FC = () => {
                     value={draftCategory}
                     onChange={(e) => setDraftCategory(e.target.value)}
                     placeholder="Es. Contratto di locazione, Bolletta"
-                    className="w-full h-10 px-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[14px] text-[#141414]"
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#8a9490] focus:bg-white focus:border-[#0f6b52] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f6b52] text-[14px] text-[#141414]"
                   />
                 </div>
 
@@ -442,7 +452,7 @@ export const DocumentPreviewModal: React.FC = () => {
                     value={draftProperty}
                     onChange={(e) => setDraftProperty(e.target.value)}
                     placeholder="Es. Via Antonio Gramsci 114, Milano"
-                    className="w-full h-10 px-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[14px] text-[#141414]"
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#8a9490] focus:bg-white focus:border-[#0f6b52] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f6b52] text-[14px] text-[#141414]"
                   />
                 </div>
 
@@ -459,7 +469,7 @@ export const DocumentPreviewModal: React.FC = () => {
                     value={draftExpirationLabel}
                     onChange={(e) => setDraftExpirationLabel(e.target.value)}
                     placeholder="Es. Scadenza pagamento"
-                    className="w-full h-10 px-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[14px] text-[#141414]"
+                    className="w-full h-10 px-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#8a9490] focus:bg-white focus:border-[#0f6b52] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f6b52] text-[14px] text-[#141414]"
                   />
                 </div>
 
@@ -476,7 +486,7 @@ export const DocumentPreviewModal: React.FC = () => {
                       type="date"
                       value={draftExpirationDate}
                       onChange={(e) => setDraftExpirationDate(e.target.value)}
-                      className="flex-1 h-10 px-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[14px] text-[#141414]"
+                      className="flex-1 h-10 px-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#8a9490] focus:bg-white focus:border-[#0f6b52] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f6b52] text-[14px] text-[#141414]"
                     />
                     {draftExpirationDate && (
                       <button
@@ -503,7 +513,7 @@ export const DocumentPreviewModal: React.FC = () => {
                   rows={4}
                   value={draftSummary}
                   onChange={(e) => setDraftSummary(e.target.value)}
-                  className="w-full p-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[14px] leading-relaxed text-[#141414] resize-y"
+                  className="w-full p-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#8a9490] focus:bg-white focus:border-[#0f6b52] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f6b52] text-[14px] leading-relaxed text-[#141414] resize-y"
                 />
               </div>
 
@@ -519,7 +529,7 @@ export const DocumentPreviewModal: React.FC = () => {
                   rows={2}
                   value={draftHighlightedClause}
                   onChange={(e) => setDraftHighlightedClause(e.target.value)}
-                  className="w-full p-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[14px] leading-relaxed text-[#141414] resize-y"
+                  className="w-full p-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#8a9490] focus:bg-white focus:border-[#0f6b52] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f6b52] text-[14px] leading-relaxed text-[#141414] resize-y"
                 />
               </div>
 
@@ -535,7 +545,7 @@ export const DocumentPreviewModal: React.FC = () => {
                   rows={10}
                   value={draftExtractedText}
                   onChange={(e) => setDraftExtractedText(e.target.value)}
-                  className="w-full p-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#dce3e0] focus:bg-white focus:border-[#0f6b52] focus:outline-none text-[13px] leading-relaxed font-mono text-[#1f1f1f] resize-y"
+                  className="w-full p-3.5 rounded-[12px] bg-[#f7f9f8] border border-[#8a9490] focus:bg-white focus:border-[#0f6b52] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f6b52] text-[13px] leading-relaxed font-mono text-[#1f1f1f] resize-y"
                 />
               </div>
             </form>
@@ -568,7 +578,7 @@ export const DocumentPreviewModal: React.FC = () => {
                   </span>
                 )}
                 {(archivedLabel || doc.updatedAt) && (
-                  <span className="inline-flex items-center gap-1.5 text-[#75807b]">
+                  <span className="inline-flex items-center gap-1.5 text-[#5a6560]">
                     <Clock className="w-3.5 h-3.5 shrink-0" />
                     <span>Archiviato il {archivedLabel || doc.updatedAt}</span>
                   </span>
@@ -701,12 +711,17 @@ export const DocumentPreviewModal: React.FC = () => {
                                   isError ? 'Critico' : isWarning ? 'Attenzione' : 'Nota'
                                 }
                               />
-                              <span className="flex-1 min-w-0">{issue.message}</span>
+                              <span className="flex-1 min-w-0">
+                                <strong className="font-semibold text-[12px] mr-1.5 text-[#37413d]">
+                                  {isError ? 'Critico:' : isWarning ? 'Attenzione:' : 'Nota:'}
+                                </strong>
+                                {issue.message}
+                              </span>
                               {typeof issue.page === 'number' && (
                                 <button
                                   type="button"
                                   onClick={() => openDocumentInNewTab(doc.id)}
-                                  className="px-2.5 py-0.5 rounded-full bg-white hover:bg-[#edf5f1] border border-[#dbe4df] text-[11.5px] font-medium text-[#3b4742] hover:text-[#0f6b52] transition-colors shrink-0 cursor-pointer"
+                                  className="min-h-[24px] px-2.5 py-1 rounded-full bg-white hover:bg-[#edf5f1] border border-[#dbe4df] text-[12px] font-medium text-[#3b4742] hover:text-[#0f6b52] transition-colors shrink-0 cursor-pointer"
                                   title={`Apri pagina ${issue.page} nel documento completo`}
                                 >
                                   Pag. {issue.page}

@@ -1117,6 +1117,18 @@ export async function analyzeUploadedFile(file: File): Promise<AnalyzedFileMetad
   }
 
   // 1. Try Vercel Serverless Function /api/analyze-document first (production-safe)
+  // 0. Short-circuit immediately when offline
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (hasLocalText) {
+      return buildLocalExtractedFallback(
+        'Modalità offline: testo e tabelle estratti localmente dal browser.'
+      );
+    }
+    return buildUnreadableFallback(
+      'Sei offline: impossibile eseguire l’analisi AI su un file senza testo selezionabile. Riprova quando torni online.'
+    );
+  }
+
   try {
     const controller = new AbortController();
     const abortTimer = window.setTimeout(() => controller.abort(), ANALYSIS_TIMEOUT_MS);

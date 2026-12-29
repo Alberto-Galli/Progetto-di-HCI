@@ -5,21 +5,35 @@ function escapeHtml(text: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isSafePrintUrl(url?: string): url is string {
+  if (!url) return false;
+  const trimmed = url.trim();
+  return (
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('/documents/') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://')
+  );
 }
 
 /**
  * Triggers a real browser print dialog for either:
- * - A real local uploaded file (PDF/image/TXT via fileUrl) in a hidden iframe
- * - A mock document rendered into a clean, print-ready HTML layout in a hidden iframe
+ * - A real local uploaded file (PDF/image/TXT via validated fileUrl) in a hidden iframe
+ * - A mock document rendered into a clean, print-ready HTML layout in a sandboxed iframe
  */
 export function printDocumentItem(
   doc: DocumentItem,
   folderName: string,
   assignedTags: TagItem[]
 ): void {
+  const safeFileUrl = isSafePrintUrl(doc.fileUrl) ? doc.fileUrl.trim() : undefined;
+
   // Real local PDF -> load directly into hidden iframe and invoke print
-  if (doc.fileUrl && (doc.format === 'PDF' || doc.mimeType === 'application/pdf')) {
+  if (safeFileUrl && (doc.format === 'PDF' || doc.mimeType === 'application/pdf')) {
     const iframe = document.createElement('iframe');
     iframe.style.position = 'fixed';
     iframe.style.right = '0';
@@ -27,13 +41,13 @@ export function printDocumentItem(
     iframe.style.width = '0';
     iframe.style.height = '0';
     iframe.style.border = '0';
-    iframe.src = doc.fileUrl;
+    iframe.src = safeFileUrl;
     iframe.onload = () => {
       try {
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
       } catch {
-        window.open(doc.fileUrl, '_blank');
+        window.open(safeFileUrl, '_blank', 'noopener,noreferrer');
       }
       window.setTimeout(() => iframe.remove(), 30000);
     };
@@ -42,7 +56,7 @@ export function printDocumentItem(
   }
 
   const isLocalImage =
-    Boolean(doc.fileUrl) &&
+    Boolean(safeFileUrl) &&
     (doc.format === 'PNG' ||
       doc.format === 'JPEG' ||
       doc.format === 'WEBP' ||
@@ -56,13 +70,14 @@ export function printDocumentItem(
               `<span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:${escapeHtml(t.color)}20;color:${escapeHtml(t.color)};border:1px solid ${escapeHtml(t.color)}44;margin-right:6px;">${escapeHtml(t.name)}</span>`
           )
           .join('')
-      : '<span style="color:#888;font-size:12px;">Nessun tag</span>';
+      : '<span style="color:#666;font-size:12px;">Nessun tag</span>';
 
-  const bodyContent = isLocalImage
-    ? `<div style="margin-top:20px;text-align:center;"><img src="${doc.fileUrl}" style="max-width:100%;max-height:700px;border-radius:8px;border:1px solid #e5e5e5;" /></div>`
-    : `<div style="margin-top:20px;line-height:1.7;font-size:15px;white-space:pre-wrap;color:#222;">${escapeHtml(
-        doc.extractedText || doc.summary || doc.excerptBody
-      )}</div>`;
+  const bodyContent =
+    isLocalImage && safeFileUrl
+      ? `<div style="margin-top:20px;text-align:center;"><img src="${escapeHtml(safeFileUrl)}" alt="${escapeHtml(doc.name)}" style="max-width:100%;max-height:700px;border-radius:8px;border:1px solid #e5e5e5;" /></div>`
+      : `<div style="margin-top:20px;line-height:1.7;font-size:15px;white-space:pre-wrap;color:#222;">${escapeHtml(
+          doc.extractedText || doc.summary || doc.excerptBody
+        )}</div>`;
 
   const highlightHtml = doc.highlightedClause
     ? `<div style="margin-top:20px;padding:14px 16px;background:#fff8dc;border-left:4px solid #e0a800;border-radius:0 8px 8px 0;">
@@ -87,7 +102,7 @@ export function printDocumentItem(
   </head>
   <body>
     <div class="header">
-      <div class="brand">HomeDoc · Scheda Documento</div>
+      <div class="brand">Housedoc · Scheda Documento</div>
       <h1>${escapeHtml(doc.excerptTitle || doc.name)}</h1>
       <div style="font-size:13px;color:#616161;">${escapeHtml(doc.name)} · ${escapeHtml(doc.format)} · ${escapeHtml(doc.size)}</div>
     </div>
@@ -109,24 +124,31 @@ export function printDocumentItem(
   iframe.style.width = '0';
   iframe.style.height = '0';
   iframe.style.border = '0';
-  document.body.appendChild(iframe);
+  iframe.setAttribute('sandbox', 'allow-modals allow-same-origin');
 
-  const docObj = iframe.contentDocument ?? iframe.contentWindow?.document;
-  if (!docObj) {
-    iframe.remove();
-    return;
-  }
-
-  docObj.open();
-  docObj.write(html);
-  docObj.close();
-
-  window.setTimeout(() => {
+  let printTriggered = false;
+  const runPrint = () => {
+    if (printTriggered) return;
+    printTriggered = true;
     try {
       iframe.contentWindow?.focus();
       iframe.contentWindow?.print();
     } finally {
       window.setTimeout(() => iframe.remove(), 30000);
     }
-  }, 250);
+  };
+
+  iframe.onload = () => {
+    const img = iframe.contentDocument?.querySelector('img');
+    if (img && !img.complete) {
+      img.addEventListener('load', runPrint, { once: true });
+      img.addEventListener('error', runPrint, { once: true });
+      window.setTimeout(runPrint, 2500);
+      return;
+    }
+    window.setTimeout(runPrint, 100);
+  };
+
+  iframe.srcdoc = html;
+  document.body.appendChild(iframe);
 }

@@ -1,14 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { UploadCloud } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 
 /**
- * Window-level Drag & Drop overlay so dragging any file from the desktop over
- * any screen on localhost shows a clean drop target and prevents the browser
- * from opening the PDF/image fullscreen.
+ * Window-level Drag & Drop overlay so dragging one or more files from the desktop over
+ * any screen shows a clean drop target and prevents the browser from opening them fullscreen.
  */
 export const GlobalDropOverlay: React.FC = () => {
-  const { addUploadedDocument } = useAppState();
+  const { addUploadedDocument, activeFolderId } = useAppState();
+  const location = useLocation();
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const dragCounterRef = useRef(0);
 
@@ -53,10 +54,16 @@ export const GlobalDropOverlay: React.FC = () => {
       dragCounterRef.current = 0;
       setIsDraggingFile(false);
 
-      const file = e.dataTransfer?.files?.[0];
-      if (file) {
-        void addUploadedDocument(file, { openPreview: true });
-      }
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (files.length === 0) return;
+
+      const targetFolderId = location.pathname.startsWith('/archive') ? activeFolderId : null;
+      const openPreview = files.length === 1;
+      void (async () => {
+        for (const file of files) {
+          await addUploadedDocument(file, { folderId: targetFolderId, openPreview });
+        }
+      })();
     };
 
     window.addEventListener('dragenter', handleDragEnter);
@@ -70,7 +77,7 @@ export const GlobalDropOverlay: React.FC = () => {
       window.removeEventListener('dragleave', handleDragLeave);
       window.removeEventListener('drop', handleDrop);
     };
-  }, [addUploadedDocument]);
+  }, [activeFolderId, addUploadedDocument, location.pathname]);
 
   if (!isDraggingFile) return null;
 
@@ -81,7 +88,7 @@ export const GlobalDropOverlay: React.FC = () => {
           <UploadCloud className="w-8 h-8" />
         </div>
         <h2 className="text-[24px] font-semibold text-[#141414]">
-          Rilascia il file qui per caricare il documento
+          Rilascia i file qui per caricarli
         </h2>
         <p className="text-[15px] text-[#616161]">
           PDF, immagini (.png, .jpg, .jpeg, .webp) o file di testo (.txt)

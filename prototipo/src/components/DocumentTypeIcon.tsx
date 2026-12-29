@@ -73,7 +73,6 @@ export const DocumentTypeIcon: React.FC<DocumentTypeIconProps> = ({ doc, size = 
     return (
       <div
         className={`${boxClass} bg-[#edf7f2] border border-[#cde8dc] flex items-center justify-center shrink-0`}
-        title="Contratto / Documento legale"
       >
         {/* Paper sheet with official seal/stamp */}
         <svg
@@ -119,7 +118,6 @@ export const DocumentTypeIcon: React.FC<DocumentTypeIconProps> = ({ doc, size = 
     return (
       <div
         className={`${boxClass} bg-[#eef4ff] border border-[#d2e2ff] flex items-center justify-center shrink-0`}
-        title="Documento d'identità"
       >
         {/* Stylized ID Card */}
         <svg
@@ -162,7 +160,6 @@ export const DocumentTypeIcon: React.FC<DocumentTypeIconProps> = ({ doc, size = 
   return (
     <div
       className={`${boxClass} bg-[#f2f6fc] border border-[#d9e5f5] flex items-center justify-center shrink-0`}
-      title="Documento generico"
     >
       {/* Google Docs style paper sheet with horizontal lines */}
       <svg

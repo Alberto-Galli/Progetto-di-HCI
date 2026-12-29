@@ -4,6 +4,8 @@ import {
   formatRecurrenceLabel,
   formatTimeRange24,
   getDefaultEndTime,
+  isValidIsoDate,
+  isValidTime24,
   timeToMinutes,
 } from './calendarUtils';
 import type {
@@ -19,6 +21,7 @@ import type {
   FolderItem,
   NewEventInput,
   PendingCalendarProposal,
+  PendingSourceProposal,
   ToolExecutionResult,
 } from '../types/app';
 
@@ -61,6 +64,7 @@ export interface AgentToolActionBridge {
   updateCalendarEvent: (eventId: string, updates: NewEventInput) => void;
   deleteCalendarEvent: (eventId: string) => void;
   addSourcesToChat: (docIds: string[]) => DocumentItem[];
+  addFolderSourcesToChat: (folderIds: string[]) => FolderItem[];
   persistNow: () => void;
 }
 
@@ -467,23 +471,38 @@ export function createAgentTools(
           return failResult(`Nessun documento trovato per "${query}".`);
         }
 
+        const restrictedIds = Array.isArray(args._restrictToActiveSourceIds)
+          ? new Set((args._restrictToActiveSourceIds as unknown[]).map(String))
+          : null;
+
         return okResult(
           `Trovati ${matched.length} documenti corrispondenti a "${query || 'tutti'}".`,
           {
             count: matched.length,
-            documents: matched.map((d) => ({
-              id: d.id,
-              name: d.name,
-              folderId: d.folderId,
-              folderName: d.folderId
-                ? state.folders.find((f) => f.id === d.folderId)?.name ?? 'Archivio'
-                : 'Archivio',
-              category: d.category ?? d.property,
-              iconType: d.iconType ?? 'generic',
-              expirationDate: d.expirationDate ?? d.expiryDate ?? null,
-              isFavorite: d.isFavorite,
-              overview: d.summary || d.excerptBody,
-            })),
+            documents: matched.map((d) => {
+              const inActiveSources = restrictedIds ? restrictedIds.has(d.id) : true;
+              return {
+                id: d.id,
+                name: d.name,
+                folderId: d.folderId,
+                folderName: d.folderId
+                  ? state.folders.find((f) => f.id === d.folderId)?.name ?? 'Archivio'
+                  : 'Archivio',
+                category: d.category ?? d.property,
+                property: d.property,
+                iconType: d.iconType ?? 'generic',
+                isFavorite: d.isFavorite,
+                inActiveSources,
+                ...(inActiveSources
+                  ? {
+                      expirationDate: d.expirationDate ?? d.expiryDate ?? null,
+                      overview: d.summary || d.excerptBody,
+                    }
+                  : {
+                      note: 'Non presente nelle Fonti attive: chiedi conferma con add_chat_sources prima di leggerne il contenuto.',
+                    }),
+              };
+            }),
           }
         );
       },
@@ -507,8 +526,30 @@ export function createAgentTools(
         const state = getState();
         const doc = findDocumentByIdOrName(state.documents, args.docId ?? args.documentId);
         if (!doc) return failResult(`Documento "${String(args.docId ?? '')}" non trovato.`);
-        // Automatically attach the consulted Archive document to the active chat Sources panel
-        actions.addSourcesToChat([doc.id]);
+
+        const restrictedIds = Array.isArray(args._restrictToActiveSourceIds)
+          ? new Set((args._restrictToActiveSourceIds as unknown[]).map(String))
+          : null;
+
+        if (restrictedIds && !restrictedIds.has(doc.id)) {
+          const pendingSourceProposal: PendingSourceProposal = {
+            id: `src-prop-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            docIds: [doc.id],
+            docNames: [doc.name],
+            originalPrompt: String(args._originalPrompt ?? ''),
+            reason: `Per consultare «${doc.name}» devo aggiungerlo alle Fonti della chat.`,
+            status: 'pending',
+          };
+          return okResult(
+            `«${doc.name}» non è ancora nelle Fonti attive della chat. Ho preparato una richiesta di conferma per aggiungerlo alle Fonti: chiedi all’utente di confermare prima di rispondere con il contenuto.`,
+            { requiresSourceConfirmation: true, pendingSourceProposal }
+          );
+        }
+
+        // In non-restricted contexts (e.g. Voice), keep automatic attachment
+        if (!restrictedIds) {
+          actions.addSourcesToChat([doc.id]);
+        }
         const folderName = doc.folderId
           ? state.folders.find((f) => f.id === doc.folderId)?.name ?? 'Archivio'
           : 'Archivio';
@@ -993,39 +1034,116 @@ export function createAgentTools(
     {
       name: 'add_chat_sources',
       description:
-        'Aggiunge uno o più documenti dell’Archivio al pannello laterale destro Sources della chat attiva (senza duplicati, risultando già in Archivio). Usalo sia quando l’utente chiede esplicitamente di aggiungerli alle sources sia quando consulti/usi documenti dell’Archivio per rispondere.',
+        'Richiede di aggiungere uno o più documenti e/o intere cartelle dell’Archivio al pannello laterale Fonti della chat attiva. Usalo SEMPRE quando l’utente chiede informazioni su documenti o cartelle dell’Archivio che non sono ancora nelle Fonti attive (o quando chiede esplicitamente di aggiungerli alle Fonti).',
       parameters: {
         type: 'object',
         properties: {
           docIds: {
             type: 'array',
-            description: 'Lista di ID (o nomi) dei documenti dell’Archivio da aggiungere alle Sources della chat.',
+            description: 'Lista opzionale di ID (o nomi) dei documenti dell’Archivio da aggiungere alle Fonti.',
             items: { type: 'string' },
           },
+          folderIds: {
+            type: 'array',
+            description: 'Lista opzionale di ID (o nomi) di intere cartelle dell’Archivio da aggiungere alle Fonti.',
+            items: { type: 'string' },
+          },
+          reason: {
+            type: 'string',
+            description: 'Breve spiegazione per l’utente sul perché servono queste fonti.',
+          },
         },
-        required: ['docIds'],
       },
       sampleArgs: { docIds: ['doc-bolletta-luce'] },
       execute: (args) => {
         const state = getState();
         const docs = resolveDocIdsArray(state.documents, args.docIds);
-        if (docs.length === 0) {
-          return failResult('Nessun documento valido trovato in Archivio da aggiungere alle Sources.');
+        const rawFolders = Array.isArray(args.folderIds)
+          ? args.folderIds
+          : args.folderIds
+            ? [args.folderIds]
+            : [];
+        const foldersResolved: FolderItem[] = [];
+        for (const rf of rawFolders) {
+          const found = findFolderByIdOrName(state.folders, rf);
+          if (found && !foldersResolved.some((x) => x.id === found.id)) {
+            foldersResolved.push(found);
+          }
         }
-        const newlyAdded = actions.addSourcesToChat(docs.map((d) => d.id));
-        if (newlyAdded.length === 0) {
+
+        if (docs.length === 0 && foldersResolved.length === 0) {
+          return failResult('Nessun documento o cartella validi trovati in Archivio da aggiungere alle Fonti.');
+        }
+
+        if (args._proposeOnly === true) {
+          const activeIds = Array.isArray(args._restrictToActiveSourceIds)
+            ? new Set((args._restrictToActiveSourceIds as unknown[]).map(String))
+            : null;
+          const activeFolderIds = Array.isArray(args._activeFolderSourceIds)
+            ? new Set((args._activeFolderSourceIds as unknown[]).map(String))
+            : null;
+
+          const missingDocs = activeIds ? docs.filter((d) => !activeIds.has(d.id)) : docs;
+          const missingFolders = activeFolderIds
+            ? foldersResolved.filter((f) => !activeFolderIds.has(f.id))
+            : foldersResolved;
+
+          if (missingDocs.length === 0 && missingFolders.length === 0) {
+            return okResult(
+              'Tutte le fonti richieste sono già attive nella chat.',
+              { addedDocIds: [], alreadyPresentNames: [...docs.map((d) => d.name), ...foldersResolved.map((f) => f.name)] }
+            );
+          }
+
+          const pendingSourceProposal: PendingSourceProposal = {
+            id: `src-prop-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            docIds: missingDocs.map((d) => d.id),
+            docNames: missingDocs.map((d) => d.name),
+            ...(missingFolders.length > 0
+              ? {
+                  folderIds: missingFolders.map((f) => f.id),
+                  folderNames: missingFolders.map((f) => f.name),
+                }
+              : {}),
+            originalPrompt: String(args._originalPrompt ?? ''),
+            reason: args.reason ? String(args.reason).trim() : undefined,
+            status: 'pending',
+          };
+
+          const labelList = [
+            ...missingFolders.map((f) => `cartella "${f.name}"`),
+            ...missingDocs.map((d) => `"${d.name}"`),
+          ].join(', ');
+
           return okResult(
-            docs.length === 1
-              ? `"${docs[0].name}" è già presente nelle Sources della chat (nessun duplicato aggiunto).`
-              : 'Tutti i documenti indicati sono già presenti nelle Sources della chat.',
-            { addedDocIds: [], alreadyPresentNames: docs.map((d) => d.name) }
+            `Richiesta di conferma pronta per aggiungere alle Fonti: ${labelList}. In attesa di conferma dell’utente.`,
+            { pendingSourceProposal }
           );
         }
+
+        const newlyAddedDocs = docs.length > 0 ? actions.addSourcesToChat(docs.map((d) => d.id)) : [];
+        const newlyAddedFolders =
+          foldersResolved.length > 0
+            ? actions.addFolderSourcesToChat(foldersResolved.map((f) => f.id))
+            : [];
+
+        if (newlyAddedDocs.length === 0 && newlyAddedFolders.length === 0) {
+          return okResult(
+            'Tutti gli elementi indicati sono già presenti nelle Fonti della chat.',
+            { addedDocIds: [], addedFolderIds: [] }
+          );
+        }
+
+        const addedLabels = [
+          ...newlyAddedFolders.map((f) => `cartella "${f.name}"`),
+          ...newlyAddedDocs.map((d) => `"${d.name}"`),
+        ];
         return okResult(
-          newlyAdded.length === 1
-            ? `"${newlyAdded[0].name}" aggiunto alle Sources della chat.`
-            : `${newlyAdded.length} documenti aggiunti alle Sources della chat: ${newlyAdded.map((d) => d.name).join(', ')}.`,
-          { addedDocIds: newlyAdded.map((d) => d.id), addedNames: newlyAdded.map((d) => d.name) }
+          `Aggiunto alle Fonti della chat: ${addedLabels.join(', ')}.`,
+          {
+            addedDocIds: newlyAddedDocs.map((d) => d.id),
+            addedFolderIds: newlyAddedFolders.map((f) => f.id),
+          }
         );
       },
     },
@@ -1168,7 +1286,7 @@ export function createAgentTools(
       },
       sampleArgs: {
         title: 'Controllo caldaia annuale',
-        date: '2027-12-04',
+        date: '2027-10-31',
         startTime: '10:00',
         endTime: '11:00',
       },
@@ -1178,8 +1296,8 @@ export function createAgentTools(
         if (!title) {
           return failResult('Manca il titolo dell’evento. Chiedi all’utente il titolo prima di crearlo.');
         }
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-          return failResult('Manca una data valida (YYYY-MM-DD). Chiedi all’utente la data prima di creare l’evento.');
+        if (!isValidIsoDate(date)) {
+          return failResult('Manca una data valida (YYYY-MM-DD esistente nel calendario). Chiedi all’utente la data prima di creare l’evento.');
         }
 
         const startTime = args.startTime ? String(args.startTime).trim() : undefined;
@@ -1189,9 +1307,15 @@ export function createAgentTools(
             'Manca l’orario dell’evento (startTime in HH:MM, oppure conferma che sia tutto il giorno). Chiedi all’utente a che ora fissarlo.'
           );
         }
+        if (startTime && !isValidTime24(startTime)) {
+          return failResult(`L’orario di inizio "${startTime}" non è valido (usa formato HH:MM, 00:00–23:59).`);
+        }
 
         const isAllDay = explicitAllDay && !startTime;
         const rawEndTime = args.endTime ? String(args.endTime).trim() : undefined;
+        if (rawEndTime && !isValidTime24(rawEndTime)) {
+          return failResult(`L’orario di fine "${rawEndTime}" non è valido (usa formato HH:MM, 00:00–23:59).`);
+        }
         const endTime =
           !isAllDay && startTime ? rawEndTime || getDefaultEndTime(startTime) : undefined;
         if (!isAllDay && startTime && endTime && timeToMinutes(endTime) <= timeToMinutes(startTime)) {
@@ -1209,7 +1333,7 @@ export function createAgentTools(
           freq && ['weekly', 'monthly', 'yearly'].includes(freq)
             ? {
                 frequency: freq,
-                ...(rawRec?.until && /^\d{4}-\d{2}-\d{2}$/.test(String(rawRec.until))
+                ...(rawRec?.until && isValidIsoDate(String(rawRec.until))
                   ? { until: String(rawRec.until) }
                   : {}),
                 ...(typeof rawRec?.count === 'number' && rawRec.count >= 2
@@ -1327,18 +1451,23 @@ export function createAgentTools(
 
         const nextTitle = nested.title ? String(nested.title).trim() : existing.title;
         const nextDate = nested.date ? String(nested.date).trim() : existing.date;
+        if (!isValidIsoDate(nextDate)) {
+          return failResult(`La data "${nextDate}" non è valida (usa una data YYYY-MM-DD esistente nel calendario).`);
+        }
+        const explicitStart =
+          'startTime' in nested && nested.startTime ? String(nested.startTime).trim() : undefined;
+        if (explicitStart && !isValidTime24(explicitStart)) {
+          return failResult(`L’orario di inizio "${explicitStart}" non è valido (usa formato HH:MM, 00:00–23:59).`);
+        }
+        const explicitEnd =
+          'endTime' in nested && nested.endTime ? String(nested.endTime).trim() : undefined;
+        if (explicitEnd && !isValidTime24(explicitEnd)) {
+          return failResult(`L’orario di fine "${explicitEnd}" non è valido (usa formato HH:MM, 00:00–23:59).`);
+        }
         const nextStart =
-          'startTime' in nested
-            ? nested.startTime
-              ? String(nested.startTime).trim()
-              : undefined
-            : existing.startTime;
+          'startTime' in nested ? explicitStart : existing.startTime;
         const rawNextEnd =
-          'endTime' in nested
-            ? nested.endTime
-              ? String(nested.endTime).trim()
-              : undefined
-            : existing.endTime;
+          'endTime' in nested ? explicitEnd : existing.endTime;
         const nextEnd =
           nextStart && !rawNextEnd ? getDefaultEndTime(nextStart) : rawNextEnd;
 

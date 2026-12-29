@@ -1063,26 +1063,9 @@ export const INITIAL_CHAT_THREADS: Record<ChatFlowId, ChatMessage[]> = {
 };
 
 export const INITIAL_VOICE_EXCHANGE: VoiceExchange = {
-  question: 'Ci sono errori critici tra i documenti delle mie due case di Milano e Bologna?',
-  answer:
-    'Sì, ho individuato 4 errori gravi: a Milano la bolletta luce segna 148,45 euro invece di 118,45 e alla polizza manca la tua firma; a Bologna la polizza mutuo riporta il codice MT-2022-449180 errato e la fattura del bagno è stata pagata con bonifico ordinario invece che parlante, mettendo a rischio 5.225 euro di bonus 50%.',
-  summary: [
-    {
-      id: 'vs-1',
-      label: 'Milano · Bolletta luce: € 148,45 vs € 118,45 (+€ 30)',
-      docId: 'doc-bolletta-luce',
-    },
-    {
-      id: 'vs-2',
-      label: 'Bologna · Ristrutturazione: manca bonifico parlante',
-      docId: 'doc-ristrutturazione-bologna',
-    },
-    {
-      id: 'vs-3',
-      label: 'Bologna · Polizza mutuo: codice MT-2022-449180 errato',
-      docId: 'doc-polizza-bologna',
-    },
-  ],
+  question: '',
+  answer: '',
+  summary: [],
 };
 
 export const INITIAL_OCR_ISSUES: OcrIssueItem[] = [

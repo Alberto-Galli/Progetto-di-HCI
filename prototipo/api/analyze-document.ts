@@ -528,7 +528,7 @@ export default async function handler(
   const scanReport: DocumentScanReport = {
     scanner: stage1Ran ? 'gemini-decision-2' : 'fallback',
     scannedAt: new Date().toISOString(),
-    isReadable: stage1Ran ? isReadableScore >= 0.45 : true,
+    isReadable: hasLocalText ? true : stage1Ran ? isReadableScore >= 0.45 : true,
     readabilityScore: stage1Ran ? Math.round(isReadableScore * 100) / 100 : 1,
     hasScanOrOcrIssues,
     hasTables,
@@ -538,7 +538,7 @@ export default async function handler(
     issues: stage1Issues,
   };
 
-  if (stage1Ran && isReadableScore < 0.45) {
+  if (stage1Ran && isReadableScore < 0.45 && !hasLocalText) {
     const responsePayload: AnalyzeDocumentResponseBody = {
       title: fallbackTitle,
       category: detectedCategory || fallbackCategory,

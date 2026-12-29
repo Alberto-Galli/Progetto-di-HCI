@@ -204,6 +204,60 @@ function buildVisibleContent(
     };
   }
 
+  if (route.startsWith('/document/')) {
+    const docId = decodeURIComponent(route.slice('/document/'.length));
+    const doc = state.documents.find((d) => d.id === docId);
+    return {
+      section: 'Lettore documento a schermo intero',
+      document: doc
+        ? {
+            id: doc.id,
+            name: doc.name,
+            category: doc.category,
+            property: doc.property,
+            expirationDate: doc.expirationDate ?? null,
+            summary: truncate(doc.summary ?? doc.excerptBody ?? '', 260),
+          }
+        : null,
+      ...baseModalField,
+    };
+  }
+
+  if (route === '/chat/cronologia') {
+    return {
+      section: 'Cronologia chat',
+      ...baseModalField,
+    };
+  }
+
+  if (route === '/chat/demo') {
+    return {
+      section: 'Conversazione AI demo (Bolletta Luce)',
+      ...baseModalField,
+    };
+  }
+
+  if (route.startsWith('/chat/doc/')) {
+    const docId = decodeURIComponent(route.slice('/chat/doc/'.length));
+    const thread = state.documentChatThreads[docId] ?? [];
+    const currentSources = state.documentChatSources[docId] ?? [];
+    const activeDoc = state.documents.find((d) => d.id === docId);
+    return {
+      section: `Conversazione AI sul documento ${activeDoc?.name ?? docId}`,
+      attachedSources: currentSources.map((s) => ({
+        id: s.docId ?? s.id,
+        name: s.name,
+        isInArchive: s.isInArchive,
+        isActive: s.isActive,
+      })),
+      recentMessages: thread.slice(-4).map((m) => ({
+        role: m.role,
+        text: truncate(m.content, 180),
+      })),
+      ...baseModalField,
+    };
+  }
+
   if (route.startsWith('/chat/')) {
     const flowId = route.replace('/chat/', '') as ChatFlowId;
     const thread = state.chatThreads[flowId] ?? [];
@@ -331,7 +385,7 @@ export function getAgentContext(state: AppStateData): AgentContextSnapshot {
     },
     voiceState: {
       mode: state.voiceMode,
-      lastQuestion: state.voiceExchange.question,
+      lastQuestion: '',
     },
     visibleItems: {
       documents: state.documents.map((d) => ({

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   Home,
@@ -12,6 +12,8 @@ import {
   Plus,
   X,
   User,
+  MapPin,
+  RotateCcw,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import type { AppTabIcon } from '../types/app';
@@ -72,11 +74,48 @@ export const ChromeTabBar: React.FC = () => {
     openNewTab,
     closeTab,
     reorderTabs,
-    showToast,
   } = useAppState();
 
   const [hoveredTabId, setHoveredTabId] = useState<string | null>(null);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profileRef = useRef<HTMLDivElement | null>(null);
+  const tablistRef = useRef<HTMLDivElement | null>(null);
+
+  // Close profile popover on outside click or Escape
+  useEffect(() => {
+    if (!profileOpen) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (!profileRef.current?.contains(e.target as Node)) {
+        setProfileOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setProfileOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [profileOpen]);
+
+  const handleResetDemoData = () => {
+    try {
+      localStorage.removeItem('homedoc_shared_state_v3');
+      localStorage.removeItem('homedoc_chat_state_v1');
+      localStorage.removeItem('homedoc_pdf_annotations_v1');
+      if (typeof indexedDB !== 'undefined') {
+        indexedDB.deleteDatabase('homedoc_pdf_blobs_v1');
+      }
+    } catch {
+      // Ignore storage deletion failures and reload anyway
+    }
+    window.location.reload();
+  };
 
   // Keyboard shortcuts: Alt+T (new tab), Alt+W (close active tab)
   useEffect(() => {
@@ -116,7 +155,13 @@ export const ChromeTabBar: React.FC = () => {
       </button>
 
       {/* Elastic Chrome Tab Strip + Pinned "+" Button */}
-      <div className="flex-1 flex items-end min-w-0 pl-3 pr-2 h-full">
+      <div className="flex-1 flex items-end min-w-0 pr-2 h-full">
+        <div
+          ref={tablistRef}
+          role="tablist"
+          aria-label="Schede aperte"
+          className="flex items-end min-w-0 h-full pl-3 pr-3 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
         {tabs.map((tab, index) => {
           const isActive = tab.id === activeTabId;
           const isHovered = tab.id === hoveredTabId;
@@ -133,6 +178,9 @@ export const ChromeTabBar: React.FC = () => {
           return (
             <div
               key={tab.id}
+              role="tab"
+              aria-selected={isActive}
+              tabIndex={isActive ? 0 : -1}
               draggable
               onDragStart={(e) => {
                 e.stopPropagation();
@@ -174,9 +222,32 @@ export const ChromeTabBar: React.FC = () => {
                   closeTab(tab.id);
                 }
               }}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  switchTab(tab.id);
+                } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  const delta = e.key === 'ArrowRight' ? 1 : -1;
+                  const nextIdx = (index + delta + tabs.length) % tabs.length;
+                  const targetTab = tabs[nextIdx];
+                  if (targetTab) {
+                    switchTab(targetTab.id);
+                    const tabNodes =
+                      tablistRef.current?.querySelectorAll<HTMLElement>('[role="tab"]');
+                    tabNodes?.[nextIdx]?.focus();
+                  }
+                } else if (e.key === 'Delete') {
+                  e.preventDefault();
+                  closeTab(tab.id);
+                }
+              }}
               onClick={() => switchTab(tab.id)}
               title={tab.title}
-              className={`group relative flex items-center gap-2 h-[40px] px-3 flex-1 max-w-[220px] min-w-[44px] cursor-pointer transition-colors duration-150 ${
+              className={`group relative flex items-center gap-2 h-[40px] px-3 w-[220px] max-w-[220px] shrink ${
+                isCrowded ? 'min-w-[110px]' : 'min-w-[96px]'
+              } cursor-pointer transition-colors duration-150 ${
                 isActive
                   ? 'bg-white rounded-t-[14px] text-[#141414] z-10'
                   : 'rounded-t-[12px] text-[#191919]/70 hover:bg-black/5 hover:text-[#141414]'
@@ -205,17 +276,20 @@ export const ChromeTabBar: React.FC = () => {
                   e.stopPropagation();
                   closeTab(tab.id);
                 }}
-                className={`w-5 h-5 rounded-full flex items-center justify-center text-[#616161] hover:bg-black/10 hover:text-black transition-all cursor-pointer shrink-0 ${
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                }}
+                className={`w-6 h-6 rounded-full flex items-center justify-center text-[#55605b] hover:bg-black/10 hover:text-black transition-all cursor-pointer shrink-0 ${
                   isActive
                     ? 'opacity-100'
                     : isCrowded
-                      ? 'opacity-0 group-hover:opacity-100'
-                      : 'opacity-70 group-hover:opacity-100'
+                      ? 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+                      : 'opacity-70 group-hover:opacity-100 focus:opacity-100'
                 }`}
                 aria-label={`Chiudi scheda ${tab.title}`}
                 title="Chiudi scheda (Alt+W)"
               >
-                <X className="w-3 h-3" />
+                <X className="w-3.5 h-3.5" />
               </button>
 
               {/* Vertical Separator between consecutive inactive tabs */}
@@ -228,12 +302,13 @@ export const ChromeTabBar: React.FC = () => {
             </div>
           );
         })}
+        </div>
 
         {/* Pinned "+" New Tab Button right after last tab */}
         <button
           type="button"
           onClick={() => openNewTab('/')}
-          className="w-8 h-8 mb-1 ml-1.5 rounded-full flex items-center justify-center text-[#555] hover:bg-black/8 hover:text-black cursor-pointer shrink-0"
+          className="w-8 h-8 mb-1 -ml-1 rounded-full flex items-center justify-center text-[#555] hover:bg-black/8 hover:text-black cursor-pointer shrink-0"
           title="Nuova scheda (Alt+T)"
           aria-label="Nuova scheda"
         >
@@ -271,17 +346,84 @@ export const ChromeTabBar: React.FC = () => {
           <FolderOpen className="w-[18px] h-[18px]" strokeWidth={2} />
         </button>
 
-        <button
-          type="button"
-          onClick={() =>
-            showToast('Profilo Marco · Impostazioni non ancora attive nel prototipo', 'info')
-          }
-          className="w-9 h-9 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-          title="Profilo utente"
-          aria-label="Profilo utente"
-        >
-          <User className="w-[18px] h-[18px]" strokeWidth={2} />
-        </button>
+        <div ref={profileRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setProfileOpen((v) => !v)}
+            className="w-9 h-9 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            title="Profilo utente"
+            aria-label="Profilo utente"
+            aria-expanded={profileOpen}
+            aria-haspopup="dialog"
+          >
+            <User className="w-[18px] h-[18px]" strokeWidth={2} />
+          </button>
+
+          {profileOpen && (
+            <div
+              role="dialog"
+              aria-label="Profilo utente"
+              className="absolute right-0 top-12 z-50 w-[300px] max-w-[calc(100vw-2rem)] bg-white rounded-[18px] border border-[#dce4df] shadow-[0_16px_42px_rgba(0,0,0,0.14)] p-4 space-y-3.5 animate-modal-in select-text"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-full bg-[#0f6b52] text-white font-semibold text-[15px] flex items-center justify-center shrink-0">
+                  CC
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[15px] font-semibold text-[#141414] leading-tight">
+                    Chiara Conti
+                  </p>
+                  <p className="text-[12px] text-[#5e6663] truncate">
+                    CF: CNTCHR91E54A944K
+                  </p>
+                  <p className="text-[12px] text-[#5e6663] truncate">
+                    chiara.conti@email.it
+                  </p>
+                </div>
+              </div>
+
+              <div className="border-t border-[#eef1f0] pt-3 space-y-2">
+                <p className="text-[12px] font-semibold uppercase tracking-wide text-[#5e6663]">
+                  Immobili gestiti (2)
+                </p>
+                <div className="space-y-1.5">
+                  <div className="flex items-start gap-2 rounded-[12px] bg-[#f7faf8] border border-[#e6ede9] px-3 py-2">
+                    <MapPin className="w-4 h-4 text-[#0f6b52] shrink-0 mt-0.5" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-medium text-[#141414] leading-snug">
+                        Via dei Colli 27, Bologna
+                      </p>
+                      <p className="text-[12px] text-[#5e6663]">Abitazione principale</p>
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-2 rounded-[12px] bg-[#f7faf8] border border-[#e6ede9] px-3 py-2">
+                    <MapPin className="w-4 h-4 text-[#0f6b52] shrink-0 mt-0.5" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-medium text-[#141414] leading-snug">
+                        Via Antonio Gramsci 114, Milano
+                      </p>
+                      <p className="text-[12px] text-[#5e6663]">Locazione</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-[#eef1f0] pt-3 space-y-1.5">
+                <button
+                  type="button"
+                  onClick={handleResetDemoData}
+                  className="w-full inline-flex items-center justify-center gap-2 h-9 px-3 rounded-[12px] bg-[#f5f7f6] hover:bg-[#edf5f1] border border-[#dce3df] hover:border-[#0f6b52]/40 text-[13px] font-semibold text-[#1c1c1c] hover:text-[#0f6b52] cursor-pointer transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Ripristina dati demo</span>
+                </button>
+                <p className="text-[12px] text-[#5e6663] text-center leading-snug">
+                  Ripristina i 15 documenti, le cartelle e gli eventi iniziali
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

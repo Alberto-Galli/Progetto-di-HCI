@@ -160,7 +160,11 @@ const FolderCard: React.FC<FolderCardProps> = ({
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') onOpen();
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpen();
+        }
       }}
       className={`group relative rounded-[18px] px-3.5 py-3 flex items-center gap-3 cursor-pointer transition-all select-none ${
         isMenuOpen ? 'z-30' : 'z-0'
@@ -312,6 +316,7 @@ const DocumentRowCard: React.FC<DocumentRowCardProps> = ({
   return (
     <div
       id={`archive-doc-${doc.id}`}
+      data-highlighted={highlighted ? 'true' : 'false'}
       draggable={true}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
@@ -319,7 +324,11 @@ const DocumentRowCard: React.FC<DocumentRowCardProps> = ({
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') onOpen();
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpen();
+        }
       }}
       className={`group relative rounded-[18px] px-4 py-3 flex items-center gap-3.5 cursor-pointer transition-all border select-none ${
         isDragging ? 'opacity-55 scale-[0.99]' : ''
@@ -338,7 +347,7 @@ const DocumentRowCard: React.FC<DocumentRowCardProps> = ({
           e.stopPropagation();
           onToggleSelect();
         }}
-        className={`w-5 h-5 rounded-[6px] border flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+        className={`w-6 h-6 rounded-[7px] border flex items-center justify-center transition-all cursor-pointer shrink-0 ${
           selected
             ? 'bg-[#0f6b52] border-[#0f6b52] text-white'
             : 'bg-white border-[#c6cecb] text-transparent hover:border-[#0f6b52]'
@@ -385,6 +394,11 @@ const DocumentRowCard: React.FC<DocumentRowCardProps> = ({
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200/80 text-amber-800 font-semibold text-[11px]">
               <AlertTriangle className="w-3 h-3 shrink-0" />
               Troppo grande
+            </span>
+          )}
+          {highlighted && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0f6b52] text-white font-semibold text-[11px]">
+              Nuovo
             </span>
           )}
           {expiryLabel && (
@@ -444,9 +458,13 @@ export const LibraryPage: React.FC = () => {
     activeFolderId,
     archiveSortBy,
     archiveSortOrder,
+    archiveFavoritesOnly: showFavoritesOnly,
+    highlightedArchiveDocIds,
+    clearHighlightedArchiveDocs,
     selectedDocumentIds,
     setLibrarySearchQuery,
     setActiveFolderId,
+    setArchiveFavoritesOnly: setShowFavoritesOnly,
     openDocumentModal,
     toggleFavoriteDocument,
     deleteDocuments,
@@ -470,7 +488,6 @@ export const LibraryPage: React.FC = () => {
   const [isUploading, setIsUploading] = useState(false);
   const [highlightedDocId, setHighlightedDocId] = useState<string | null>(null);
   const [draggingDocIds, setDraggingDocIds] = useState<string[]>([]);
-  const [showFavoritesOnly, setShowFavoritesOnly] = useState<boolean>(false);
   const activeDragPayloadRef = useRef<DragPayload | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -480,9 +497,43 @@ export const LibraryPage: React.FC = () => {
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
       }
-      setLibrarySearchQuery('');
     };
-  }, [setLibrarySearchQuery]);
+  }, []);
+
+  // Keep newly uploaded documents highlighted until the user clicks anywhere (or presses Escape)
+  useEffect(() => {
+    if (highlightedArchiveDocIds.length === 0) return;
+
+    const scrollRaf = window.requestAnimationFrame(() => {
+      const firstEl = document.getElementById(`archive-doc-${highlightedArchiveDocIds[0]}`);
+      firstEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+
+    let attached = false;
+    const handleClearOnInteraction = () => {
+      clearHighlightedArchiveDocs();
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        clearHighlightedArchiveDocs();
+      }
+    };
+
+    const armTimer = window.setTimeout(() => {
+      attached = true;
+      window.addEventListener('pointerdown', handleClearOnInteraction, true);
+      window.addEventListener('keydown', handleKeyDown, true);
+    }, 250);
+
+    return () => {
+      window.cancelAnimationFrame(scrollRaf);
+      window.clearTimeout(armTimer);
+      if (attached) {
+        window.removeEventListener('pointerdown', handleClearOnInteraction, true);
+        window.removeEventListener('keydown', handleKeyDown, true);
+      }
+    };
+  }, [highlightedArchiveDocIds, clearHighlightedArchiveDocs]);
 
   // Recursive favorite document count per folder (includes descendant subfolders, cycle-safe)
   const favoriteCountByFolder = useMemo(() => {
@@ -524,15 +575,42 @@ export const LibraryPage: React.FC = () => {
     return totals;
   }, [folders, documents]);
 
+  const normalizedQuery = librarySearchQuery.trim().toLowerCase();
+  const isSearching = Boolean(normalizedQuery);
+
   const favoritesCount = useMemo(() => {
-    if (activeFolderId === null) {
+    if (isSearching || activeFolderId === null) {
       return documents.filter((d) => d.isFavorite).length;
     }
     return favoriteCountByFolder.get(activeFolderId) ?? 0;
-  }, [documents, activeFolderId, favoriteCountByFolder]);
+  }, [documents, activeFolderId, favoriteCountByFolder, isSearching]);
 
-  const normalizedQuery = librarySearchQuery.trim().toLowerCase();
-  const isSearching = Boolean(normalizedQuery);
+  // Clear cross-folder multi-selection only when folder, filter, or search changes while mounted (preserving restored tab selections)
+  const prevSelectionScopeRef = useRef<{
+    folderId: string | null;
+    favoritesOnly: boolean;
+    searching: boolean;
+  }>({
+    folderId: activeFolderId,
+    favoritesOnly: showFavoritesOnly,
+    searching: isSearching,
+  });
+
+  useEffect(() => {
+    const prev = prevSelectionScopeRef.current;
+    if (
+      prev.folderId !== activeFolderId ||
+      prev.favoritesOnly !== showFavoritesOnly ||
+      prev.searching !== isSearching
+    ) {
+      prevSelectionScopeRef.current = {
+        folderId: activeFolderId,
+        favoritesOnly: showFavoritesOnly,
+        searching: isSearching,
+      };
+      clearSelectedDocuments();
+    }
+  }, [activeFolderId, showFavoritesOnly, isSearching, clearSelectedDocuments]);
   const breadcrumb = useMemo(
     () => getFolderBreadcrumb(activeFolderId),
     [getFolderBreadcrumb, activeFolderId]
@@ -569,11 +647,14 @@ export const LibraryPage: React.FC = () => {
     });
   };
 
-  // Sub-folders in current folder (hidden during search; when filtering favorites, hide folders with 0 favorite docs in subtree)
+  // Sub-folders in current folder (or matching globally during search; when filtering favorites, hide folders with 0 favorite docs in subtree)
   const visibleFolders = useMemo(() => {
-    if (isSearching) return [];
     const base = folders.filter((f) => {
-      if (f.parentId !== activeFolderId) return false;
+      if (isSearching) {
+        if (!f.name.toLowerCase().includes(normalizedQuery)) return false;
+      } else {
+        if (f.parentId !== activeFolderId) return false;
+      }
       if (showFavoritesOnly && (favoriteCountByFolder.get(f.id) ?? 0) === 0) {
         return false;
       }
@@ -588,6 +669,7 @@ export const LibraryPage: React.FC = () => {
     folders,
     activeFolderId,
     isSearching,
+    normalizedQuery,
     showFavoritesOnly,
     favoriteCountByFolder,
     archiveSortBy,
@@ -747,6 +829,7 @@ export const LibraryPage: React.FC = () => {
 
   return (
     <div className="flex-1 h-full min-h-0 flex flex-col relative overflow-hidden bg-white">
+      <h1 className="sr-only">Archivio documenti</h1>
       {/* Hidden native file input for Upload file button */}
       <input
         ref={uploadInputRef}
@@ -967,10 +1050,10 @@ export const LibraryPage: React.FC = () => {
         {visibleFolders.length > 0 && (
           <section className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-[#7d8683]">
+              <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-[#59635f]">
                 Cartelle ({visibleFolders.length})
               </h2>
-              <span className="text-[12px] text-[#959e9b] hidden sm:inline">
+              <span className="text-[12px] text-[#59635f] hidden sm:inline">
                 Trascina file o cartelle su una cartella per spostarli
               </span>
             </div>
@@ -1002,6 +1085,9 @@ export const LibraryPage: React.FC = () => {
                   onCloseMenu={() => setOpenMenuFolderId(null)}
                   onOpen={() => {
                     setOpenMenuFolderId(null);
+                    if (isSearching) {
+                      setLibrarySearchQuery('');
+                    }
                     setActiveFolderId(folder.id);
                   }}
                   onRename={() => setFolderModal({ kind: 'rename', folder })}
@@ -1018,6 +1104,15 @@ export const LibraryPage: React.FC = () => {
                   onDragEnd={handleDragEndItem}
                   onDragOver={(e) => {
                     if (!isArchiveDragEvent(e)) return;
+                    const payload = activeDragPayloadRef.current;
+                    if (payload?.type === 'folder' && payload.id === folder.id) return;
+                    if (payload?.type === 'documents') {
+                      const hasMovable = payload.ids.some((id) => {
+                        const doc = documents.find((d) => d.id === id);
+                        return doc && doc.folderId !== folder.id;
+                      });
+                      if (!hasMovable) return;
+                    }
                     e.preventDefault();
                     e.dataTransfer.dropEffect = 'move';
                     setDropTargetId(folder.id);
@@ -1036,7 +1131,7 @@ export const LibraryPage: React.FC = () => {
         {!(showFavoritesOnly && !isSearching && visibleDocs.length === 0 && visibleFolders.length > 0) && (
           <section className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-[#7d8683]">
+              <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-[#59635f]">
                 Documenti ({visibleDocs.length})
               </h2>
             </div>
@@ -1055,7 +1150,10 @@ export const LibraryPage: React.FC = () => {
                       doc={doc}
                       selected={selectedDocumentIds.includes(doc.id)}
                       isDragging={draggingDocIds.includes(doc.id)}
-                      highlighted={highlightedDocId === doc.id}
+                      highlighted={
+                        highlightedDocId === doc.id ||
+                        highlightedArchiveDocIds.includes(doc.id)
+                      }
                       parentFolderName={parentFolderName}
                       showInFolderAction={
                         isSearching ? () => handleShowInFolder(doc) : undefined
@@ -1103,6 +1201,33 @@ export const LibraryPage: React.FC = () => {
                         ? 'Prova a cercare con un altro termine oppure cancella la ricerca.'
                         : 'Carica un file con «Carica» oppure trascinalo qui dal computer.'}
                     </p>
+                    {isSearching && showFavoritesOnly ? (
+                      <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowFavoritesOnly(false)}
+                          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#edf5f1] hover:bg-[#def0e5] text-[#0f6b52] text-[13px] font-semibold cursor-pointer transition-colors"
+                        >
+                          Disattiva filtro Preferiti
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLibrarySearchQuery('')}
+                          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-white hover:bg-[#f4f6f5] border border-[#d6ddd9] text-[#3d4441] text-[13px] font-semibold cursor-pointer transition-colors"
+                        >
+                          Cancella ricerca
+                        </button>
+                      </div>
+                    ) : !isSearching && !showFavoritesOnly ? (
+                      <button
+                        type="button"
+                        onClick={() => uploadInputRef.current?.click()}
+                        className="mt-2 inline-flex items-center gap-2 h-9 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13px] font-semibold cursor-pointer transition-colors shadow-2xs"
+                      >
+                        <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Carica documento</span>
+                      </button>
+                    ) : null}
                   </>
                 )}
               </div>

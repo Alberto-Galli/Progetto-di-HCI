@@ -44,15 +44,15 @@ interface PositionedWeekEvent {
   event: CalendarEvent;
   topPx: number;
   heightPx: number;
-  isLongerOnRight: boolean;
+  colIndex: number;
+  colCount: number;
   zIndex: number;
 }
 
 /**
- * Computes full-duration vertical geometry + overlap layout for timed events in a day:
+ * Computes full-duration vertical geometry + true multi-column overlap lanes:
  * - Each event spans its exact temporal duration (startTime -> endTime).
- * - If multiple events overlap (or share the same hour), the temporally longer event
- *   takes half width (50%) on the RIGHT side of the cell and stacks ABOVE the shorter event.
+ * - Concurrent events (2, 3, or more) sit side-by-side in equal lanes without occlusion.
  */
 function layoutDayTimedEvents(dayEvents: CalendarEvent[]): PositionedWeekEvent[] {
   const items = dayEvents
@@ -66,14 +66,13 @@ function layoutDayTimedEvents(dayEvents: CalendarEvent[]): PositionedWeekEvent[]
       const startHour = Math.floor(startMin / 60);
       return { event, startMin, endMin, duration, startHour };
     })
-    .sort((a, b) => a.startMin - b.startMin || a.duration - b.duration);
+    .sort((a, b) => a.startMin - b.startMin || b.duration - a.duration);
 
-  // Build overlap clusters (overlapping time intervals or starting in the same hour)
   const visited = new Set<number>();
   const clusters: Array<typeof items> = [];
 
   const overlaps = (a: (typeof items)[number], b: (typeof items)[number]) =>
-    (a.startMin < b.endMin && b.startMin < a.endMin) || a.startHour === b.startHour;
+    a.startMin < b.endMin && b.startMin < a.endMin;
 
   for (let i = 0; i < items.length; i++) {
     if (visited.has(i)) continue;
@@ -96,33 +95,30 @@ function layoutDayTimedEvents(dayEvents: CalendarEvent[]): PositionedWeekEvent[]
   const positioned: PositionedWeekEvent[] = [];
 
   for (const cluster of clusters) {
-    if (cluster.length === 1) {
-      const it = cluster[0];
-      positioned.push({
-        event: it.event,
-        topPx: (it.startMin / 60) * WEEK_HOUR_HEIGHT,
-        heightPx: Math.max(30, (it.duration / 60) * WEEK_HOUR_HEIGHT - 2),
-        isLongerOnRight: false,
-        zIndex: 10,
-      });
-      continue;
-    }
-
-    // Sort cluster by duration ascending: shortest first (underneath/full or left),
-    // longest last (half width on the RIGHT side, stacked ABOVE shorter ones)
-    const byDuration = [...cluster].sort(
-      (a, b) => a.duration - b.duration || a.startMin - b.startMin
+    const sorted = [...cluster].sort(
+      (a, b) => a.startMin - b.startMin || b.duration - a.duration
     );
-    const maxDuration = byDuration[byDuration.length - 1].duration;
+    const laneEnds: number[] = [];
+    const assigned = sorted.map((it) => {
+      let colIndex = laneEnds.findIndex((end) => end <= it.startMin);
+      if (colIndex === -1) {
+        colIndex = laneEnds.length;
+        laneEnds.push(it.endMin);
+      } else {
+        laneEnds[colIndex] = it.endMin;
+      }
+      return { it, colIndex };
+    });
+    const colCount = Math.max(1, laneEnds.length);
 
-    byDuration.forEach((it, rank) => {
-      const isLongest = rank === byDuration.length - 1 || (it.duration === maxDuration && rank > 0);
+    assigned.forEach(({ it, colIndex }, idx) => {
       positioned.push({
         event: it.event,
         topPx: (it.startMin / 60) * WEEK_HOUR_HEIGHT,
-        heightPx: Math.max(30, (it.duration / 60) * WEEK_HOUR_HEIGHT - 2),
-        isLongerOnRight: isLongest,
-        zIndex: isLongest ? 20 + rank : 10 + rank,
+        heightPx: Math.max(28, (it.duration / 60) * WEEK_HOUR_HEIGHT - 2),
+        colIndex,
+        colCount,
+        zIndex: 10 + idx,
       });
     });
   }
@@ -184,12 +180,9 @@ const ChunkedAgendaList: React.FC<{
         const entry = entries[0];
         if (entry?.isIntersecting && !loadingLockRef.current) {
           loadingLockRef.current = true;
-          setIsLoadingMore(true);
-          window.setTimeout(() => {
-            setVisibleCount((prev) => Math.min(events.length, prev + AGENDA_CHUNK_SIZE));
-            setIsLoadingMore(false);
-            loadingLockRef.current = false;
-          }, 260);
+          setVisibleCount((prev) => Math.min(events.length, prev + AGENDA_CHUNK_SIZE));
+          setIsLoadingMore(false);
+          loadingLockRef.current = false;
         }
       },
       {
@@ -214,7 +207,7 @@ const ChunkedAgendaList: React.FC<{
   return (
     <div
       ref={scrollContainerRef}
-      className="flex-1 min-h-0 calendar-always-scroll pr-1.5 space-y-2.5"
+      className="flex-1 min-h-0 calendar-always-scroll pr-1.5 pb-16 space-y-2.5"
     >
       {visibleEvents.map((ev) => {
         const isHighlighted = ev.date === selectedDay;
@@ -457,18 +450,30 @@ export const CalendarPage: React.FC = () => {
     return cells;
   }, [calendarYear, calendarMonth]);
 
-  // Upcoming events chronologically sorted from today onward
+  const [agendaSearch, setAgendaSearch] = useState('');
+  const [showPastAgenda, setShowPastAgenda] = useState(false);
+
+  // Upcoming (or past) events filtered by optional search query
   const upcomingEvents = useMemo(() => {
+    const q = agendaSearch.trim().toLowerCase();
     return events
-      .filter((ev) => ev.date >= todayIso)
+      .filter((ev) => (showPastAgenda ? ev.date < todayIso : ev.date >= todayIso))
+      .filter((ev) => {
+        if (!q) return true;
+        return (
+          ev.title.toLowerCase().includes(q) ||
+          (ev.subtitle || '').toLowerCase().includes(q) ||
+          (ev.location || '').toLowerCase().includes(q)
+        );
+      })
       .sort((a, b) => {
-        const d = a.date.localeCompare(b.date);
+        const d = showPastAgenda ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date);
         if (d !== 0) return d;
         if (a.isAllDay && !b.isAllDay) return -1;
         if (!a.isAllDay && b.isAllDay) return 1;
         return (a.startTime || '').localeCompare(b.startTime || '');
       });
-  }, [events, todayIso]);
+  }, [events, todayIso, agendaSearch, showPastAgenda]);
 
   const monthYearLabel = formatShortMonthYear(calendarYear, calendarMonth);
 
@@ -491,9 +496,9 @@ export const CalendarPage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 h-full min-h-0 flex flex-col px-5 sm:px-7 pt-3 pb-3.5 overflow-hidden relative">
+    <div className="flex-1 h-full min-h-0 flex flex-col px-4 sm:px-7 pt-3 pb-3.5 overflow-y-auto xl:overflow-hidden relative">
       {/* Unified 2x2 Grid: Row 1 = Aligned Headers | Row 2 = Same-Height Containers (Left: In programma, Right: Calendario) */}
-      <div className="grid grid-cols-1 xl:grid-cols-[320px_minmax(0,1fr)] xl:grid-rows-[auto_minmax(0,1fr)] gap-x-5 gap-y-3 flex-1 min-h-0 overflow-hidden">
+      <div className="grid grid-cols-1 xl:grid-cols-[320px_minmax(0,1fr)] xl:grid-rows-[auto_minmax(0,1fr)] gap-x-5 gap-y-3 flex-1 min-h-0 overflow-visible xl:overflow-hidden">
         {/* ROW 1, COL 1 (Left Header): Back button on left + optically centered Calendar icon & title */}
         <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
           <button
@@ -585,13 +590,38 @@ export const CalendarPage: React.FC = () => {
         </div>
 
         {/* ROW 2, COL 1 (Left Container): Independently Scrollable & Chunked "In programma" */}
-        <aside className="h-full min-h-0 bg-[#f7f7f7] border border-[#ebebeb] rounded-[22px] p-4 flex flex-col overflow-hidden">
-          <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
-            <h2 className="text-[18px] font-semibold text-[#141414]">In programma</h2>
-            <span className="text-[12px] font-semibold px-2.5 py-0.5 rounded-full bg-white text-[#0f6b52] border border-[#e5e5e5]">
-              {upcomingEvents.length} eventi
-            </span>
+        <aside className="min-h-[260px] max-h-[360px] xl:max-h-none xl:h-full bg-[#f7f7f7] border border-[#ebebeb] rounded-[22px] p-4 flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between gap-2 mb-2.5 shrink-0">
+            <h2 className="text-[18px] font-semibold text-[#141414]">
+              {showPastAgenda ? 'Passati' : 'In programma'}
+            </h2>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowPastAgenda((v) => !v)}
+                aria-pressed={showPastAgenda}
+                className={`text-[11.5px] font-semibold px-2.5 py-0.5 rounded-full border transition-colors cursor-pointer ${
+                  showPastAgenda
+                    ? 'bg-[#0f6b52] text-white border-[#0f6b52]'
+                    : 'bg-white text-[#4a524f] border-[#d6dedb] hover:bg-[#eef3f1]'
+                }`}
+              >
+                {showPastAgenda ? 'Futuri' : 'Passati'}
+              </button>
+              <span className="text-[12px] font-semibold px-2.5 py-0.5 rounded-full bg-white text-[#0f6b52] border border-[#e5e5e5]">
+                {upcomingEvents.length}
+              </span>
+            </div>
           </div>
+
+          <input
+            type="search"
+            value={agendaSearch}
+            onChange={(e) => setAgendaSearch(e.target.value)}
+            placeholder="Filtra eventi..."
+            aria-label="Filtra eventi in programma"
+            className="w-full h-8 px-3 mb-2.5 rounded-full bg-white border border-[#dce3e0] text-[12.5px] text-[#141414] placeholder:text-[#6e7773] shrink-0"
+          />
 
           <ChunkedAgendaList
             events={upcomingEvents}
@@ -602,9 +632,10 @@ export const CalendarPage: React.FC = () => {
 
         {/* ROW 2, COL 2 (Right Container): Calendar Grid (Week or Month) */}
         {calendarView === 'week' ? (
-          <div className="h-full min-h-0 border border-[#e6e6e6] rounded-[22px] overflow-hidden flex flex-col bg-white">
-            {/* Single independently scrollable Week container with always-visible scrollbar */}
-            <div ref={weekScrollRef} className="flex-1 min-h-0 calendar-always-scroll relative">
+          <div className="min-h-[540px] xl:min-h-0 xl:h-full border border-[#e6e6e6] rounded-[22px] overflow-hidden flex flex-col bg-white">
+            {/* Single independently scrollable Week container with horizontal scroll on narrow screens */}
+            <div ref={weekScrollRef} className="flex-1 min-h-0 calendar-always-scroll overflow-x-auto relative pb-16">
+              <div className="min-w-[680px]">
               {/* STICKY TOP BLOCK: Weekday Headers + Fixed "Tutto il giorno" Row */}
               <div className="sticky top-0 z-30 bg-white border-b border-[#dcdcdc] shadow-[0_2px_6px_rgba(0,0,0,0.03)]">
                 {/* Weekday Column Headers (Fixed uniform width via minmax(0, 1fr)) */}
@@ -745,7 +776,7 @@ export const CalendarPage: React.FC = () => {
                       ))}
 
                       {/* Full-duration positioned event blocks */}
-                      {positionedEvents.map(({ event: ev, topPx, heightPx, isLongerOnRight, zIndex }) => {
+                      {positionedEvents.map(({ event: ev, topPx, heightPx, colIndex, colCount, zIndex }) => {
                         const textColor = getContrastTextColor(ev.color);
                         const isHighlighted = ev.id === highlightedEventId;
                         const recurring = isRecurringEvent(ev);
@@ -753,6 +784,8 @@ export const CalendarPage: React.FC = () => {
                           <button
                             key={ev.id}
                             data-calendar-event-id={ev.id}
+                            data-overlap-col={colIndex}
+                            data-overlap-cols={colCount}
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -760,9 +793,9 @@ export const CalendarPage: React.FC = () => {
                             }}
                             style={{
                               top: `${topPx}px`,
-                              minHeight: `${heightPx}px`,
-                              left: isLongerOnRight ? '50%' : '4px',
-                              width: isLongerOnRight ? 'calc(50% - 4px)' : 'calc(100% - 8px)',
+                              height: `${heightPx}px`,
+                              left: `calc(${(colIndex / colCount) * 100}% + 3px)`,
+                              width: `calc(${100 / colCount}% - 6px)`,
                               zIndex: isHighlighted ? 29 : zIndex,
                               backgroundColor: ev.color,
                               color: textColor,
@@ -770,8 +803,8 @@ export const CalendarPage: React.FC = () => {
                             className={`absolute rounded-[9px] px-2 py-1 text-left shadow-xs cursor-pointer hover:brightness-95 transition-all overflow-hidden ${
                               isHighlighted
                                 ? 'ring-2 ring-[#0f6b52] ring-offset-2 animate-pulse shadow-lg'
-                                : isLongerOnRight
-                                  ? 'ring-2 ring-white shadow-md'
+                                : colCount > 1
+                                  ? 'ring-1 ring-white/90 shadow-sm'
                                   : ''
                             }`}
                             title={`${ev.title} (${formatTimeRange24(ev.startTime, ev.endTime, ev.isAllDay)})${
@@ -808,12 +841,14 @@ export const CalendarPage: React.FC = () => {
                   );
                 })}
               </div>
+              </div>
             </div>
           </div>
         ) : (
-          /* MONTH VIEW: Fixed uniform columns minmax(0, 1fr), always-visible scrollbar, multi-line hyphenated titles */
-          <div className="h-full min-h-0 border border-[#e6e6e6] rounded-[22px] overflow-hidden flex flex-col bg-white">
-            <div ref={monthScrollRef} className="flex-1 min-h-0 calendar-always-scroll relative">
+          /* MONTH VIEW: Fixed uniform columns minmax(0, 1fr), horizontal scroll on narrow screens */
+          <div className="min-h-[540px] xl:min-h-0 xl:h-full border border-[#e6e6e6] rounded-[22px] overflow-hidden flex flex-col bg-white">
+            <div ref={monthScrollRef} className="flex-1 min-h-0 calendar-always-scroll overflow-x-auto relative pb-16">
+              <div className="min-w-[680px]">
               {/* Sticky Weekday Headers (Lun -> Dom, red Sunday) */}
               <div className="sticky top-0 z-20 grid grid-cols-[repeat(7,minmax(0,1fr))] bg-[#fafafa] border-b border-[#e5e5e5]">
                 {WEEKDAYS_SHORT_IT.map((dayLabel, idx) => {
@@ -911,6 +946,7 @@ export const CalendarPage: React.FC = () => {
                     </div>
                   );
                 })}
+              </div>
               </div>
             </div>
           </div>

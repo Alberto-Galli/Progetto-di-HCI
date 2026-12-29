@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X, FileText, Image as ImageIcon, Upload } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { SAMPLE_LOCAL_FILES } from '../data/mockData';
@@ -11,6 +11,18 @@ export const FilePickerModal: React.FC = () => {
     addUploadedDocument,
   } = useAppState();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isFilePickerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closeFilePickerModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFilePickerOpen, closeFilePickerModal]);
 
   if (!isFilePickerOpen) return null;
 
@@ -27,12 +39,15 @@ export const FilePickerModal: React.FC = () => {
       onClick={closeFilePickerModal}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="file-picker-title"
         className="w-full max-w-[680px] bg-white rounded-[32px] border border-[#e6e6e6] shadow-[0px_20px_72px_0px_rgba(0,0,0,0.18)] overflow-hidden animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-7 py-5 border-b border-[#efefef]">
           <div>
-            <h3 className="text-[22px] font-semibold text-[#141414]">
+            <h3 id="file-picker-title" className="text-[22px] font-semibold text-[#141414]">
               Esplora file · scegli JPEG o PDF
             </h3>
             <p className="text-[14px] text-[#616161]">
@@ -43,6 +58,7 @@ export const FilePickerModal: React.FC = () => {
             type="button"
             onClick={closeFilePickerModal}
             className="w-9 h-9 rounded-full bg-[#f5f5f5] hover:bg-[#eaeaea] flex items-center justify-center cursor-pointer"
+            aria-label="Chiudi esplora file"
           >
             <X className="w-4 h-4" />
           </button>

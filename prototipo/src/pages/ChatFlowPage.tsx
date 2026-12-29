@@ -27,9 +27,11 @@ import {
   PanelLeftOpen,
   PanelLeftClose,
   FolderOpen,
+  FolderPlus,
   LocateFixed,
   Upload,
   Search,
+  ChevronRight,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
@@ -37,14 +39,20 @@ import { PromptBar } from '../components/PromptBar';
 import { HomeUploadModal } from '../components/HomeUploadModal';
 import { ChatDocumentDiffPanel, DocumentDiffCard } from '../components/ChatDocumentDiffPanel';
 import { PdfReaderEditor, isPdfDocument, type PdfSpotlightTarget } from '../components/PdfReaderEditor';
-import { extractSpotlightQuotes } from '../agent/textAgent';
+import { extractSpotlightQuotes, getFolderDescendantDocIds } from '../agent/textAgent';
 import { DEMO_CHAT_MESSAGES, DEMO_CHAT_SOURCES } from '../data/mockData';
 import {
   formatItalianLongDate,
   formatRecurrenceLabel,
   formatTimeRange24,
 } from '../agent/calendarUtils';
-import type { ChatFlowId, ChatSourceItem, DocumentEditDiff, DocumentItem } from '../types/app';
+import type {
+  ChatFlowId,
+  ChatSourceItem,
+  DocumentEditDiff,
+  DocumentItem,
+  FolderItem,
+} from '../types/app';
 
 const FLOW_LABELS: Record<ChatFlowId, string> = {
   'capire-contratto': 'Capire il contratto',
@@ -104,6 +112,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
     customChatTitles,
     chatHistory,
     documents,
+    folders,
     isChatProcessing,
     sendChatMessage,
     sendDocumentChatMessage,
@@ -114,15 +123,20 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
     retryChatMessage,
     confirmCalendarProposal,
     cancelCalendarProposal,
+    confirmSourceProposal,
+    cancelSourceProposal,
     revertDocumentDiff,
     toggleChatSource,
     setAllChatSourcesActive,
+    removeChatSource,
     addSourcesToChat,
+    addFolderSourcesToChat,
     addTransientSourceToChat,
     prepareTransientPcAttachment,
     saveChatSourceToArchive,
     recoverChatDeletedDocuments,
     openDocumentModal,
+    openEventModal,
     openActionLinkInNewTab,
     navigateTo,
     goBack,
@@ -141,6 +155,8 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
   const [isSourcesDrawerOpen, setIsSourcesDrawerOpen] = useState<boolean>(false);
   const [isSourceAddOpen, setIsSourceAddOpen] = useState<boolean>(false);
   const [sourceArchiveSearch, setSourceArchiveSearch] = useState<string>('');
+  const [isSourceFoldersExpanded, setIsSourceFoldersExpanded] = useState<boolean>(false);
+  const [isSourceDocsExpanded, setIsSourceDocsExpanded] = useState<boolean>(false);
   const [isUploadingSourceFromPc, setIsUploadingSourceFromPc] = useState<boolean>(false);
   const sourcePcInputRef = useRef<HTMLInputElement | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -196,20 +212,29 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
     return fromSource ?? null;
   };
 
-  // All PDF documents linked to this conversation for quick left-pane switching
+  // All PDF documents linked to this conversation (including inside active folder sources) for quick left-pane switching
   const pdfSourcesInChat = useMemo(() => {
     const items: DocumentItem[] = [];
     const seen = new Set<string>();
-    for (const s of currentSources) {
-      const id = s.docId ?? s.id;
-      const d = documents.find((x) => x.id === id) ?? s.transientDoc ?? null;
+    const pushIfPdf = (d: DocumentItem | null | undefined) => {
       if (d && isPdfDocument(d) && !seen.has(d.id)) {
         seen.add(d.id);
         items.push(d);
       }
+    };
+    for (const s of currentSources) {
+      if (s.kind === 'folder' && s.folderId) {
+        const descIds = getFolderDescendantDocIds(s.folderId, folders, documents);
+        for (const id of descIds) {
+          pushIfPdf(documents.find((x) => x.id === id));
+        }
+      } else {
+        const id = s.docId ?? s.id;
+        pushIfPdf(documents.find((x) => x.id === id) ?? s.transientDoc ?? null);
+      }
     }
     return items;
-  }, [currentSources, documents]);
+  }, [currentSources, documents, folders]);
 
   // Automatically determine the latest discussed document (for auto 50/50 split-view)
   const latestDiscussedDocId = useMemo<string | null>(() => {
@@ -238,13 +263,14 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
     return null;
   }, [currentSources, demoMode, docId, messages]);
 
-  // Auto-open the 50/50 left PDF reader when discussing a document (respecting manual close)
+  // Auto-open the 50/50 left PDF reader when discussing a document (respecting manual close & narrow viewports)
   useEffect(() => {
     if (!latestDiscussedDocId) {
       setLeftPaneDocId(null);
       return;
     }
     if (leftPaneDocId) return;
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) return;
     if (
       dismissedAtMsgCountRef.current !== null &&
       messages.length <= dismissedAtMsgCountRef.current
@@ -344,6 +370,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
           ? 'Nuova chat'
           : FLOW_LABELS[flowId]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef<boolean>(true);
 
   const handleStartEditHeaderTitle = () => {
     setHeaderTitleDraft(headerTitle);
@@ -366,26 +393,32 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
 
   const activeSourcesCount = currentSources.filter((s) => s.isActive).length;
 
-  const handleSend = (text: string, attachedDocs: DocumentItem[] = []) => {
+  const handleSend = (
+    text: string,
+    attachedDocs: DocumentItem[] = [],
+    attachedFolders: FolderItem[] = [],
+    mentionedSourceIds: string[] = []
+  ) => {
     if (demoMode) {
       navigateTo('/chat/trovare-informazione', 'Trovare un’informazione', 'chat');
-      sendChatMessage(
-        'trovare-informazione',
-        text,
-        undefined,
-        attachedDocs.length > 0 ? { attachedDocs } : undefined
-      );
+      sendChatMessage('trovare-informazione', text, undefined, {
+        ...(attachedDocs.length > 0 ? { attachedDocs } : {}),
+        ...(attachedFolders.length > 0 ? { attachedFolders } : {}),
+        ...(mentionedSourceIds.length > 0 ? { mentionedSourceIds } : {}),
+      });
       return;
     }
     if (docId) {
-      sendDocumentChatMessage(docId, text, attachedDocs);
+      sendDocumentChatMessage(docId, text, attachedDocs, {
+        ...(attachedFolders.length > 0 ? { attachedFolders } : {}),
+        ...(mentionedSourceIds.length > 0 ? { mentionedSourceIds } : {}),
+      });
     } else {
-      sendChatMessage(
-        flowId,
-        text,
-        undefined,
-        attachedDocs.length > 0 ? { attachedDocs } : undefined
-      );
+      sendChatMessage(flowId, text, undefined, {
+        ...(attachedDocs.length > 0 ? { attachedDocs } : {}),
+        ...(attachedFolders.length > 0 ? { attachedFolders } : {}),
+        ...(mentionedSourceIds.length > 0 ? { mentionedSourceIds } : {}),
+      });
     }
   };
 
@@ -499,6 +532,41 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
     showToast(`«${archiveDoc.name}» aggiunto alle fonti`, 'success');
   };
 
+  const handleAddArchiveFolderToSources = (archiveFolder: FolderItem) => {
+    const alreadyAdded = currentSources.some(
+      (s) => s.kind === 'folder' && s.folderId === archiveFolder.id
+    );
+    if (alreadyAdded) return;
+    if (demoMode) {
+      const count = getFolderDescendantDocIds(archiveFolder.id, folders, documents).length;
+      setDemoSources((prev) => [
+        ...prev,
+        {
+          id: `folder-src-${archiveFolder.id}`,
+          kind: 'folder',
+          name: archiveFolder.name,
+          size: `${count} doc`,
+          format: 'PDF',
+          isInArchive: true,
+          folderId: archiveFolder.id,
+          folderColor: archiveFolder.color,
+          isActive: true,
+        },
+      ]);
+    } else {
+      addFolderSourcesToChat([archiveFolder.id], {
+        flowId: docId ? undefined : flowId,
+        docId,
+      });
+    }
+    showToast(`Cartella «${archiveFolder.name}» aggiunta alle fonti`, 'success');
+  };
+
+  const filteredArchiveFoldersForSources = useMemo(() => {
+    const q = sourceArchiveSearch.trim().toLowerCase();
+    return folders.filter((f) => !q || f.name.toLowerCase().includes(q));
+  }, [folders, sourceArchiveSearch]);
+
   const filteredArchiveDocsForSources = useMemo(() => {
     const q = sourceArchiveSearch.trim().toLowerCase();
     return documents.filter((d) => {
@@ -527,13 +595,21 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
   };
 
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = demoMode ? 0 : scrollRef.current.scrollHeight;
+    const el = scrollRef.current;
+    if (!el) return;
+    if (demoMode) {
+      el.scrollTop = 0;
+      return;
+    }
+    const lastMsg = messages[messages.length - 1];
+    if (isNearBottomRef.current || lastMsg?.role === 'user') {
+      el.scrollTop = el.scrollHeight;
     }
   }, [demoMode, messages, isChatProcessing]);
 
   return (
     <div className="flex-1 h-full min-h-0 flex flex-col relative overflow-hidden bg-white">
+      <h1 className="sr-only">{headerTitle}</h1>
       {/* Refreshed Top Bar inside Chat Canvas */}
       <header className="px-4 sm:px-5 py-2.5 border-b border-[#edf1ef] bg-white flex items-center justify-between gap-3 shrink-0 z-30">
         {/* Left: Back + Inline Directly Editable Chat Title */}
@@ -626,7 +702,12 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                 <PanelLeftOpen className="w-4 h-4 shrink-0" />
               )}
               <span className="hidden sm:inline">
-                {leftPaneDoc ? 'Chiudi editor' : 'Apri PDF'}
+                {leftPaneDoc
+                  ? 'Chiudi editor'
+                  : (() => {
+                      const target = latestDiscussedDocId ? resolveDocById(latestDiscussedDocId) : null;
+                      return target && isPdfDocument(target) ? 'Apri PDF' : 'Apri documento';
+                    })()}
               </span>
             </button>
           )}
@@ -686,9 +767,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
         {leftPaneDoc && (
           <section
             aria-label="Editor documento affiancato"
-            className={`w-full ${
-              isSourcesDrawerOpen ? 'lg:w-[44%]' : 'lg:w-1/2'
-            } lg:min-w-[360px] h-full min-h-0 flex flex-col border-r border-[#e1e7e4] bg-[#f4f7f5] absolute inset-0 z-20 lg:static lg:z-auto shrink-0`}
+            className="w-full lg:w-1/2 xl:w-auto xl:flex-1 xl:min-w-[280px] h-full min-h-0 flex flex-col border-r border-[#e1e7e4] bg-[#f4f7f5] absolute inset-0 z-20 lg:static lg:z-auto shrink-0 xl:shrink"
           >
             {/* Left Pane Mini-Header: clean doc selector + close (and back-to-PDF when inspecting a diff) */}
             <div className="px-3.5 py-2 bg-[#fafcfb] border-b border-[#e4eae7] flex items-center justify-between gap-2 shrink-0">
@@ -717,7 +796,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {leftPaneTab === 'details' && (
+                {leftPaneTab === 'details' && isPdfDocument(leftPaneDoc) && (
                   <button
                     type="button"
                     onClick={() => setLeftPaneTab('reader')}
@@ -761,11 +840,20 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
           </section>
         )}
 
-        {/* RIGHT HALF (or 100% when closed): Conversation Column + Scoped Bottom PromptBar */}
-        <div className="flex-1 min-w-[320px] h-full flex flex-col relative bg-white overflow-hidden">
+        {/* RIGHT HALF (or 100% when closed): Conversation Column + Flex Footer PromptBar (keeps full 50% width when Fonti opens) */}
+        <div
+          data-chat-column
+          className={`${
+            leftPaneDoc ? 'flex-1 xl:flex-none xl:w-1/2 xl:shrink-0' : 'flex-1'
+          } min-w-0 h-full flex flex-col relative bg-white overflow-hidden`}
+        >
           <div
             ref={scrollRef}
-            className="flex-1 min-h-0 overflow-y-auto prompt-textarea-scroll px-5 sm:px-6 pb-32 pt-5"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+            }}
+            className="flex-1 min-h-0 overflow-y-auto prompt-textarea-scroll px-5 sm:px-6 pb-6 pt-5"
           >
             <div className={`${leftPaneDoc ? 'max-w-[660px]' : 'max-w-[740px]'} mx-auto space-y-6`}>
             {/* Clean empty state for a brand new chat */}
@@ -782,25 +870,30 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                   </p>
                 </div>
 
-                {activeDoc && (
-                  <div className="flex flex-wrap justify-center gap-2">
-                    {[
-                      'Riassumimi i punti principali di questo documento',
-                      'Quali sono le scadenze o gli obblighi indicati?',
-                      'Ci sono clausole critiche o dati mancanti?',
-                    ].map((promptText) => (
-                      <button
-                        key={promptText}
-                        type="button"
-                        onClick={() => handleSend(promptText)}
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#f7f7f7] hover:bg-[#def0e5] text-[13.5px] font-medium text-[#141414] hover:text-[#0f6b52] transition-colors cursor-pointer"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-[#28b28d]" />
-                        {promptText}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <div className="flex flex-wrap justify-center gap-2">
+                  {(activeDoc
+                    ? [
+                        'Riassumimi i punti principali di questo documento',
+                        'Quali sono le scadenze o gli obblighi indicati?',
+                        'Ci sono clausole critiche o dati mancanti?',
+                      ]
+                    : [
+                        'Quali scadenze ho nei miei documenti?',
+                        'Controlla se ci sono errori nelle bollette',
+                        'Crea un promemoria in calendario',
+                      ]
+                  ).map((promptText) => (
+                    <button
+                      key={promptText}
+                      type="button"
+                      onClick={() => handleSend(promptText)}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#f7f7f7] hover:bg-[#def0e5] text-[13.5px] font-medium text-[#141414] hover:text-[#0f6b52] transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#0f6b52]" />
+                      {promptText}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -950,8 +1043,30 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                           </div>
                         )}
                         <div className="bg-[#28b28d]/20 rounded-[19px] px-4 py-2.5 max-w-[580px]">
-                          <p className="text-[15.5px] leading-[1.45] text-[#191919]/85">
-                            {msg.content}
+                          <p className="text-[15.5px] leading-[1.45] text-[#191919]/85 whitespace-pre-wrap">
+                            {msg.content.split(/(@\[[^\]]+\])/g).map((seg, segIdx) => {
+                              const m = seg.match(/^@\[([^\]]+)\]$/);
+                              if (!m) return <React.Fragment key={segIdx}>{seg}</React.Fragment>;
+                              const label = m[1];
+                              const matchedSrc = currentSources.find(
+                                (s) => s.name.trim().toLowerCase() === label.trim().toLowerCase()
+                              );
+                              const isFolderMention = matchedSrc?.kind === 'folder';
+                              return (
+                                <span
+                                  key={segIdx}
+                                  data-mention-pill={label}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md bg-[#0f6b52]/15 text-[#0b5641] text-[13.5px] font-semibold align-baseline"
+                                >
+                                  {isFolderMention ? (
+                                    <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                                  ) : (
+                                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                                  )}
+                                  <span>@{label}</span>
+                                </span>
+                              );
+                            })}
                           </p>
                         </div>
                       </div>
@@ -998,6 +1113,152 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                         })}
                       </div>
                     )}
+
+                    {/* Inline Source Addition Confirmation Card (Confirm before adding non-source Archive docs/folders) */}
+                    {msg.pendingSourceProposal && !msg.isStreaming && (() => {
+                      const prop = msg.pendingSourceProposal;
+                      const hasNewerSourceProp = messages
+                        .slice(msgIdx + 1)
+                        .some((later) => Boolean(later.pendingSourceProposal));
+                      const isSuperseded =
+                        prop.status === 'superseded' ||
+                        (prop.status === 'pending' && hasNewerSourceProp);
+                      const proposedFolders = (prop.folderIds ?? []).map((fid, i) => ({
+                        id: fid,
+                        name: prop.folderNames?.[i] ?? fid,
+                        count: getFolderDescendantDocIds(fid, folders, documents).length,
+                      }));
+                      const proposedDocs = prop.docIds.map((did, i) => {
+                        const d = documents.find((x) => x.id === did);
+                        return {
+                          id: did,
+                          name: prop.docNames[i] ?? d?.name ?? did,
+                          meta: d ? `${d.format} · ${d.size}` : 'Documento Archivio',
+                        };
+                      });
+
+                      return (
+                        <div
+                          data-source-proposal-id={prop.id}
+                          data-source-proposal-status={isSuperseded ? 'superseded' : prop.status}
+                          className={`rounded-[20px] border p-4 space-y-3 max-w-[540px] transition-colors ${
+                            isSuperseded
+                              ? 'border-[#e1e4e3] bg-[#f4f5f5] opacity-75'
+                              : 'border-[#cde3d8] bg-[#f7faf8]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                                  isSuperseded
+                                    ? 'bg-[#e3e6e5] text-[#848d8a]'
+                                    : 'bg-[#def0e5] text-[#0f6b52]'
+                                }`}
+                              >
+                                <BookOpen className="w-4 h-4" />
+                              </span>
+                              <div className="min-w-0">
+                                <p
+                                  className={`text-[11px] font-semibold uppercase tracking-wider ${
+                                    isSuperseded ? 'text-[#848d8a]' : 'text-[#0f6b52]'
+                                  }`}
+                                >
+                                  Richiesta aggiunta alle Fonti
+                                </p>
+                                <p
+                                  className={`text-[14px] font-semibold ${
+                                    isSuperseded ? 'text-[#6c7572]' : 'text-[#141414]'
+                                  }`}
+                                >
+                                  Vuoi aggiungere queste fonti per consultarle?
+                                </p>
+                              </div>
+                            </div>
+                            {prop.status === 'confirmed' && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#def0e5] text-[#0f6b52] text-[12px] font-semibold shrink-0">
+                                <Check className="w-3.5 h-3.5" />
+                                Aggiunte
+                              </span>
+                            )}
+                            {prop.status === 'cancelled' && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#ecefef] text-[#5e6663] text-[12px] font-semibold shrink-0">
+                                Annullata
+                              </span>
+                            )}
+                            {isSuperseded && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#e3e6e5] text-[#5e6663] text-[12px] font-semibold shrink-0">
+                                Sostituita
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="space-y-1.5">
+                            {proposedFolders.map((f) => (
+                              <div
+                                key={f.id}
+                                className="flex items-center gap-2.5 px-3 py-2 rounded-[12px] bg-white border border-[#e3ece7]"
+                              >
+                                <FolderOpen className="w-4 h-4 text-[#0f6b52] shrink-0" />
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-[13.5px] font-semibold text-[#141414] truncate">
+                                    {f.name}
+                                  </p>
+                                  <p className="text-[11.5px] text-[#5e6663]">
+                                    Intera cartella · {f.count}{' '}
+                                    {f.count === 1 ? 'documento' : 'documenti'}
+                                  </p>
+                                </div>
+                              </div>
+                            ))}
+                            {proposedDocs.map((d) => (
+                              <div
+                                key={d.id}
+                                className="flex items-center gap-2.5 px-3 py-2 rounded-[12px] bg-white border border-[#e3ece7]"
+                              >
+                                <FileText className="w-4 h-4 text-[#d13b3b] shrink-0" />
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-[13.5px] font-semibold text-[#141414] truncate">
+                                    {d.name}
+                                  </p>
+                                  <p className="text-[11.5px] text-[#5e6663]">{d.meta}</p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+
+                          {prop.status === 'pending' && !isSuperseded && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  confirmSourceProposal(msg.id, prop.id, {
+                                    flowId: docId ? undefined : flowId,
+                                    docId,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13px] font-semibold cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                Conferma e aggiungi alle Fonti
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  cancelSourceProposal(msg.id, prop.id, {
+                                    flowId: docId ? undefined : flowId,
+                                    docId,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-white hover:bg-[#f1f3f2] border border-[#dce3df] text-[#4a5451] text-[13px] font-semibold cursor-pointer"
+                              >
+                                Annulla
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Inline Calendar Event Proposal Card (Problema 8: Confirm / Cancel before saving; older proposals greyed-out) */}
                     {msg.pendingCalendarProposal && !msg.isStreaming && (() => {
@@ -1097,10 +1358,25 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                                 <strong>Luogo:</strong> {ev.location}
                               </p>
                             )}
+                            {ev.reminder && ev.reminder !== 'Nessuno' && (
+                              <p>
+                                <strong>Promemoria:</strong> {ev.reminder}
+                              </p>
+                            )}
+                            {ev.description && (
+                              <p className="line-clamp-2">
+                                <strong>Note:</strong> {ev.description}
+                              </p>
+                            )}
+                            {ev.attachments && ev.attachments.length > 0 && (
+                              <p>
+                                <strong>Allegati:</strong> {ev.attachments.length}
+                              </p>
+                            )}
                           </div>
 
                           {prop.status === 'pending' && !isSuperseded && (
-                            <div className="flex items-center gap-2 pt-1">
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1113,6 +1389,20 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                               >
                                 <Check className="w-3.5 h-3.5" />
                                 Conferma
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openEventModal(
+                                    ev.type ?? (ev.isAllDay ? 'scadenza' : 'appuntamento'),
+                                    ev.date,
+                                    { ...ev }
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white hover:bg-[#edf5f1] border border-[#cde0d7] text-[#0f6b52] text-[13px] font-semibold cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                Modifica dettagli
                               </button>
                               <button
                                 type="button"
@@ -1491,19 +1781,20 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
           </div>
           </div>
 
-          {/* Scoped Bottom Floating PromptBar (always centered inside the chat pane!) */}
-          <div className="absolute inset-x-0 bottom-5 px-4 sm:px-6 z-10 pointer-events-none">
-            <div className="pointer-events-auto">
+          {/* Flex-flow Bottom PromptBar (never covers messages when expanded!) */}
+          <div className="shrink-0 px-4 sm:px-6 pt-2 pb-4 bg-white border-t border-[#eff2f1] z-10">
+            <div className={`${leftPaneDoc ? 'max-w-[660px]' : 'max-w-[740px]'} mx-auto`}>
               <PromptBar
                 maxLines={5}
                 onSubmitPrompt={handleSend}
                 onActivateLiveVoice={handleActivateLiveVoice}
+                mentionableSources={currentSources}
               />
             </div>
           </div>
         </div>
 
-        {/* Docked Lateral Fonti Side Panel (shares space with chat & reader, no dimmed backdrop) */}
+        {/* Docked Lateral Fonti Side Panel (overlay below xl to prevent squeezing Split-View) */}
         {isSourcesDrawerOpen && (() => {
           const allSourcesActive =
             currentSources.length > 0 && activeSourcesCount === currentSources.length;
@@ -1520,7 +1811,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
           return (
             <aside
               aria-label="Fonti della chat"
-              className="w-full lg:w-[280px] xl:w-[310px] h-full min-h-0 bg-white border-l border-[#e2e8e5] flex flex-col shrink-0 absolute inset-0 z-20 lg:static lg:z-auto animate-drawer-in"
+              className="w-full max-w-[340px] xl:max-w-none xl:w-[310px] h-full min-h-0 bg-white border-l border-[#e2e8e5] shadow-xl xl:shadow-none flex flex-col shrink-0 absolute right-0 top-0 bottom-0 z-30 xl:static xl:z-auto animate-drawer-in"
             >
               <input
                 ref={sourcePcInputRef}
@@ -1637,47 +1928,159 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                         type="text"
                         value={sourceArchiveSearch}
                         onChange={(e) => setSourceArchiveSearch(e.target.value)}
-                        placeholder="Cerca documento…"
-                        aria-label="Cerca documento in Archivio"
+                        placeholder="Cerca cartella o documento…"
+                        aria-label="Cerca cartella o documento in Archivio"
                         className="w-full h-8 pl-8 pr-2.5 rounded-full bg-white border border-[#d6e0dc] text-[12.5px] text-[#141414] placeholder:text-[#8a9390] focus:outline-none focus:border-[#0f6b52]"
                       />
                     </div>
-                    <div className="max-h-[180px] overflow-y-auto prompt-textarea-scroll space-y-1 pr-0.5">
-                      {filteredArchiveDocsForSources.length === 0 ? (
+                    <div className="max-h-[240px] overflow-y-auto prompt-textarea-scroll space-y-1.5 pr-0.5">
+                      {filteredArchiveFoldersForSources.length === 0 &&
+                      filteredArchiveDocsForSources.length === 0 ? (
                         <p className="text-[12px] text-[#6b7270] text-center py-3">
-                          Nessun documento trovato.
+                          Nessuna cartella o documento trovato.
                         </p>
                       ) : (
-                        filteredArchiveDocsForSources.map((archDoc) => {
-                          const alreadyIn = currentSources.some(
-                            (s) => s.docId === archDoc.id || s.id === archDoc.id
-                          );
-                          return (
-                            <button
-                              key={archDoc.id}
-                              type="button"
-                              disabled={alreadyIn}
-                              onClick={() => handleAddArchiveDocToSources(archDoc)}
-                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[10px] border text-left transition-colors ${
-                                alreadyIn
-                                  ? 'bg-[#edf5f1]/70 border-[#d6e6de] text-[#6b7270] cursor-default'
-                                  : 'bg-white hover:bg-[#edf5f1] border-[#e2e8e5] hover:border-[#cde2d8] text-[#141414] cursor-pointer'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 min-w-0 flex-1">
-                                <FileText className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />
-                                <span className="text-[12.5px] font-medium truncate">
-                                  {archDoc.name}
-                                </span>
+                        <>
+                          {filteredArchiveFoldersForSources.length > 0 && (() => {
+                            const showFolders =
+                              isSourceFoldersExpanded || Boolean(sourceArchiveSearch.trim());
+                            return (
+                              <div className="rounded-[12px] border border-[#dfe8e4] bg-white overflow-hidden">
+                                <button
+                                  type="button"
+                                  onClick={() => setIsSourceFoldersExpanded((v) => !v)}
+                                  aria-expanded={showFolders}
+                                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-[#f4f8f6] text-left transition-colors cursor-pointer"
+                                >
+                                  <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1c2421]">
+                                    <ChevronRight
+                                      className={`w-3.5 h-3.5 text-[#0f6b52] transition-transform duration-150 ${
+                                        showFolders ? 'rotate-90' : ''
+                                      }`}
+                                    />
+                                    <FolderOpen className="w-3.5 h-3.5 text-[#0f6b52]" />
+                                    <span>Cartelle</span>
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded-full bg-[#edf5f1] text-[#0f6b52] text-[11px] font-bold">
+                                    {filteredArchiveFoldersForSources.length}
+                                  </span>
+                                </button>
+                                {showFolders && (
+                                  <div className="p-1.5 pt-0.5 space-y-1 border-t border-[#eef3f1]">
+                                    {filteredArchiveFoldersForSources.map((archFolder) => {
+                                      const alreadyIn = currentSources.some(
+                                        (s) => s.kind === 'folder' && s.folderId === archFolder.id
+                                      );
+                                      const fDocCount = getFolderDescendantDocIds(
+                                        archFolder.id,
+                                        folders,
+                                        documents
+                                      ).length;
+                                      return (
+                                        <button
+                                          key={archFolder.id}
+                                          type="button"
+                                          disabled={alreadyIn}
+                                          onClick={() => handleAddArchiveFolderToSources(archFolder)}
+                                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[10px] border text-left transition-colors ${
+                                            alreadyIn
+                                              ? 'bg-[#edf5f1]/70 border-[#d6e6de] text-[#6b7270] cursor-default'
+                                              : 'bg-white hover:bg-[#edf5f1] border-[#e2e8e5] hover:border-[#cde2d8] text-[#141414] cursor-pointer'
+                                          }`}
+                                        >
+                                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                                            <FolderOpen
+                                              className="w-3.5 h-3.5 shrink-0"
+                                              style={{ color: archFolder.color || '#0f6b52' }}
+                                            />
+                                            <div className="min-w-0">
+                                              <span className="block text-[12.5px] font-medium truncate">
+                                                {archFolder.name}
+                                              </span>
+                                              <span className="block text-[10.5px] text-[#5e6663]">
+                                                {fDocCount}{' '}
+                                                {fDocCount === 1 ? 'documento' : 'documenti'}
+                                              </span>
+                                            </div>
+                                          </div>
+                                          {alreadyIn ? (
+                                            <Check className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />
+                                          ) : (
+                                            <Plus className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />
+                                          )}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
                               </div>
-                              {alreadyIn ? (
-                                <Check className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />
-                              ) : (
-                                <Plus className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />
-                              )}
-                            </button>
-                          );
-                        })
+                            );
+                          })()}
+
+                          {filteredArchiveDocsForSources.length > 0 && (() => {
+                            const showDocs =
+                              isSourceDocsExpanded || Boolean(sourceArchiveSearch.trim());
+                            return (
+                              <div className="rounded-[12px] border border-[#dfe8e4] bg-white overflow-hidden">
+                                <button
+                                  type="button"
+                                  onClick={() => setIsSourceDocsExpanded((v) => !v)}
+                                  aria-expanded={showDocs}
+                                  className="w-full flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-[#f4f8f6] text-left transition-colors cursor-pointer"
+                                >
+                                  <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#1c2421]">
+                                    <ChevronRight
+                                      className={`w-3.5 h-3.5 text-[#0f6b52] transition-transform duration-150 ${
+                                        showDocs ? 'rotate-90' : ''
+                                      }`}
+                                    />
+                                    <FileText className="w-3.5 h-3.5 text-[#0f6b52]" />
+                                    <span>Documenti</span>
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded-full bg-[#edf5f1] text-[#0f6b52] text-[11px] font-bold">
+                                    {filteredArchiveDocsForSources.length}
+                                  </span>
+                                </button>
+                                {showDocs && (
+                                  <div className="p-1.5 pt-0.5 space-y-1 border-t border-[#eef3f1]">
+                                    {filteredArchiveDocsForSources.map((archDoc) => {
+                                      const alreadyIn = currentSources.some(
+                                        (s) =>
+                                          s.kind !== 'folder' &&
+                                          (s.docId === archDoc.id || s.id === archDoc.id)
+                                      );
+                                      return (
+                                        <button
+                                          key={archDoc.id}
+                                          type="button"
+                                          disabled={alreadyIn}
+                                          onClick={() => handleAddArchiveDocToSources(archDoc)}
+                                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[10px] border text-left transition-colors ${
+                                            alreadyIn
+                                              ? 'bg-[#edf5f1]/70 border-[#d6e6de] text-[#6b7270] cursor-default'
+                                              : 'bg-white hover:bg-[#edf5f1] border-[#e2e8e5] hover:border-[#cde2d8] text-[#141414] cursor-pointer'
+                                          }`}
+                                        >
+                                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                                            <FileText className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />
+                                            <span className="text-[12.5px] font-medium truncate">
+                                              {archDoc.name}
+                                            </span>
+                                          </div>
+                                          {alreadyIn ? (
+                                            <Check className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />
+                                          ) : (
+                                            <Plus className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />
+                                          )}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </>
                       )}
                     </div>
                   </div>
@@ -1699,12 +2102,20 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                   </div>
                 ) : (
                   currentSources.map((source) => {
+                    const isFolderSource = source.kind === 'folder' && Boolean(source.folderId);
+                    const folderDocCount =
+                      isFolderSource && source.folderId
+                        ? getFolderDescendantDocIds(source.folderId, folders, documents).length
+                        : 0;
                     const targetDocId = source.docId ?? source.id;
                     const isInArchive =
-                      source.isInArchive || documents.some((d) => d.id === targetDocId);
+                      isFolderSource ||
+                      source.isInArchive ||
+                      documents.some((d) => d.id === targetDocId);
                     const justArchived = recentlyArchivedIds.includes(targetDocId);
-                    const matchedSourceDoc =
-                      documents.find((d) => d.id === targetDocId) ?? source.transientDoc;
+                    const matchedSourceDoc = !isFolderSource
+                      ? documents.find((d) => d.id === targetDocId) ?? source.transientDoc
+                      : undefined;
                     const isUnreadable =
                       matchedSourceDoc?.readStatus === 'unreadable' ||
                       matchedSourceDoc?.readStatus === 'too_large';
@@ -1712,6 +2123,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                     return (
                       <div
                         key={source.id}
+                        data-source-kind={isFolderSource ? 'folder' : 'document'}
                         className={`rounded-[13px] px-3 py-2.5 border flex items-center justify-between gap-2 transition-all ${
                           source.isActive
                             ? 'bg-[#f6faf8] border-[#dce7e2] hover:bg-[#edf5f1]'
@@ -1721,24 +2133,51 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                         <button
                           type="button"
                           onClick={() => {
-                            openDocumentInSplitView(targetDocId);
-                            if (window.innerWidth < 1024) {
-                              setIsSourcesDrawerOpen(false);
+                            if (isFolderSource && source.folderId) {
+                              openActionLinkInNewTab({
+                                label: source.name,
+                                type: 'archive',
+                                folderId: source.folderId,
+                              });
+                            } else {
+                              openDocumentInSplitView(targetDocId);
+                              if (window.innerWidth < 1024) {
+                                setIsSourcesDrawerOpen(false);
+                              }
                             }
                           }}
                           className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
-                          title={`Apri ${source.name} nell’editor a sinistra`}
+                          title={
+                            isFolderSource
+                              ? `Apri cartella ${source.name} in Archivio`
+                              : `Apri ${source.name} nell’editor a sinistra`
+                          }
                         >
-                          <FileText
-                            className={`w-4 h-4 shrink-0 ${
-                              isUnreadable ? 'text-red-600' : 'text-[#d13b3b]'
-                            }`}
-                          />
+                          {isFolderSource ? (
+                            <FolderOpen
+                              className="w-4 h-4 shrink-0"
+                              style={{ color: source.folderColor || '#0f6b52' }}
+                            />
+                          ) : (
+                            <FileText
+                              className={`w-4 h-4 shrink-0 ${
+                                isUnreadable ? 'text-red-600' : 'text-[#d13b3b]'
+                              }`}
+                            />
+                          )}
                           <div className="min-w-0">
                             <span className="block text-[13px] font-medium text-[#141414] truncate">
                               {source.name}
                             </span>
-                            {isUnreadable ? (
+                            {isFolderSource ? (
+                              <span className="block text-[11px] text-[#5e6663]">
+                                {!source.isActive
+                                  ? 'Esclusa dalla chat'
+                                  : `Cartella · ${folderDocCount} ${
+                                      folderDocCount === 1 ? 'documento' : 'documenti'
+                                    }`}
+                              </span>
+                            ) : isUnreadable ? (
                               <span className="block text-[10.5px] text-red-700 font-semibold">
                                 {matchedSourceDoc?.readStatus === 'too_large'
                                   ? 'Troppo grande'
@@ -1765,11 +2204,12 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                             <button
                               type="button"
                               onClick={() => setSourcePendingArchive(source)}
-                              className="w-7 h-7 rounded-full bg-white hover:bg-[#0f6b52] text-[#0f6b52] hover:text-white border border-[#cde0d7] flex items-center justify-center transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1 h-7 px-2 rounded-full bg-white hover:bg-[#0f6b52] text-[#0f6b52] hover:text-white border border-[#cde0d7] text-[11px] font-semibold transition-colors cursor-pointer"
                               title="Salva in Archivio"
                               aria-label={`Salva ${source.name} in Archivio`}
                             >
-                              <Plus className="w-3.5 h-3.5" />
+                              <FolderPlus className="w-3 h-3" />
+                              <span>Archivia</span>
                             </button>
                           ) : justArchived ? (
                             <span
@@ -1806,10 +2246,26 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                             }
                           >
                             {source.isActive ? (
-                              <CheckCircle2 className="w-4 h-4 text-[#28b28d]" />
+                              <CheckCircle2 className="w-4 h-4 text-[#0f6b52]" />
                             ) : (
-                              <Circle className="w-4 h-4 text-[#999]" />
+                              <Circle className="w-4 h-4 text-[#7d8683]" />
                             )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (demoMode) {
+                                setDemoSources((prev) => prev.filter((s) => s.id !== source.id));
+                              } else {
+                                removeChatSource(flowId, source.id, docId);
+                              }
+                            }}
+                            className="w-7 h-7 rounded-full flex items-center justify-center text-[#5e6663] hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                            title="Rimuovi fonte dalla chat"
+                            aria-label={`Rimuovi ${source.name} dalla chat`}
+                          >
+                            <X className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>

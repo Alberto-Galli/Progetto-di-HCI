@@ -1,11 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
 import { PromptBar, type PromptBarStateSnapshot } from './PromptBar';
-import type { DocumentItem } from '../types/app';
-
-const CLOSE_DISTANCE_PX = 72;
-const HOVER_INTENT_MS = 300;
+import type { DocumentItem, FolderItem } from '../types/app';
 
 export const FloatingHousePrompt: React.FC = () => {
   const { navigateTo, sendChatMessage, chatThreads, activeChatSessionId, chatHistory } =
@@ -13,8 +11,6 @@ export const FloatingHousePrompt: React.FC = () => {
   const { startVoiceSession } = useVoiceAgentContext();
 
   const [isExpanded, setIsExpanded] = useState(false);
-  const [isHoveringPill, setIsHoveringPill] = useState(false);
-  const [shouldAutoFocus, setShouldAutoFocus] = useState(false);
   const [barState, setBarState] = useState<PromptBarStateSnapshot>({
     hasContent: false,
     hasOpenPopover: false,
@@ -22,89 +18,56 @@ export const FloatingHousePrompt: React.FC = () => {
   });
 
   const expandedWrapperRef = useRef<HTMLDivElement | null>(null);
-  const hoverTimerRef = useRef<number | null>(null);
+  const pillRef = useRef<HTMLButtonElement | null>(null);
 
   const isLockedOpen = barState.hasContent || barState.hasOpenPopover || barState.isDictating;
-
-  const clearHoverTimer = useCallback(() => {
-    if (hoverTimerRef.current !== null) {
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = null;
-    }
-  }, []);
-
-  // Cleanup hover intent timer on unmount
-  useEffect(() => {
-    return () => {
-      clearHoverTimer();
-    };
-  }, [clearHoverTimer]);
 
   const handleStateChange = useCallback((next: PromptBarStateSnapshot) => {
     setBarState(next);
   }, []);
 
-  const handlePillMouseEnter = () => {
-    setIsHoveringPill(true);
-    clearHoverTimer();
-    hoverTimerRef.current = window.setTimeout(() => {
-      hoverTimerRef.current = null;
-      setIsHoveringPill(false);
-      setShouldAutoFocus(false);
-      setIsExpanded(true);
-    }, HOVER_INTENT_MS);
-  };
-
-  const handlePillMouseLeave = () => {
-    setIsHoveringPill(false);
-    clearHoverTimer();
-  };
+  const handleClose = useCallback(() => {
+    setIsExpanded(false);
+    window.requestAnimationFrame(() => pillRef.current?.focus());
+  }, []);
 
   const handlePillClick = () => {
-    clearHoverTimer();
-    setIsHoveringPill(false);
-    setShouldAutoFocus(true);
     setIsExpanded(true);
   };
 
-  // Collapse when pointer moves > CLOSE_DISTANCE_PX away OR user clicks outside (only if empty & idle)
+  // Close with Escape (when no inner popover is open) or click outside (when empty & idle)
   useEffect(() => {
-    if (!isExpanded || isLockedOpen) return;
+    if (!isExpanded) return;
 
-    const handleMouseMove = (e: MouseEvent) => {
-      const container = expandedWrapperRef.current;
-      if (!container) return;
-      const rect = container.getBoundingClientRect();
-      const isFarOutside =
-        e.clientX < rect.left - CLOSE_DISTANCE_PX ||
-        e.clientX > rect.right + CLOSE_DISTANCE_PX ||
-        e.clientY < rect.top - CLOSE_DISTANCE_PX ||
-        e.clientY > rect.bottom + CLOSE_DISTANCE_PX;
-
-      if (isFarOutside) {
-        setIsExpanded(false);
-        setShouldAutoFocus(false);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !barState.hasOpenPopover) {
+        e.stopPropagation();
+        handleClose();
       }
     };
 
     const handleMouseDown = (e: MouseEvent) => {
+      if (isLockedOpen) return;
       const container = expandedWrapperRef.current;
       if (!container) return;
       if (!container.contains(e.target as Node)) {
         setIsExpanded(false);
-        setShouldAutoFocus(false);
       }
     };
 
-    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('keydown', handleKeyDown);
     document.addEventListener('mousedown', handleMouseDown);
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('mousedown', handleMouseDown);
     };
-  }, [isExpanded, isLockedOpen]);
+  }, [isExpanded, isLockedOpen, barState.hasOpenPopover, handleClose]);
 
-  const handleSubmitPrompt = (text: string, attachedDocs: DocumentItem[]) => {
+  const handleSubmitPrompt = (
+    text: string,
+    attachedDocs: DocumentItem[],
+    attachedFolders: FolderItem[] = []
+  ) => {
     const flowId = 'trovare-informazione';
     const hasOngoingMessages = (chatThreads[flowId]?.length ?? 0) > 0;
     const activeSessionId = activeChatSessionId[flowId];
@@ -118,17 +81,16 @@ export const FloatingHousePrompt: React.FC = () => {
         : fallbackTitle;
 
     setIsExpanded(false);
-    setShouldAutoFocus(false);
     navigateTo('/chat/trovare-informazione', tabTitle, 'chat');
     sendChatMessage(flowId, text, undefined, {
       attachedDocs,
+      attachedFolders,
       resetThread: false,
     });
   };
 
   const handleActivateLiveVoice = () => {
     setIsExpanded(false);
-    setShouldAutoFocus(false);
     navigateTo('/voce-live', 'House · Voce', 'voice');
     void startVoiceSession();
   };
@@ -137,16 +99,11 @@ export const FloatingHousePrompt: React.FC = () => {
     <div className="pointer-events-none absolute inset-x-0 bottom-4 z-40 flex justify-center px-4 sm:px-6">
       {!isExpanded ? (
         <button
+          ref={pillRef}
           type="button"
-          onMouseEnter={handlePillMouseEnter}
-          onMouseLeave={handlePillMouseLeave}
           onClick={handlePillClick}
-          className={`pointer-events-auto h-10 px-6 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer transition-all duration-200 animate-modal-in ${
-            isHoveringPill
-              ? 'bg-[#e3e9e6] border-[#c4d3cc] scale-[1.03] shadow-[0_8px_24px_rgba(15,107,82,0.14)]'
-              : 'bg-[#f1f3f2]/95 border-[#d9dedc] shadow-[0_6px_20px_rgba(0,0,0,0.08)]'
-          }`}
-          title="Soffermati o clicca per chiedere qualcosa ad House"
+          className="pointer-events-auto h-10 px-6 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer transition-all duration-200 animate-modal-in bg-[#f1f3f2]/95 hover:bg-[#e3e9e6] border-[#d9dedc] hover:border-[#c4d3cc] shadow-[0_6px_20px_rgba(0,0,0,0.08)]"
+          title="Clicca per chiedere qualcosa ad House"
           aria-label="Apri barra comandi House"
         >
           <span className="font-pacifico text-[20px] text-[#0f6b52] leading-none select-none">
@@ -156,15 +113,26 @@ export const FloatingHousePrompt: React.FC = () => {
       ) : (
         <div
           ref={expandedWrapperRef}
-          className="pointer-events-auto w-full max-w-[740px] animate-modal-in"
+          className="pointer-events-auto w-full max-w-[740px] flex items-end gap-2 animate-modal-in"
         >
-          <PromptBar
-            maxLines={5}
-            autoFocus={shouldAutoFocus}
-            onSubmitPrompt={handleSubmitPrompt}
-            onActivateLiveVoice={handleActivateLiveVoice}
-            onStateChange={handleStateChange}
-          />
+          <div className="flex-1 min-w-0">
+            <PromptBar
+              maxLines={5}
+              autoFocus
+              onSubmitPrompt={handleSubmitPrompt}
+              onActivateLiveVoice={handleActivateLiveVoice}
+              onStateChange={handleStateChange}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={handleClose}
+            className="w-10 h-10 mb-3 rounded-full bg-white hover:bg-[#f2f5f3] border border-[#dce3e0] shadow-[0_4px_14px_rgba(0,0,0,0.08)] flex items-center justify-center text-[#4a524f] cursor-pointer shrink-0 transition-colors"
+            title="Chiudi barra comandi (Esc)"
+            aria-label="Chiudi barra comandi House"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
     </div>

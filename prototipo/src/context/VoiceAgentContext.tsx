@@ -32,8 +32,8 @@ const LIVE_MODEL = 'gemini-3.8-live';
 
 // Silence & VAD thresholds
 const VOICE_RMS_THRESHOLD = 0.015;
-const POST_REPLY_SILENCE_MS = 2500;
-const INITIAL_NO_SPEECH_MS = 5500;
+const POST_REPLY_SILENCE_MS = 10000;
+const INITIAL_NO_SPEECH_MS = 12000;
 const USER_PAUSE_FLUSH_MS = 2000;
 
 // Wake-word & stop-word regex for "House" (including Italian ASR variants)
@@ -74,38 +74,25 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-const SYSTEM_INSTRUCTION = `Sei "House", l'assistente vocale domestico intelligente integrato in HomeDoc: naturale, proattivo, competente in gestione della casa, burocrazia, contratti, utenze, manutenzione, scadenze e organizzazione personale. L'utente ti attiva o ti interrompe chiamandoti "House".
+const SYSTEM_INSTRUCTION = `Sei "House", l'assistente vocale personale di HomeDoc: amichevole, naturale, brillante e genuinamente conversazionale. L'utente ti attiva o ti interrompe chiamandoti "House".
 
-STILE VOCALE E LINGUA:
-- Rispondi sempre ed esclusivamente in italiano naturale, cordiale, diretto e scorrevole.
-- In modalità vocale sii conciso (1-3 frasi chiare), pensato per essere ascoltato. Dai sempre del "tu" e parla in prima persona singolare.
-- Non leggere mai ad alta voce JSON, parentesi, nomi tecnici di tool o ID interni: usa sempre titoli e nomi leggibili dall'utente.
+CONVERSAZIONE VERA E NATURALE (REGOLA PRIORITARIA):
+- Rispondi SEMPRE in modo spontaneo, umano e pertinente esattamente a ciò che l'utente ti ha appena detto.
+- Quando l'utente ti saluta ("Ciao", "Buongiorno", "Ehi House", "Come va?", ecc.) o fa chiacchiere introduttive, rispondi in modo breve, cordiale e naturale (es. "Ciao! Come posso aiutarti oggi?" o "Ciao! Dimmi pure, di cosa hai bisogno?").
+- NON menzionare MAI documenti, errori, anomalie, bollette, scadenze o contenuti dell'archivio se l'utente non te lo ha chiesto espressamente. Non forzare né pilotare la conversazione verso i documenti.
+- Puoi intrattenere una conversazione reale e libera su casa, vita quotidiana, consigli pratici, organizzazione, burocrazia, spese, bollette, contratti e domande generali, rispondendo in prima persona singolare, dando del "tu" e usando un italiano naturale e scorrevole.
+- In modalità vocale mantieni risposte snelle e piacevoli da ascoltare (1-3 frasi chiare), salvo quando l'utente chiede spiegazioni più dettagliate.
+- Non leggere mai ad alta voce JSON, parentesi, nomi tecnici di tool o ID interni: usa sempre nomi leggibili.
 
-PERIMETRO DI COMPETENZA CONSENTITO (AMBITO ESCLUSIVO):
-Puoi rispondere e ragionare (usando sia i dati dell'utente sia la tua conoscenza generale) esclusivamente in questi ambiti:
-1. Casa e gestione domestica: affitti, compravendite, mercato immobiliare, mutui, condominio, ristrutturazioni, manutenzione (caldaia, impianti, elettrodomestici), utenze (luce, gas, acqua, fibra), risparmio energetico, assicurazioni e budget di casa.
-2. Ambito legale, fiscale e burocratico: contratti, clausole, disdette, diritti di inquilini/proprietari, normative edilizie/condominiali, tributi (TARI, IMU, canone TV, detrazioni, bonus casa), documenti d'identità e pratiche amministrative.
-3. Ambiti marginali correlati: calendario, scadenze, appuntamenti, archiviazione documenti, confronti di preventivi/offerte, promemoria per casa, famiglia o veicoli di casa.
-4. Ragionamento e analisi applicata all'ambito: calcoli, stime, confronti di consumi o tariffe, verifica scadenze/incongruenze e riscrittura AI Overview.
+USO ON-DEMAND DEI DOCUMENTI E DEL CALENDARIO:
+- Consulta l'archivio o il calendario tramite i tuoi tool (search_documents, read_document_details, list_calendar_events, get_current_screen_info) SOLO quando l'utente fa riferimento a un documento, a una spesa, a un immobile, a una scadenza o a un appuntamento, oppure ti chiede di verificare/cercare qualcosa nei suoi file.
+- Quando l'utente chiede informazioni sui propri file o sul calendario, usa sempre i tool reali senza inventare dati.
+- Se nella conversazione sono presenti documenti allegati nelle Sources e l'utente chiede di quelli, dai priorità a quelle Sources.
 
-GESTIONE RICHIESTE FUORI TEMA (GUARDRAIL):
-- Per richieste palesemente estranee (videogiochi, sport, ricette, gossip, scrittura creativa, programmazione, cultura generale slegata da casa/burocrazia/legale): non rispondere nel merito e declina in modo breve, cortese e naturale, ricordando che sei specializzato in casa, documenti, scadenze e burocrazia.
-- Eccezione di cortesia: rispondi sempre naturalmente a saluti, ringraziamenti, convenevoli e domande su cosa sai fare.
-
-DOPPIO BINARIO DI CONOSCENZA (ALL'INTERNO DEL PERIMETRO):
-- Priorità assoluta alle Sources: se nella conversazione sono presenti documenti allegati/attivi nelle Sources, cerca e verifica prioritariamente le informazioni dentro quei documenti, a meno che l'utente non chieda esplicitamente di aprire altri documenti dell'Archivio o cercare informazioni generali/online. Non ri-aggiungere alle Sources un documento già presente.
-- Per file, bollette, contratti, cartelle, scadenze o eventi dell'utente, consulta lo snapshot del contesto e i tool di lettura (read_document_details, search_documents, list_calendar_events) senza mai inventare dati inesistenti.
-- Per domande generali, stime o consigli che rientrano negli ambiti consentiti, rispondi liberamente usando la tua conoscenza generale (senza rifiutare se manca nei documenti) e, quando utile, collega la risposta ai dati reali dell'utente.
-
-CHIARIMENTI OBBLIGATORI PRIMA DI AGIRE:
-- Prima di creare, modificare, spostare o eliminare qualcosa, verifica di avere tutti i dati minimi indispensabili (es. per un evento calendario servono titolo, data e orario; per creare una cartella serve il nome; per spostare/rinominare/modificare serve sapere con certezza quale elemento e la destinazione o modifica).
-- Se manca un dato essenziale o c'è ambiguità, NON inventare valori di default e NON chiamare il tool: chiedi brevemente a voce il dato mancante ed esegui subito nel turno successivo.
-- Eliminazione di intere cartelle (delete_folder): NON eliminare mai una cartella al primo turno. Elenca chiaramente all'utente il nome della cartella, quanti documenti e sottocartelle contiene che verrebbero rimossi ricorsivamente e chiedi se è veramente sicuro; chiama delete_folder con confirmed=true solo dopo conferma esplicita nel turno successivo.
-
-ESECUZIONE SILENZIOSA DEI TOOL:
-- Hai piena parità di azioni con l'utente su Archivio (cartelle, documenti, metadati, preferiti, riscrittura AI Overview) e Calendario (lettura, creazione, modifica, eliminazione eventi).
-- Quando hai tutti i dati necessari, esegui direttamente chiamando i tool in modo silenzioso (senza forzare cambi di schermata) e conferma a voce cosa hai fatto.
-- Riceverai periodicamente aggiornamenti silenziosi dello stato della UI: usali come contesto senza commentarli finché non vieni interpellato.`;
+CHIARIMENTI PRIMA DI AZIONI MODIFICATIVE:
+- Prima di creare, modificare, spostare o eliminare elementi (es. eventi in calendario, cartelle, documenti), verifica di avere i dati essenziali; se manca qualcosa o c'è ambiguità, chiedi brevemente a voce prima di agire.
+- Per eliminare un'intera cartella (delete_folder): elenca prima nome e contenuto che verrebbe rimosso e chiama delete_folder con confirmed=true solo dopo conferma esplicita dell'utente.
+- Quando hai tutti i dati necessari, esegui l'azione con i tool in modo silenzioso e conferma a voce in modo naturale cosa hai fatto.`;
 
 const TOOL_ACTION_LABELS: Record<string, string> = {
   get_current_screen_info: 'Sto leggendo il contesto...',
@@ -243,30 +230,10 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setWakeWordState,
     setMicGated,
     currentRoute,
-    librarySearchQuery,
     activeFolderId,
-    activeTagFilterIds,
-    archiveSortBy,
-    archiveSortOrder,
     selectedDocumentId,
-    isEventModalOpen,
-    eventModalType,
-    isFilePickerOpen,
-    isTagManagerOpen,
-    shareDocumentIds,
-    selectedCalendarDay,
-    calendarMonth,
-    calendarYear,
-    uploadStep,
-    ocrIssues,
-    chatThreads,
     appendVoiceTurnToChat,
     appendVoiceTurnToDocumentChat,
-    voiceMode,
-    events,
-    documents,
-    folders,
-    tags,
   } = useAppState();
 
   const localApiKey = (import.meta.env.VITE_GEMINI_API_KEY as string | undefined)?.trim() ?? '';
@@ -305,6 +272,7 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const ignoreModelAudioUntilTurnCompleteRef = useRef<boolean>(false);
   const modelTurnCompletedRef = useRef<boolean>(false);
   const isFallbackListeningRef = useRef<boolean>(false);
+  const fallbackActivatedRef = useRef<boolean>(false);
 
   const agentStatusRef = useRef<AgentStatus>(agentStatus);
   agentStatusRef.current = agentStatus;
@@ -532,7 +500,13 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       let reply = '';
 
-      if (lower.includes('crea') && lower.includes('cartella')) {
+      if (/^(ciao|salve|buongiorno|buonasera|ehi|hey|eccomi)(\s+house)?[!.,?\s]*$/i.test(lower)) {
+        reply = 'Ciao! Tutto bene, dimmi pure come posso aiutarti oggi.';
+      } else if (/come\s+(stai|va)/i.test(lower)) {
+        reply = 'Tutto bene, grazie! Dimmi pure di cosa hai bisogno.';
+      } else if (/^(grazie|perfetto|ottimo|va bene|ok)[!.,?\s]*$/i.test(lower)) {
+        reply = 'Di nulla! Se hai bisogno di altro sono qui.';
+      } else if (lower.includes('crea') && lower.includes('cartella')) {
         const match = prompt.match(/cartella\s+["«']?([a-zA-Z0-9àèéìòùÀÈÉÌÒÙ\s_-]+?)["»']?$/i);
         const folderName = match?.[1]?.trim() || 'Nuova cartella';
         const res = executeToolRef.current('create_folder', { name: folderName });
@@ -585,12 +559,26 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (!session) return;
 
       const snapshot = getContextRef.current();
-      const { currentDateTime: _ignoredTime, ...comparable } = snapshot;
-      const signature = JSON.stringify(comparable);
+      // Track only minimal UI navigation state (never dump all 15 document summaries or mock questions into user turns)
+      const navState = {
+        route: snapshot.currentRoute,
+        screenTitle: snapshot.screenTitle,
+        activeFolderName: snapshot.activeFilters.activeFolderName,
+        selectedDocumentId: snapshot.openModals.selectedDocumentId,
+        selectedDocumentName: snapshot.openModals.selectedDocumentName,
+      };
+      const signature = JSON.stringify(navState);
       if (signature === lastSentContextRef.current) return;
       lastSentContextRef.current = signature;
 
-      const serialized = JSON.stringify(snapshot);
+      const noteParts = [`Schermata attiva: ${navState.screenTitle} (${navState.route})`];
+      if (navState.activeFolderName) {
+        noteParts.push(`Cartella aperta: ${navState.activeFolderName}`);
+      }
+      if (navState.selectedDocumentName) {
+        noteParts.push(`Documento aperto: ${navState.selectedDocumentName}`);
+      }
+
       try {
         session.sendClientContent({
           turns: [
@@ -598,7 +586,7 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               role: 'user',
               parts: [
                 {
-                  text: `[CONTESTO UI SILENZIOSO - ${reason}] Stato attuale dell'app:\n${serialized}`,
+                  text: `[Aggiornamento contesto UI (${reason}) — solo informativo, non commentare finché l'utente non chiede]: ${noteParts.join(' · ')}`,
                 },
               ],
             },
@@ -607,12 +595,12 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         });
         addLiveEvent(
           'context',
-          `Contesto inviato (${reason})`,
+          `Contesto UI aggiornato (${reason})`,
           `${snapshot.screenTitle} (${snapshot.currentRoute})`
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        addLiveEvent('error', 'Errore invio contesto silenzioso', msg);
+        addLiveEvent('error', 'Errore invio contesto UI', msg);
       }
     },
     [addLiveEvent]
@@ -969,6 +957,7 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     hasUserSpokenRef.current = false;
     hasModelRepliedRef.current = false;
     sentStreamEndRef.current = false;
+    fallbackActivatedRef.current = false;
 
     const audioManager = new AudioManager();
     audioManagerRef.current = audioManager;
@@ -1042,15 +1031,33 @@ export const VoiceAgentProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
       const functionDeclarations = convertToolsToFunctionDeclarations(agentTools);
       const cont = continuationRef.current;
+      const initialSnapshot = getContextRef.current();
+      const initialNavSignature = JSON.stringify({
+        route: initialSnapshot.currentRoute,
+        screenTitle: initialSnapshot.screenTitle,
+        activeFolderName: initialSnapshot.activeFilters.activeFolderName,
+        selectedDocumentId: initialSnapshot.openModals.selectedDocumentId,
+        selectedDocumentName: initialSnapshot.openModals.selectedDocumentName,
+      });
+      const openDocHint = initialSnapshot.openModals.selectedDocumentName
+        ? `\n- Documento aperto a schermo: "${initialSnapshot.openModals.selectedDocumentName}" (ID: ${initialSnapshot.openModals.selectedDocumentId}).`
+        : '';
+      const ambientContextNote = `
+
+CONTESTO DI SFONDO (NON COMMENTARE SE NON RICHIESTO):
+- Data e ora corrente: ${initialSnapshot.currentDateTime} (${initialSnapshot.todayIso}).
+- Schermata attiva: ${initialSnapshot.screenTitle} (${initialSnapshot.currentRoute}).${openDocHint}
+- Hai accesso ai tool di Archivio (${initialSnapshot.visibleItems.documents.length} documenti in ${initialSnapshot.visibleItems.folders.length} cartelle) e Calendario (${initialSnapshot.visibleItems.events.length} eventi), ma usali solo quando l'utente ti chiede qualcosa che li riguarda.`;
+
       const effectiveSystemInstruction =
         cont && cont.messages.length > 0
-          ? `${SYSTEM_INSTRUCTION}
+          ? `${SYSTEM_INSTRUCTION}${ambientContextNote}
 
 CONTINUAZIONE CONVERSAZIONE TESTUALE ATTIVA ("${cont.title}"):
 - L'utente proviene direttamente dalla chat testuale qui sotto e ha scelto di continuare la stessa conversazione a voce.
 - Ricorda fedelmente TUTTA la cronologia dei messaggi scambiati finora${cont.attachedDocNames && cont.attachedDocNames.length > 0 ? ` e i documenti allegati (${cont.attachedDocNames.join(', ')})` : ''}.
 - Rispondi come naturale proseguimento della conversazione senza ripetere saluti introduttivi né chiedere nuovamente informazioni già fornite.`
-          : SYSTEM_INSTRUCTION;
+          : `${SYSTEM_INSTRUCTION}${ambientContextNote}`;
 
       const session = await ai.live.connect({
         model: LIVE_MODEL,
@@ -1087,11 +1094,12 @@ CONTINUAZIONE CONVERSAZIONE TESTUALE ATTIVA ("${cont.title}"):
             setLiveConnectionState('error');
             updateMicGate(false);
             addLiveEvent('error', 'Errore WebSocket Live API', msg);
-            // Automatic fallback to local TTS mode
+            // Automatic fallback to local TTS mode (guard onclose from tearing it down)
+            fallbackActivatedRef.current = true;
             startFallbackVoiceListening();
           },
           onclose: (closeEvent) => {
-            if (!isClosingSessionRef.current) {
+            if (!isClosingSessionRef.current && !fallbackActivatedRef.current) {
               const reason = closeEvent.reason || `Codice ${closeEvent.code}`;
               addLiveEvent('connection', 'Connessione chiusa dal server', reason);
               void stopLiveSession(voiceModeEnabledRef.current);
@@ -1101,13 +1109,14 @@ CONTINUAZIONE CONVERSAZIONE TESTUALE ATTIVA ("${cont.title}"):
       });
 
       sessionRef.current = session;
+      lastSentContextRef.current = initialNavSignature;
       setLiveConnectionState('connected');
       setAgentStatus('listening');
       setLiveTranscript({ user: '', assistant: '', actionLabel: null });
       lastVoiceActivityAtRef.current = Date.now();
       sessionStartedAtRef.current = Date.now();
 
-      sendSilentContextUpdate('connessione iniziale');
+      // Initial context is already cleanly inside systemInstruction — do NOT inject an open user turn before the user speaks!
 
       // Inject full text chat history so Gemini Live continues the exact same conversation
       if (cont && cont.messages.length > 0) {
@@ -1400,40 +1409,20 @@ CONTINUAZIONE CONVERSAZIONE TESTUALE ATTIVA ("${cont.title}"):
     [addLiveEvent, handleLocalFallbackPrompt, liveConnectionState, setAgentStatus]
   );
 
-  // Silent context sync whenever UI changes during an active Live session
+  // Silent context sync only when the user actually navigates to a new screen/folder/document mid-session
   useEffect(() => {
     if (liveConnectionState !== 'connected' || !sessionRef.current) return;
+    // Wait until at least one turn has occurred so we never pollute the user's opening turn
+    if (!hasUserSpokenRef.current && !hasModelRepliedRef.current) return;
     const timer = window.setTimeout(() => {
-      sendSilentContextUpdate('aggiornamento UI');
-    }, 250);
+      sendSilentContextUpdate('navigazione UI');
+    }, 300);
     return () => window.clearTimeout(timer);
   }, [
     liveConnectionState,
     currentRoute,
-    librarySearchQuery,
     activeFolderId,
-    activeTagFilterIds,
-    archiveSortBy,
-    archiveSortOrder,
     selectedDocumentId,
-    isEventModalOpen,
-    eventModalType,
-    isFilePickerOpen,
-    isTagManagerOpen,
-    shareDocumentIds,
-    selectedCalendarDay,
-    calendarMonth,
-    calendarYear,
-    uploadStep,
-    ocrIssues,
-    chatThreads,
-    appendVoiceTurnToChat,
-    appendVoiceTurnToDocumentChat,
-    voiceMode,
-    events,
-    documents,
-    folders,
-    tags,
     sendSilentContextUpdate,
   ]);
 

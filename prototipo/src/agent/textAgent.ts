@@ -5,17 +5,67 @@ import type {
   AgentToolDefinition,
   AppStateData,
   ChatMessage,
+  ChatSourceItem,
   DocumentCitation,
   DocumentEditDiff,
   DocumentItem,
   ExecutedActionPill,
+  FolderItem,
   JsonSchemaProperty,
   PendingCalendarProposal,
+  PendingSourceProposal,
   ToolExecutionResult,
   WebCitation,
 } from '../types/app';
 
-const TEXT_MODEL_CHAIN = ['gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'] as const;
+export function getFolderDescendantDocIds(
+  folderId: string,
+  allFolders: FolderItem[],
+  allDocs: DocumentItem[]
+): string[] {
+  const folderSet = new Set<string>();
+  const queue = [folderId];
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    if (folderSet.has(curr)) continue;
+    folderSet.add(curr);
+    for (const sub of allFolders) {
+      if (sub.parentId === curr && !folderSet.has(sub.id)) {
+        queue.push(sub.id);
+      }
+    }
+  }
+  return allDocs.filter((d) => d.folderId !== null && folderSet.has(d.folderId)).map((d) => d.id);
+}
+
+export function resolveActiveSourceDocIds(
+  sources: ChatSourceItem[],
+  allFolders: FolderItem[],
+  allDocs: DocumentItem[]
+): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const s of sources) {
+    if (!s.isActive) continue;
+    if (s.kind === 'folder' && s.folderId) {
+      for (const docId of getFolderDescendantDocIds(s.folderId, allFolders, allDocs)) {
+        if (!seen.has(docId)) {
+          seen.add(docId);
+          result.push(docId);
+        }
+      }
+    } else {
+      const id = s.docId ?? s.id;
+      if (!seen.has(id)) {
+        seen.add(id);
+        result.push(id);
+      }
+    }
+  }
+  return result;
+}
+
+const TEXT_MODEL_CHAIN = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'] as const;
 const DEFAULT_TEXT_MODEL = TEXT_MODEL_CHAIN[0];
 const MAX_AGENT_STEPS = 6;
 
@@ -31,6 +81,7 @@ export interface TextAgentReply {
   highlightDoc?: DocumentItem | null;
   isError?: boolean;
   pendingCalendarProposal?: PendingCalendarProposal;
+  pendingSourceProposal?: PendingSourceProposal;
   documentDiffs?: DocumentEditDiff[];
 }
 
@@ -435,7 +486,9 @@ function buildTextSystemInstruction(
   attachedIds: string[],
   isFirstTurn: boolean,
   extraDocs: DocumentItem[] = [],
-  hasExplicitSources = false
+  hasExplicitSources = false,
+  mentionedDocIds: string[] = [],
+  mentionedLabels: string[] = []
 ): string {
   const snapshot = getAgentContext(state);
 
@@ -444,7 +497,7 @@ function buildTextSystemInstruction(
     ...extraDocs.filter((ed) => !state.documents.some((d) => d.id === ed.id)),
   ];
 
-  const formatFullDoc = (d: DocumentItem, isAttached: boolean) => {
+  const formatFullDoc = (d: DocumentItem, badge: string) => {
     const folderName = d.folderId
       ? state.folders.find((f) => f.id === d.folderId)?.name ?? 'Archivio'
       : 'Archivio';
@@ -465,7 +518,7 @@ function buildTextSystemInstruction(
     const overview = d.summary || d.excerptBody;
     const fullBody = d.extractedText || overview;
     return [
-      `--- DOCUMENTO [id="${d.id}"]${isAttached ? ' [FONTE ATTIVA NELLA CHAT - PRIORITA MASSIMA]' : ''} ---`,
+      `--- DOCUMENTO [id="${d.id}"] [${badge}] ---`,
       `Titolo: ${d.name} | Formato: ${d.format} | Cartella: ${folderName} | Categoria: ${d.category ?? d.property} | Preferito: ${d.isFavorite ? 'sì' : 'no'}${d.expirationDate ? ` | ${d.expirationLabel || 'Scadenza'}: ${d.expirationDate}` : ''}`,
       `Riepilogo AI attuale: ${overview}`,
       `Contenuto estratto (con tabelle Markdown e marcatori [PAGINA N]):\n${fullBody}`,
@@ -473,23 +526,66 @@ function buildTextSystemInstruction(
     ].join('\n');
   };
 
-  const activeSourceDocs = allAvailableDocs.filter((d) => attachedIds.includes(d.id));
+  const activeIdSet = new Set(attachedIds);
+  const mentionedIdSet = new Set(mentionedDocIds);
+  const mentionedDocs = allAvailableDocs.filter((d) => mentionedIdSet.has(d.id));
+  const activeSourceDocs = allAvailableDocs.filter(
+    (d) => activeIdSet.has(d.id) && !mentionedIdSet.has(d.id)
+  );
+  const nonSourceArchiveDocs = state.documents.filter(
+    (d) => !activeIdSet.has(d.id) && !mentionedIdSet.has(d.id)
+  );
 
-  let docsBlock: string;
-  if (hasExplicitSources) {
-    if (activeSourceDocs.length === 0) {
-      docsBlock =
-        '=== TUTTE LE FONTI DELLA CHAT SONO ATTUALMENTE DISATTIVATE ===\nREGOLA TASSATIVA: l’utente ha disattivato tutti i selettori nel pannello Fonti. NON usare alcun documento dell’Archivio per rispondere. Informa chiaramente l’utente che non ci sono fonti attive e invitalo a riattivare almeno un documento nel pannello Fonti.';
-    } else {
-      docsBlock = [
-        '=== DOCUMENTI ATTIVI NELLE FONTI DELLA CHAT (ISOLAMENTO STRETTO) ===',
-        activeSourceDocs.map((d) => formatFullDoc(d, true)).join('\n\n'),
-        '\nREGOLA DI ISOLAMENTO: rispondi SOLO utilizzando i documenti elencati sopra. Non sostituire mai un documento illeggibile con un altro file dell’Archivio senza consenso esplicito dell’utente.',
-      ].join('\n');
-    }
-  } else {
-    docsBlock = allAvailableDocs.map((d) => formatFullDoc(d, false)).join('\n\n');
+  const catalogLines = nonSourceArchiveDocs.map((d) => {
+    const folderName = d.folderId
+      ? state.folders.find((f) => f.id === d.folderId)?.name ?? 'Archivio'
+      : 'Archivio';
+    return `- [id="${d.id}"] "${d.name}" | Cartella: ${folderName} | Categoria: ${d.category ?? d.property} | Immobile: ${d.property}`;
+  });
+
+  const sections: string[] = [];
+
+  if (mentionedDocs.length > 0) {
+    sections.push(
+      [
+        `=== FONTI ESPLICITAMENTE TAGGATE DALL'UTENTE CON @ (RIFERIMENTO INEQUIVOCABILE) ===`,
+        `L'utente ha taggato esplicitamente: ${mentionedLabels.join(', ')}.`,
+        `REGOLA TASSATIVA: Rispondi riferendoti ESCLUSIVAMENTE e INEQUIVOCABILMENTE a queste fonti taggate con @. Non confonderle con altri documenti simili (es. di altri immobili).`,
+        mentionedDocs.map((d) => formatFullDoc(d, 'TAGGATO CON @ - PRIORITA ASSOLUTA')).join('\n\n'),
+      ].join('\n')
+    );
   }
+
+  if (activeSourceDocs.length > 0) {
+    sections.push(
+      [
+        '=== FONTI ATTIVE NELLA CHAT (CONTENUTO AUTORIZZATO) ===',
+        activeSourceDocs.map((d) => formatFullDoc(d, 'FONTE ATTIVA NELLA CHAT')).join('\n\n'),
+      ].join('\n')
+    );
+  } else if (mentionedDocs.length === 0) {
+    if (hasExplicitSources) {
+      sections.push(
+        '=== TUTTE LE FONTI DELLA CHAT SONO ATTUALMENTE DISATTIVATE ===\nL’utente ha disattivato i selettori nel pannello Fonti. Se chiede informazioni su un documento, proponi di aggiungerlo/riattivarlo tramite `add_chat_sources` oppure invitalo ad attivarlo nel pannello Fonti.'
+      );
+    } else {
+      sections.push(
+        '=== NESSUNA FONTE ATTIVA IN QUESTA CHAT ===\nNon ci sono ancora documenti o cartelle attivi nel pannello Fonti di questa chat.'
+      );
+    }
+  }
+
+  if (catalogLines.length > 0) {
+    sections.push(
+      [
+        '=== CATALOGO ARCHIVIO (NON NELLE FONTI ATTIVE — CONTENUTO BLOCCATO FINO A CONFERMA UTENTE) ===',
+        catalogLines.join('\n'),
+        'REGOLA TASSATIVA SUI DOCUMENTI NON NELLE FONTI: Non conosci il contenuto interno di questi file finché l’utente non conferma di aggiungerli alle Fonti. Se la domanda riguarda uno o più di questi documenti (o una loro cartella), NON inventare cifre o risposte: chiama subito `add_chat_sources(docIds: [...], folderIds: [...], reason: "...")` per mostrare la richiesta di conferma all’utente e chiedigli brevemente se vuole aggiungerli alle Fonti.',
+      ].join('\n')
+    );
+  }
+
+  const docsBlock = sections.join('\n\n');
 
   const greetingRule = isFirstTurn
     ? 'Se opportuno per la prima risposta, puoi aprire in modo naturale e cordiale presentandoti come House.'
@@ -545,8 +641,10 @@ ESECUZIONE SILENZIOSA DEI TOOL (PARITÀ DI AZIONI CON L'UTENTE):
 - Hai a disposizione tutti i tool per agire realmente su Archivio (cartelle, documenti, metadati, preferiti, AI Overview) e Calendario (lettura, creazione, modifica, eliminazione eventi).
 - Quando hai tutti i dati necessari, esegui direttamente chiamando i tool (puoi concatenare più tool nello stesso turno, ad esempio leggere un documento con \`read_document_details\` prima di aggiornarne l'AI Overview con \`update_document_overview\` o creare un evento con \`create_calendar_event\`).
 - **Riscrittura AI Overview:** se l'utente ti chiede di riscrivere, accorciare, ampliare o modificare l'AI Overview di un documento, leggi il documento se necessario, prepara il testo aggiornato seguendo fedelmente le sue indicazioni e salvalo chiamando \`update_document_overview\`.
-- **Priorità assoluta ai documenti nelle Sources:** se nella chat sono già presenti documenti attivi nel pannello **Sources**, cerca, controlla e rispondi **prioritariamente** usando le informazioni di quei documenti (senza aprire né aggiungere altri documenti dell'Archivio e senza fare ricerche generali/online), **a meno che** l'utente non chieda esplicitamente di aprire/consultare altri documenti dell'Archivio o cercare informazioni generali/online.
-- **Pannello Sources della chat (\`add_chat_sources\`):** aggiungi un documento alle sources con \`add_chat_sources\` quando l'utente lo chiede o quando consulti un nuovo documento dell'Archivio non ancora presente nelle Sources. **Non** chiamare mai \`add_chat_sources\` per un documento che è già presente nelle Sources.
+- **Priorità assoluta ai documenti nelle Fonti e conferma per nuove fonti (\`add_chat_sources\`):**
+  * Se i documenti necessari sono già attivi nelle **Fonti** (o in una cartella attiva nelle Fonti, oppure taggati esplicitamente con \`@\`), rispondi subito e direttamente.
+  * Se invece l'utente chiede informazioni su documenti o intere cartelle presenti nel **Catalogo Archivio** ma **NON ancora attivi nelle Fonti**, **NON inventare né rispondere con il loro contenuto**: chiama subito \`add_chat_sources(docIds: [...], folderIds: [...], reason: "...")\` per inviare una scheda di conferma all'utente e chiedigli chiaramente se vuole aggiungerli alle Fonti per poter rispondere.
+  * **Non** chiamare mai \`add_chat_sources\` per documenti o cartelle che sono già attivi nelle Fonti.
 - **Niente cambio schermata automatico:** i tool aggiornano lo stato in modo silenzioso mantenendo l'utente in chat. Conferma chiaramente cosa hai fatto: l'interfaccia aggiungerà automaticamente il pulsante "Mostra" per aprire il risultato in una nuova scheda interna dell'app.
 
 CONTESTO ATTUALE DELL'APP:
@@ -687,6 +785,9 @@ export async function runTextAgent(params: {
   prompt: string;
   history: ChatMessage[];
   attachedDocIds: string[];
+  activeFolderSourceIds?: string[];
+  mentionedDocIds?: string[];
+  mentionedLabels?: string[];
   extraDocs?: DocumentItem[];
   hasExplicitSources?: boolean;
   getState: () => AppStateData;
@@ -702,6 +803,12 @@ export async function runTextAgent(params: {
 
     const extraDocs = params.extraDocs ?? [];
     const hasExplicitSources = Boolean(params.hasExplicitSources);
+    const mentionedDocIds = params.mentionedDocIds ?? [];
+    const mentionedLabels = params.mentionedLabels ?? [];
+    const activeFolderSourceIds = params.activeFolderSourceIds ?? [];
+    const effectiveAuthorizedDocIds = Array.from(
+      new Set([...params.attachedDocIds, ...mentionedDocIds])
+    );
     const isFirstTurn = params.history.length === 0;
     const functionDeclarations = toFunctionDeclarations(params.agentTools);
 
@@ -720,6 +827,7 @@ export async function runTextAgent(params: {
     const deletedDocumentsList: DocumentItem[] = [];
     const documentDiffs: DocumentEditDiff[] = [];
     let pendingCalendarProposal: PendingCalendarProposal | undefined;
+    let pendingSourceProposal: PendingSourceProposal | undefined;
     let finalText = '';
     let lastModel = DEFAULT_TEXT_MODEL as string;
 
@@ -734,17 +842,20 @@ export async function runTextAgent(params: {
         const freshState = params.getState();
         const systemInstruction = buildTextSystemInstruction(
           freshState,
-          params.attachedDocIds,
+          effectiveAuthorizedDocIds,
           isFirstTurn && step === 0,
           extraDocs,
-          hasExplicitSources
+          hasExplicitSources,
+          mentionedDocIds,
+          mentionedLabels
         );
 
         const llmRes = await callBackendOrDirectGemini({
           systemInstruction,
           prompt: currentPrompt,
           history: loopHistory,
-          functionDeclarations: step < MAX_AGENT_STEPS - 1 ? functionDeclarations : [],
+          functionDeclarations:
+            step < MAX_AGENT_STEPS - 1 && !pendingSourceProposal ? functionDeclarations : [],
           signal: params.signal,
         });
 
@@ -767,11 +878,25 @@ export async function runTextAgent(params: {
             `[Step ${step + 1}] Tool call: ${call.name}`,
             JSON.stringify(call.args)
           );
-          // For calendar create/update from chat, require explicit user confirmation inline (Problema 8)
-          const enrichedArgs =
-            call.name === 'create_calendar_event' || call.name === 'update_calendar_event'
-              ? { ...call.args, _proposeOnly: true }
-              : call.args;
+          // For calendar create/update and adding non-source documents/folders from chat, require explicit inline confirmation
+          let enrichedArgs: Record<string, unknown> = call.args;
+          if (call.name === 'create_calendar_event' || call.name === 'update_calendar_event') {
+            enrichedArgs = { ...call.args, _proposeOnly: true };
+          } else if (call.name === 'add_chat_sources') {
+            enrichedArgs = {
+              ...call.args,
+              _proposeOnly: true,
+              _restrictToActiveSourceIds: effectiveAuthorizedDocIds,
+              _activeFolderSourceIds: activeFolderSourceIds,
+              _originalPrompt: params.prompt,
+            };
+          } else if (call.name === 'read_document_details' || call.name === 'search_documents') {
+            enrichedArgs = {
+              ...call.args,
+              _restrictToActiveSourceIds: effectiveAuthorizedDocIds,
+              _originalPrompt: params.prompt,
+            };
+          }
           const res = params.executeTool(call.name, enrichedArgs);
           params.onLogEvent?.(
             'tool',
@@ -791,6 +916,38 @@ export async function runTextAgent(params: {
               ctaType: 'calendar',
               status: 'warning',
             });
+          } else if (resData?.pendingSourceProposal) {
+            const incomingProp = resData.pendingSourceProposal as PendingSourceProposal;
+            if (pendingSourceProposal) {
+              const mergedDocIds = Array.from(
+                new Set([...pendingSourceProposal.docIds, ...incomingProp.docIds])
+              );
+              const mergedDocNames = Array.from(
+                new Set([...pendingSourceProposal.docNames, ...incomingProp.docNames])
+              );
+              const mergedFolderIds = Array.from(
+                new Set([
+                  ...(pendingSourceProposal.folderIds ?? []),
+                  ...(incomingProp.folderIds ?? []),
+                ])
+              );
+              const mergedFolderNames = Array.from(
+                new Set([
+                  ...(pendingSourceProposal.folderNames ?? []),
+                  ...(incomingProp.folderNames ?? []),
+                ])
+              );
+              pendingSourceProposal = {
+                ...pendingSourceProposal,
+                docIds: mergedDocIds,
+                docNames: mergedDocNames,
+                ...(mergedFolderIds.length > 0
+                  ? { folderIds: mergedFolderIds, folderNames: mergedFolderNames }
+                  : {}),
+              };
+            } else {
+              pendingSourceProposal = incomingProp;
+            }
           } else {
             executedActions.push({
               summary: res.message,
@@ -838,7 +995,7 @@ export async function runTextAgent(params: {
             `Ho eseguito: ${llmRes.functionCalls.map((c) => c.name).join(', ')}.`,
         });
 
-        currentPrompt = `Risultati dei tool eseguiti:\n${toolExecutionSummaries.join('\n')}\n\nSe servono altri tool per completare la richiesta dell'utente, eseguili ora; altrimenti rispondi all'utente in italiano naturale (orari 24h e date in italiano) citando sempre documento, pagina e sezione senza menzionare ID tecnici. Se c'è una proposta calendario in attesa di conferma, invita l'utente a premere Conferma o Annulla nella scheda sotto.`;
+        currentPrompt = `Risultati dei tool eseguiti:\n${toolExecutionSummaries.join('\n')}\n\nSe servono altri tool per completare la richiesta dell'utente, eseguili ora; altrimenti rispondi all'utente in italiano naturale (orari 24h e date in italiano) citando sempre documento, pagina e sezione senza menzionare ID tecnici. Se c'è una proposta calendario in attesa di conferma, invita l'utente a premere Conferma o Annulla nella scheda sotto. Se c'è una richiesta di aggiunta alle Fonti in attesa di conferma, chiedi brevemente all'utente di confermare l'aggiunta alle Fonti nella scheda sotto senza inventare contenuti non ancora letti.`;
       }
 
       if (!finalText) {
@@ -849,15 +1006,20 @@ export async function runTextAgent(params: {
       }
 
       const freshStateAfter = params.getState();
+      const candidateIdSet = new Set(
+        mentionedDocIds.length > 0 ? mentionedDocIds : effectiveAuthorizedDocIds
+      );
       const allCandidateDocs = [
         ...freshStateAfter.documents,
         ...extraDocs.filter((ed) => !freshStateAfter.documents.some((d) => d.id === ed.id)),
-      ].filter((d) => (!hasExplicitSources ? true : params.attachedDocIds.includes(d.id)));
+      ].filter((d) => candidateIdSet.has(d.id));
 
       const { cleanText, tagCitations, hadTag } = parseSpotlightTags(finalText, allCandidateDocs);
-      const citations = hadTag
-        ? tagCitations
-        : deriveCitationsFromReply(cleanText, allCandidateDocs, params.prompt);
+      const citations = pendingSourceProposal
+        ? []
+        : hadTag
+          ? tagCitations
+          : deriveCitationsFromReply(cleanText, allCandidateDocs, params.prompt);
 
       return {
         text: cleanText,
@@ -867,6 +1029,7 @@ export async function runTextAgent(params: {
         actionLinks: Array.from(actionLinksMap.values()),
         ...(deletedDocumentsList.length > 0 ? { deletedDocuments: deletedDocumentsList } : {}),
         ...(pendingCalendarProposal ? { pendingCalendarProposal } : {}),
+        ...(pendingSourceProposal ? { pendingSourceProposal } : {}),
         ...(documentDiffs.length > 0 ? { documentDiffs } : {}),
         webCitations: [],
         searchQueries: [],

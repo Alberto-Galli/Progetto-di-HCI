@@ -23,11 +23,16 @@ import { createAgentTools } from '../agent/tools';
 import { analyzeUploadedFile, isSupportedUploadFile } from '../agent/documentAnalyzer';
 import {
   copyDocumentBlob,
+  deleteDocumentBlob,
   loadDocumentBlob,
   saveDocumentBlob,
 } from '../agent/pdfBlobStore';
 import { printDocumentItem } from '../agent/printDocument';
-import { runTextAgent } from '../agent/textAgent';
+import {
+  getFolderDescendantDocIds,
+  resolveActiveSourceDocIds,
+  runTextAgent,
+} from '../agent/textAgent';
 import {
   addDaysIso,
   addMonthsIso,
@@ -149,14 +154,16 @@ export interface AppStateContextValue extends AppStateData {
   setArchiveSortBy: (by: ArchiveSortBy) => void;
   toggleArchiveSortOrder: () => void;
   setArchiveSort: (by: ArchiveSortBy, order: ArchiveSortOrder) => void;
+  setArchiveFavoritesOnly: React.Dispatch<React.SetStateAction<boolean>>;
+  highlightedArchiveDocIds: string[];
+  setHighlightedArchiveDocIds: (docIds: string[]) => void;
+  clearHighlightedArchiveDocs: () => void;
   toggleSelectDocument: (docId: string) => void;
   clearSelectedDocuments: () => void;
   toggleTagFilter: (tagId: string) => void;
   clearTagFilters: () => void;
   openShareModal: (docIds: string[]) => void;
   closeShareModal: () => void;
-  openTagManager: () => void;
-  closeTagManager: () => void;
   triggerPrintDocument: (docId: string) => void;
   getFolderBreadcrumb: (folderId: string | null) => FolderItem[];
   createDocumentNote: (name: string, content: string) => DocumentItem;
@@ -168,9 +175,24 @@ export interface AppStateContextValue extends AppStateData {
     flowId: ChatFlowId,
     text: string,
     attachmentName?: string,
-    options?: { attachedDocs?: DocumentItem[]; resetThread?: boolean }
+    options?: {
+      attachedDocs?: DocumentItem[];
+      attachedFolders?: FolderItem[];
+      mentionedSourceIds?: string[];
+      resetThread?: boolean;
+      silentUserMessage?: boolean;
+    }
   ) => void;
-  sendDocumentChatMessage: (docId: string, text: string, attachedDocs?: DocumentItem[]) => void;
+  sendDocumentChatMessage: (
+    docId: string,
+    text: string,
+    attachedDocs?: DocumentItem[],
+    options?: {
+      attachedFolders?: FolderItem[];
+      mentionedSourceIds?: string[];
+      silentUserMessage?: boolean;
+    }
+  ) => void;
   openDocumentChat: (docId: string, options?: { fresh?: boolean }) => void;
   clearChatThread: (flowId: ChatFlowId) => void;
   clearDocumentChat: (docId: string) => void;
@@ -219,6 +241,16 @@ export interface AppStateContextValue extends AppStateData {
     proposalId: string,
     context: { flowId?: ChatFlowId; docId?: string }
   ) => void;
+  confirmSourceProposal: (
+    messageId: string,
+    proposalId: string,
+    context: { flowId?: ChatFlowId; docId?: string }
+  ) => void;
+  cancelSourceProposal: (
+    messageId: string,
+    proposalId: string,
+    context: { flowId?: ChatFlowId; docId?: string }
+  ) => void;
   revertDocumentDiff: (
     messageId: string,
     docId: string,
@@ -226,10 +258,15 @@ export interface AppStateContextValue extends AppStateData {
   ) => void;
   toggleChatSource: (flowId: ChatFlowId, sourceId: string, docId?: string) => void;
   setAllChatSourcesActive: (flowId: ChatFlowId, isActive: boolean, docId?: string) => void;
+  removeChatSource: (flowId: ChatFlowId, sourceId: string, docId?: string) => void;
   addSourcesToChat: (
     docIds: string[],
     target?: { flowId?: ChatFlowId; docId?: string }
   ) => DocumentItem[];
+  addFolderSourcesToChat: (
+    folderIds: string[],
+    target?: { flowId?: ChatFlowId; docId?: string }
+  ) => FolderItem[];
   addTransientSourceToChat: (
     doc: DocumentItem,
     target?: { flowId?: ChatFlowId; docId?: string }
@@ -315,6 +352,8 @@ export interface AppStateContextValue extends AppStateData {
   undoToast: UndoToastState | null;
   executeUndo: () => void;
   dismissUndoToast: () => void;
+  pauseUndoToast: () => void;
+  resumeUndoToast: () => void;
 
   // Agentic Layer & Debug Panel
   setAgentStatus: (status: AgentStatus) => void;
@@ -359,6 +398,8 @@ interface PersistedChatState {
   chatHistory: ChatHistoryEntry[];
   chatThreads: Record<ChatFlowId, ChatMessage[]>;
   chatSources: Record<ChatFlowId, ChatSourceItem[]>;
+  documentChatThreads?: Record<string, ChatMessage[]>;
+  documentChatSources?: Record<string, ChatSourceItem[]>;
   activeChatSessionId: Record<ChatFlowId, string>;
   customChatTitles?: Record<string, string>;
 }
@@ -382,11 +423,22 @@ function savePersistedPdfAnnotations(annotations: Record<string, PdfAnnotationsB
   }
 }
 
-function sanitizeSourcesForStorage(sources: ChatSourceItem[]): ChatSourceItem[] {
+function sanitizeSourcesForStorage(
+  sources: ChatSourceItem[],
+  stripExtractedText = false
+): ChatSourceItem[] {
   return sources.map((s) => {
     if (!s.transientDoc) return s;
-    const { rawFile: _ignored, ...restDoc } = s.transientDoc;
-    return { ...s, transientDoc: restDoc };
+    const { rawFile: _ignored, fileUrl, extractedText, ...restDoc } = s.transientDoc;
+    const safeUrl = fileUrl && !fileUrl.startsWith('blob:') ? fileUrl : undefined;
+    return {
+      ...s,
+      transientDoc: {
+        ...restDoc,
+        ...(safeUrl ? { fileUrl: safeUrl } : {}),
+        ...(stripExtractedText ? {} : { extractedText }),
+      },
+    };
   });
 }
 
@@ -404,6 +456,14 @@ function loadPersistedChatState(): PersistedChatState | null {
         'trovare-informazione': [],
         'verificare-documenti': [],
       },
+      documentChatThreads:
+        parsed.documentChatThreads && typeof parsed.documentChatThreads === 'object'
+          ? parsed.documentChatThreads
+          : {},
+      documentChatSources:
+        parsed.documentChatSources && typeof parsed.documentChatSources === 'object'
+          ? parsed.documentChatSources
+          : {},
       activeChatSessionId: parsed.activeChatSessionId ?? {
         'capire-contratto': 'session-capire-contratto-init',
         'trovare-informazione': 'session-trovare-informazione-init',
@@ -419,8 +479,8 @@ function loadPersistedChatState(): PersistedChatState | null {
   }
 }
 
-function savePersistedChatState(state: PersistedChatState): void {
-  try {
+function savePersistedChatState(state: PersistedChatState): boolean {
+  const buildPayload = (historyLimit: number) => {
     const safeSources: Record<ChatFlowId, ChatSourceItem[]> = {
       'capire-contratto': sanitizeSourcesForStorage(state.chatSources['capire-contratto'] ?? []),
       'trovare-informazione': sanitizeSourcesForStorage(
@@ -430,10 +490,18 @@ function savePersistedChatState(state: PersistedChatState): void {
         state.chatSources['verificare-documenti'] ?? []
       ),
     };
-    const safeHistory = state.chatHistory.slice(0, 40).map((h) => ({
+    const safeDocSources: Record<string, ChatSourceItem[]> = {};
+    for (const [k, list] of Object.entries(state.documentChatSources ?? {})) {
+      safeDocSources[k] = sanitizeSourcesForStorage(list);
+    }
+    const safeDocThreads: Record<string, ChatMessage[]> = {};
+    for (const [k, list] of Object.entries(state.documentChatThreads ?? {})) {
+      safeDocThreads[k] = list.map((m) => ({ ...m, isStreaming: false }));
+    }
+    const safeHistory = state.chatHistory.slice(0, historyLimit).map((h) => ({
       ...h,
       messages: h.messages.map((m) => ({ ...m, isStreaming: false })),
-      sources: sanitizeSourcesForStorage(h.sources ?? []),
+      sources: sanitizeSourcesForStorage(h.sources ?? [], true),
     }));
     const safeThreads: Record<ChatFlowId, ChatMessage[]> = {
       'capire-contratto': (state.chatThreads['capire-contratto'] ?? []).map((m) => ({
@@ -449,18 +517,26 @@ function savePersistedChatState(state: PersistedChatState): void {
         isStreaming: false,
       })),
     };
-    window.localStorage.setItem(
-      CHAT_STATE_STORAGE_KEY,
-      JSON.stringify({
-        chatHistory: safeHistory,
-        chatThreads: safeThreads,
-        chatSources: safeSources,
-        activeChatSessionId: state.activeChatSessionId,
-        customChatTitles: state.customChatTitles ?? {},
-      })
-    );
+    return JSON.stringify({
+      chatHistory: safeHistory,
+      chatThreads: safeThreads,
+      chatSources: safeSources,
+      documentChatThreads: safeDocThreads,
+      documentChatSources: safeDocSources,
+      activeChatSessionId: state.activeChatSessionId,
+      customChatTitles: state.customChatTitles ?? {},
+    });
+  };
+  try {
+    window.localStorage.setItem(CHAT_STATE_STORAGE_KEY, buildPayload(40));
+    return true;
   } catch {
-    // Ignore storage quota or private-mode errors
+    try {
+      window.localStorage.setItem(CHAT_STATE_STORAGE_KEY, buildPayload(12));
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -468,12 +544,14 @@ interface PersistedSharedState {
   documents: DocumentItem[];
   folders: FolderItem[];
   events: CalendarEvent[];
+  tags?: TagItem[];
 }
 
 function serializeDocumentsForStorage(docs: DocumentItem[]): DocumentItem[] {
   return docs.map((d) => {
-    const { rawFile: _ignoredRawFile, ...rest } = d;
-    return rest;
+    const { rawFile: _ignoredRawFile, fileUrl, ...rest } = d;
+    const safeUrl = fileUrl && !fileUrl.startsWith('blob:') ? fileUrl : undefined;
+    return safeUrl ? { ...rest, fileUrl: safeUrl } : rest;
   });
 }
 
@@ -493,6 +571,7 @@ function loadPersistedSharedState(): PersistedSharedState | null {
       documents: parsed.documents,
       folders: parsed.folders,
       events: parsed.events,
+      tags: Array.isArray(parsed.tags) ? parsed.tags : INITIAL_TAGS,
     };
   } catch {
     return null;
@@ -527,6 +606,21 @@ function findLatestPendingCalendarProposal(
         return { messageId: m.id, proposal: m.pendingCalendarProposal };
       }
       // Latest proposal is already confirmed/cancelled/superseded/streaming -> do NOT auto-confirm an older one
+      return null;
+    }
+  }
+  return null;
+}
+
+function findLatestPendingSourceProposal(
+  messages: ChatMessage[]
+): { messageId: string; proposal: NonNullable<ChatMessage['pendingSourceProposal']> } | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.pendingSourceProposal) {
+      if (m.pendingSourceProposal.status === 'pending' && !m.isStreaming) {
+        return { messageId: m.id, proposal: m.pendingSourceProposal };
+      }
       return null;
     }
   }
@@ -586,22 +680,25 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [folders, setFolders] = useState<FolderItem[]>(
     () => initialPersisted?.folders ?? INITIAL_FOLDERS
   );
-  const [tags, setTags] = useState<TagItem[]>(INITIAL_TAGS);
+  const [tags, setTags] = useState<TagItem[]>(() => initialPersisted?.tags ?? INITIAL_TAGS);
   const [librarySearchQuery, setLibrarySearchQuery] = useState<string>('');
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [activeTagFilterIds, setActiveTagFilterIds] = useState<string[]>([]);
   const [archiveSortBy, setArchiveSortByState] = useState<ArchiveSortBy>('archivedAt');
   const [archiveSortOrder, setArchiveSortOrderState] = useState<ArchiveSortOrder>('desc');
+  const [archiveFavoritesOnly, setArchiveFavoritesOnly] = useState<boolean>(false);
+  const [highlightedArchiveDocIds, setHighlightedArchiveDocIdsState] = useState<string[]>([]);
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
   const [shareDocumentIds, setShareDocumentIds] = useState<string[] | null>(null);
-  const [isTagManagerOpen, setIsTagManagerOpen] = useState<boolean>(false);
 
   // Chat (hydrated from localStorage for persistence across reloads — Problema 9.4)
   const [chatThreads, setChatThreads] = useState<Record<ChatFlowId, ChatMessage[]>>(
     () => initialPersistedChat?.chatThreads ?? INITIAL_CHAT_THREADS
   );
-  const [documentChatThreads, setDocumentChatThreads] = useState<Record<string, ChatMessage[]>>({});
+  const [documentChatThreads, setDocumentChatThreads] = useState<Record<string, ChatMessage[]>>(
+    () => initialPersistedChat?.documentChatThreads ?? {}
+  );
   const [sourceDocIds, setSourceDocIds] = useState<Record<ChatFlowId, string[]>>(
     INITIAL_SOURCE_DOC_IDS
   );
@@ -614,7 +711,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
   );
   const [documentChatSources, setDocumentChatSources] = useState<Record<string, ChatSourceItem[]>>(
-    {}
+    () => initialPersistedChat?.documentChatSources ?? {}
   );
   const [activeChatSessionId, setActiveChatSessionId] = useState<Record<ChatFlowId, string>>(
     () =>
@@ -650,6 +747,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         timeLabel: string;
         mode: 'create' | 'update';
       } | null)
+    | null
+  >(null);
+  const confirmSourceProposalRef = useRef<
+    | ((
+        messageId: string,
+        proposalId: string,
+        context: { flowId?: ChatFlowId; docId?: string }
+      ) => boolean)
     | null
   >(null);
 
@@ -698,6 +803,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
   const undoTimerRef = useRef<number | null>(null);
   const undoExitTimerRef = useRef<number | null>(null);
+  const undoRemainingMsRef = useRef<number>(5000);
+  const undoStartedAtRef = useRef<number>(0);
   const undoToastRef = useRef<UndoToastState | null>(null);
   undoToastRef.current = undoToast;
   const [isAnalyzingUpload, setIsAnalyzingUpload] = useState<boolean>(false);
@@ -710,10 +817,21 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, []);
 
-  const dismissUndoToast = useCallback(() => {
+  const dismissUndoToast = useCallback((options?: { finalizeDeletion?: boolean }) => {
+    const expiring = undoToastRef.current;
     if (undoTimerRef.current !== null) {
       window.clearTimeout(undoTimerRef.current);
       undoTimerRef.current = null;
+    }
+    undoRemainingMsRef.current = 0;
+    if (options?.finalizeDeletion && expiring && !expiring.exiting) {
+      const docsToPurge =
+        expiring.payload.kind === 'documents' || expiring.payload.kind === 'folder'
+          ? expiring.payload.documents.filter((d) => d.isUserUploaded)
+          : [];
+      for (const doc of docsToPurge) {
+        void deleteDocumentBlob(doc.id);
+      }
     }
     if (undoExitTimerRef.current !== null) return;
     setUndoToast((prev) => (prev ? { ...prev, exiting: true } : null));
@@ -722,6 +840,25 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setUndoToast(null);
     }, 175);
   }, []);
+
+  const pauseUndoToast = useCallback(() => {
+    if (undoTimerRef.current === null) return;
+    window.clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = null;
+    const elapsed = Date.now() - undoStartedAtRef.current;
+    undoRemainingMsRef.current = Math.max(400, undoRemainingMsRef.current - elapsed);
+  }, []);
+
+  const resumeUndoToast = useCallback(() => {
+    if (!undoToastRef.current || undoToastRef.current.exiting) return;
+    if (undoTimerRef.current !== null) return;
+    const remaining = Math.max(400, undoRemainingMsRef.current || 5000);
+    undoStartedAtRef.current = Date.now();
+    undoTimerRef.current = window.setTimeout(() => {
+      undoTimerRef.current = null;
+      dismissUndoToast({ finalizeDeletion: true });
+    }, remaining);
+  }, [dismissUndoToast]);
 
   const triggerUndoToast = useCallback(
     (message: string, payload: UndoActionPayload) => {
@@ -739,10 +876,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         durationMs: 5000,
         payload,
       };
+      undoRemainingMsRef.current = 5000;
+      undoStartedAtRef.current = Date.now();
       setUndoToast(next);
       undoTimerRef.current = window.setTimeout(() => {
         undoTimerRef.current = null;
-        dismissUndoToast();
+        dismissUndoToast({ finalizeDeletion: true });
       }, 5000);
     },
     [dismissUndoToast]
@@ -915,7 +1054,158 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [dismissToast]
   );
 
-  // --- Navigation & Chrome Tab Actions ---
+  // --- Navigation & Chrome Tab Actions (with Per-Tab View State Isolation) ---
+  interface TabViewState {
+    activeFolderId: string | null;
+    librarySearchQuery: string;
+    archiveSortBy: ArchiveSortBy;
+    archiveSortOrder: ArchiveSortOrder;
+    archiveFavoritesOnly: boolean;
+    selectedDocumentIds: string[];
+    selectedDocumentId: string | null;
+    shareDocumentIds: string[] | null;
+    calendarView: CalendarViewMode;
+    calendarCursorDate: string;
+    calendarYear: number;
+    calendarMonth: number;
+    selectedCalendarDay: string | null;
+    isEventModalOpen: boolean;
+    eventModalMode: 'view' | 'edit' | 'create';
+    eventModalType: CalendarEventType;
+    editingEventId: string | null;
+    eventModalPrefill: EventModalPrefill | null;
+    isFilePickerOpen: boolean;
+  }
+
+  const createCleanTabViewState = useCallback(
+    (overrides?: Partial<TabViewState>): TabViewState => {
+      const todayIso = getTodayIso();
+      const todayDt = parseIsoDate(todayIso);
+      return {
+        activeFolderId: null,
+        librarySearchQuery: '',
+        archiveSortBy: 'archivedAt',
+        archiveSortOrder: 'desc',
+        archiveFavoritesOnly: false,
+        selectedDocumentIds: [],
+        selectedDocumentId: null,
+        shareDocumentIds: null,
+        calendarView: 'week',
+        calendarCursorDate: todayIso,
+        calendarYear: todayDt.getFullYear(),
+        calendarMonth: todayDt.getMonth(),
+        selectedCalendarDay: todayIso,
+        isEventModalOpen: false,
+        eventModalMode: 'create',
+        eventModalType: 'appuntamento',
+        editingEventId: null,
+        eventModalPrefill: null,
+        isFilePickerOpen: false,
+        ...overrides,
+      };
+    },
+    []
+  );
+
+  const tabViewStateRef = useRef<Record<string, TabViewState>>({});
+
+  const saveTabViewState = useCallback((tabId: string) => {
+    const cur = stateRef.current;
+    tabViewStateRef.current[tabId] = {
+      activeFolderId: cur.activeFolderId,
+      librarySearchQuery: cur.librarySearchQuery,
+      archiveSortBy: cur.archiveSortBy,
+      archiveSortOrder: cur.archiveSortOrder,
+      archiveFavoritesOnly: cur.archiveFavoritesOnly,
+      selectedDocumentIds: [...cur.selectedDocumentIds],
+      selectedDocumentId: cur.selectedDocumentId,
+      shareDocumentIds: cur.shareDocumentIds ? [...cur.shareDocumentIds] : null,
+      calendarView: cur.calendarView,
+      calendarCursorDate: cur.calendarCursorDate,
+      calendarYear: cur.calendarYear,
+      calendarMonth: cur.calendarMonth,
+      selectedCalendarDay: cur.selectedCalendarDay,
+      isEventModalOpen: cur.isEventModalOpen,
+      eventModalMode: cur.eventModalMode ?? 'create',
+      eventModalType: cur.eventModalType,
+      editingEventId: cur.editingEventId,
+      eventModalPrefill: cur.eventModalPrefill ? { ...cur.eventModalPrefill } : null,
+      isFilePickerOpen: cur.isFilePickerOpen,
+    };
+  }, []);
+
+  const applyTabViewState = useCallback((snapshot: TabViewState) => {
+    const liveFolders = stateRef.current.folders;
+    const liveDocs = stateRef.current.documents;
+    const liveEvents = stateRef.current.events;
+
+    const validFolderId =
+      snapshot.activeFolderId && liveFolders.some((f) => f.id === snapshot.activeFolderId)
+        ? snapshot.activeFolderId
+        : null;
+    const validSelectedDocId =
+      snapshot.selectedDocumentId && liveDocs.some((d) => d.id === snapshot.selectedDocumentId)
+        ? snapshot.selectedDocumentId
+        : null;
+    const validSelectedDocIds = snapshot.selectedDocumentIds.filter((id) =>
+      liveDocs.some((d) => d.id === id)
+    );
+    const validShareDocIds = snapshot.shareDocumentIds
+      ? snapshot.shareDocumentIds.filter((id) => liveDocs.some((d) => d.id === id))
+      : null;
+    const safeShareDocIds =
+      validShareDocIds && validShareDocIds.length > 0 ? validShareDocIds : null;
+    const validEditingEventId =
+      snapshot.editingEventId && liveEvents.some((ev) => ev.id === snapshot.editingEventId)
+        ? snapshot.editingEventId
+        : null;
+    const validEventModalOpen =
+      snapshot.isEventModalOpen && (snapshot.eventModalMode === 'create' || Boolean(validEditingEventId));
+
+    setActiveFolderId(validFolderId);
+    setLibrarySearchQuery(snapshot.librarySearchQuery);
+    setArchiveSortByState(snapshot.archiveSortBy);
+    setArchiveSortOrderState(snapshot.archiveSortOrder);
+    setArchiveFavoritesOnly(snapshot.archiveFavoritesOnly);
+    setSelectedDocumentIds(validSelectedDocIds);
+    setSelectedDocumentId(validSelectedDocId);
+    setShareDocumentIds(safeShareDocIds);
+    setCalendarView(snapshot.calendarView);
+    setCalendarCursorDate(snapshot.calendarCursorDate);
+    setCalendarYear(snapshot.calendarYear);
+    setCalendarMonth(snapshot.calendarMonth);
+    setSelectedCalendarDay(snapshot.selectedCalendarDay);
+    setIsEventModalOpen(validEventModalOpen);
+    setEventModalMode(snapshot.eventModalMode);
+    setEventModalType(snapshot.eventModalType);
+    setEditingEventId(validEditingEventId);
+    setEventModalPrefill(validEventModalOpen ? snapshot.eventModalPrefill : null);
+    setIsFilePickerOpen(snapshot.isFilePickerOpen);
+
+    stateRef.current = {
+      ...stateRef.current,
+      activeFolderId: validFolderId,
+      librarySearchQuery: snapshot.librarySearchQuery,
+      archiveSortBy: snapshot.archiveSortBy,
+      archiveSortOrder: snapshot.archiveSortOrder,
+      archiveFavoritesOnly: snapshot.archiveFavoritesOnly,
+      selectedDocumentIds: validSelectedDocIds,
+      selectedDocumentId: validSelectedDocId,
+      shareDocumentIds: safeShareDocIds,
+      calendarView: snapshot.calendarView,
+      calendarCursorDate: snapshot.calendarCursorDate,
+      calendarYear: snapshot.calendarYear,
+      calendarMonth: snapshot.calendarMonth,
+      selectedCalendarDay: snapshot.selectedCalendarDay,
+      isEventModalOpen: validEventModalOpen,
+      eventModalMode: snapshot.eventModalMode,
+      eventModalType: snapshot.eventModalType,
+      editingEventId: validEditingEventId,
+      eventModalPrefill: validEventModalOpen ? snapshot.eventModalPrefill : null,
+      isFilePickerOpen: snapshot.isFilePickerOpen,
+    };
+  }, []);
+
   const tabHistoryRef = useRef<
     Record<
       string,
@@ -1001,6 +1291,19 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             : t
         );
       });
+      if (route === '/archive') {
+        setActiveFolderId(null);
+        setSelectedDocumentId(null);
+        setLibrarySearchQuery('');
+        setSelectedDocumentIds([]);
+        stateRef.current = {
+          ...stateRef.current,
+          activeFolderId: null,
+          selectedDocumentId: null,
+          librarySearchQuery: '',
+          selectedDocumentIds: [],
+        };
+      }
       navigate(route);
     },
     [activeTabId, isValidFullScreenRoute, navigate]
@@ -1057,16 +1360,41 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const switchTab = useCallback(
     (tabId: string) => {
-      const target = tabs.find((t) => t.id === tabId);
+      if (tabId === activeTabId) return;
+      const target = stateRef.current.tabs.find((t) => t.id === tabId);
       if (!target) return;
+
+      saveTabViewState(activeTabId);
+
+      const saved = tabViewStateRef.current[target.id] ?? createCleanTabViewState();
+      const restored: TabViewState = { ...saved };
+      if (target.route === '/archive') {
+        restored.activeFolderId = null;
+        restored.selectedDocumentId = null;
+      } else if (target.route.startsWith('/archive/folder/')) {
+        restored.activeFolderId = decodeURIComponent(
+          target.route.slice('/archive/folder/'.length)
+        );
+        restored.selectedDocumentId = null;
+      } else if (target.route.startsWith('/archive/document/')) {
+        const docId = decodeURIComponent(target.route.slice('/archive/document/'.length));
+        const matchedDoc = stateRef.current.documents.find((d) => d.id === docId);
+        restored.selectedDocumentId = matchedDoc ? matchedDoc.id : null;
+        if (matchedDoc) restored.activeFolderId = matchedDoc.folderId;
+      }
+
+      applyTabViewState(restored);
+      stateRef.current = { ...stateRef.current, activeTabId: target.id };
       setActiveTabId(target.id);
-      navigate(target.route);
+      navigate(target.route, { replace: true });
     },
-    [navigate, tabs]
+    [activeTabId, applyTabViewState, createCleanTabViewState, navigate, saveTabViewState]
   );
 
   const openNewTab = useCallback(
     (initialRoute = '/'): AppTab => {
+      saveTabViewState(activeTabId);
+
       const meta = ROUTE_META[initialRoute] ?? { title: 'Home', icon: 'home' as const };
       const newTab: AppTab = {
         id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1074,46 +1402,62 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         route: initialRoute,
         icon: meta.icon,
       };
+
+      const cleanState = createCleanTabViewState();
+      tabViewStateRef.current[newTab.id] = cleanState;
+      applyTabViewState(cleanState);
+
+      stateRef.current = { ...stateRef.current, activeTabId: newTab.id };
       setTabs((prev) => [...prev, newTab]);
       setActiveTabId(newTab.id);
       navigate(initialRoute);
       return newTab;
     },
-    [navigate]
+    [activeTabId, applyTabViewState, createCleanTabViewState, navigate, saveTabViewState]
   );
 
   const closeTab = useCallback(
     (targetTabId?: string) => {
       const idToClose = targetTabId ?? activeTabId;
+      const prevTabs = stateRef.current.tabs;
+      const idx = prevTabs.findIndex((t) => t.id === idToClose);
+      if (idx === -1) return;
+
       delete tabHistoryRef.current[idToClose];
-      setTabs((prev) => {
-        const idx = prev.findIndex((t) => t.id === idToClose);
-        if (idx === -1) return prev;
+      delete tabViewStateRef.current[idToClose];
 
-        // If closing the last remaining tab, always open a fresh clean Home tab
-        if (prev.length <= 1) {
-          const freshHome: AppTab = {
-            id: `tab-home-${Date.now()}`,
-            title: 'Home',
-            route: '/',
-            icon: 'home',
-          };
-          setActiveTabId(freshHome.id);
-          navigate('/');
-          return [freshHome];
-        }
+      // If closing the last remaining tab, always open a fresh clean Home tab
+      if (prevTabs.length <= 1) {
+        const freshHome: AppTab = {
+          id: `tab-home-${Date.now()}`,
+          title: 'Home',
+          route: '/',
+          icon: 'home',
+        };
+        const cleanState = createCleanTabViewState();
+        tabViewStateRef.current[freshHome.id] = cleanState;
+        applyTabViewState(cleanState);
+        stateRef.current = { ...stateRef.current, activeTabId: freshHome.id };
+        setTabs([freshHome]);
+        setActiveTabId(freshHome.id);
+        navigate('/');
+        return;
+      }
 
-        const nextTabs = prev.filter((t) => t.id !== idToClose);
-        if (activeTabId === idToClose) {
-          // Chrome rule: activate right-adjacent tab if it exists, otherwise left-adjacent
-          const nextActive = nextTabs[idx] ?? nextTabs[idx - 1] ?? nextTabs[0];
-          setActiveTabId(nextActive.id);
-          navigate(nextActive.route);
-        }
-        return nextTabs;
-      });
+      const nextTabs = prevTabs.filter((t) => t.id !== idToClose);
+      setTabs(nextTabs);
+
+      if (activeTabId === idToClose) {
+        // Chrome rule: activate right-adjacent tab if it exists, otherwise left-adjacent
+        const nextActive = nextTabs[idx] ?? nextTabs[idx - 1] ?? nextTabs[0];
+        const restored = tabViewStateRef.current[nextActive.id] ?? createCleanTabViewState();
+        applyTabViewState(restored);
+        stateRef.current = { ...stateRef.current, activeTabId: nextActive.id };
+        setActiveTabId(nextActive.id);
+        navigate(nextActive.route, { replace: true });
+      }
     },
-    [activeTabId, navigate]
+    [activeTabId, applyTabViewState, createCleanTabViewState, navigate]
   );
 
   const reorderTabs = useCallback((fromTabId: string, toTabId: string) => {
@@ -1216,7 +1560,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         color,
         createdAt: todayIso,
       };
-      setFolders((prev) => [...prev, created]);
+      const nextFolders = [...stateRef.current.folders, created];
+      stateRef.current = { ...stateRef.current, folders: nextFolders };
+      setFolders(nextFolders);
       showToast(`Cartella creata: ${created.name}`, 'success');
       return created;
     },
@@ -1227,9 +1573,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (folderId: string, newName: string) => {
       const cleaned = newName.trim();
       if (!cleaned) return;
-      setFolders((prev) =>
-        prev.map((f) => (f.id === folderId ? { ...f, name: cleaned } : f))
+      const nextFolders = stateRef.current.folders.map((f) =>
+        f.id === folderId ? { ...f, name: cleaned } : f
       );
+      stateRef.current = { ...stateRef.current, folders: nextFolders };
+      setFolders(nextFolders);
       showToast(`Cartella rinominata in "${cleaned}"`, 'success');
     },
     [showToast]
@@ -1237,7 +1585,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const deleteFolder = useCallback(
     (folderId: string) => {
-      const target = folders.find((f) => f.id === folderId);
+      const liveFolders = stateRef.current.folders;
+      const liveDocs = stateRef.current.documents;
+      const target = liveFolders.find((f) => f.id === folderId);
       if (!target) return;
 
       // Recursively collect this folder and every nested descendant folder
@@ -1245,7 +1595,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const queue: string[] = [folderId];
       while (queue.length > 0) {
         const currId = queue.shift()!;
-        for (const f of folders) {
+        for (const f of liveFolders) {
           if (f.parentId === currId && !deletedFolderIds.has(f.id)) {
             deletedFolderIds.add(f.id);
             queue.push(f.id);
@@ -1253,19 +1603,59 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       }
 
-      const removedFolders = folders.filter((f) => deletedFolderIds.has(f.id));
-      const removedDocuments = documents.filter(
+      const removedFolders = liveFolders.filter((f) => deletedFolderIds.has(f.id));
+      const removedDocuments = liveDocs.filter(
         (d) => d.folderId !== null && deletedFolderIds.has(d.folderId)
       );
       const removedDocIds = new Set(removedDocuments.map((d) => d.id));
       const previousActiveFolderId = activeFolderId;
       const fallbackParent = target.parentId ?? null;
 
-      setFolders((prev) => prev.filter((f) => !deletedFolderIds.has(f.id)));
-      setDocuments((prev) => prev.filter((d) => !removedDocIds.has(d.id)));
+      const nextFolders = liveFolders.filter((f) => !deletedFolderIds.has(f.id));
+      const nextDocs = liveDocs.filter((d) => !removedDocIds.has(d.id));
+      stateRef.current = { ...stateRef.current, folders: nextFolders, documents: nextDocs };
+
+      setFolders(nextFolders);
+      setDocuments(nextDocs);
       setSelectedDocumentIds((prev) => prev.filter((id) => !removedDocIds.has(id)));
       setSelectedDocumentId((curr) => (curr && removedDocIds.has(curr) ? null : curr));
       setActiveFolderId((curr) => (curr && deletedFolderIds.has(curr) ? fallbackParent : curr));
+      if (removedDocIds.size > 0) {
+        setChatSources((prev) => {
+          const next = { ...prev };
+          (Object.keys(next) as ChatFlowId[]).forEach((fid) => {
+            next[fid] = (next[fid] ?? []).filter((s) => !removedDocIds.has(s.docId ?? s.id));
+          });
+          return next;
+        });
+        setDocumentChatSources((prev) => {
+          const next: Record<string, ChatSourceItem[]> = {};
+          for (const [k, list] of Object.entries(prev)) {
+            next[k] = list.filter((s) => !removedDocIds.has(s.docId ?? s.id));
+          }
+          return next;
+        });
+        setSourceDocIds((prev) => ({
+          'capire-contratto': (prev['capire-contratto'] ?? []).filter((id) => !removedDocIds.has(id)),
+          'trovare-informazione': (prev['trovare-informazione'] ?? []).filter((id) => !removedDocIds.has(id)),
+          'verificare-documenti': (prev['verificare-documenti'] ?? []).filter((id) => !removedDocIds.has(id)),
+        }));
+        setEvents((prev) =>
+          prev.map((ev) =>
+            ev.attachments && ev.attachments.some((a) => a.documentId && removedDocIds.has(a.documentId))
+              ? { ...ev, attachments: ev.attachments.filter((a) => !a.documentId || !removedDocIds.has(a.documentId)) }
+              : ev
+          )
+        );
+      }
+      if (
+        (location.pathname.startsWith('/archive/folder/') &&
+          deletedFolderIds.has(decodeURIComponent(location.pathname.slice('/archive/folder/'.length)))) ||
+        (location.pathname.startsWith('/archive/document/') &&
+          removedDocIds.has(decodeURIComponent(location.pathname.slice('/archive/document/'.length))))
+      ) {
+        navigate('/archive', { replace: true });
+      }
 
       triggerUndoToast(`Cartella "${target.name}" eliminata`, {
         kind: 'folder',
@@ -1274,19 +1664,54 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         previousActiveFolderId,
       });
     },
-    [activeFolderId, documents, folders, triggerUndoToast]
+    [activeFolderId, location.pathname, navigate, triggerUndoToast]
   );
 
   const deleteDocuments = useCallback(
     (docIds: string[]) => {
       if (docIds.length === 0) return;
       const idSet = new Set(docIds);
-      const removed = documents.filter((d) => idSet.has(d.id));
+      const liveDocs = stateRef.current.documents;
+      const removed = liveDocs.filter((d) => idSet.has(d.id));
       if (removed.length === 0) return;
 
-      setDocuments((prev) => prev.filter((d) => !idSet.has(d.id)));
+      const nextDocs = liveDocs.filter((d) => !idSet.has(d.id));
+      stateRef.current = { ...stateRef.current, documents: nextDocs };
+      setDocuments(nextDocs);
       setSelectedDocumentIds((prev) => prev.filter((id) => !idSet.has(id)));
       setSelectedDocumentId((curr) => (curr && idSet.has(curr) ? null : curr));
+      setChatSources((prev) => {
+        const next = { ...prev };
+        (Object.keys(next) as ChatFlowId[]).forEach((fid) => {
+          next[fid] = (next[fid] ?? []).filter((s) => !idSet.has(s.docId ?? s.id));
+        });
+        return next;
+      });
+      setDocumentChatSources((prev) => {
+        const next: Record<string, ChatSourceItem[]> = {};
+        for (const [k, list] of Object.entries(prev)) {
+          next[k] = list.filter((s) => !idSet.has(s.docId ?? s.id));
+        }
+        return next;
+      });
+      setSourceDocIds((prev) => ({
+        'capire-contratto': (prev['capire-contratto'] ?? []).filter((id) => !idSet.has(id)),
+        'trovare-informazione': (prev['trovare-informazione'] ?? []).filter((id) => !idSet.has(id)),
+        'verificare-documenti': (prev['verificare-documenti'] ?? []).filter((id) => !idSet.has(id)),
+      }));
+      setEvents((prev) =>
+        prev.map((ev) =>
+          ev.attachments && ev.attachments.some((a) => a.documentId && idSet.has(a.documentId))
+            ? { ...ev, attachments: ev.attachments.filter((a) => !a.documentId || !idSet.has(a.documentId)) }
+            : ev
+        )
+      );
+      if (
+        location.pathname.startsWith('/archive/document/') &&
+        idSet.has(decodeURIComponent(location.pathname.slice('/archive/document/'.length)))
+      ) {
+        navigate('/archive', { replace: true });
+      }
 
       triggerUndoToast(
         removed.length === 1
@@ -1298,7 +1723,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       );
     },
-    [documents, triggerUndoToast]
+    [location.pathname, navigate, triggerUndoToast]
   );
 
   const moveFolder = useCallback(
@@ -1691,6 +2116,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const clearSelectedDocuments = useCallback(() => setSelectedDocumentIds([]), []);
 
+  const setHighlightedArchiveDocIds = useCallback((docIds: string[]) => {
+    setHighlightedArchiveDocIdsState(docIds);
+  }, []);
+
+  const clearHighlightedArchiveDocs = useCallback(() => {
+    setHighlightedArchiveDocIdsState((prev) => (prev.length === 0 ? prev : []));
+  }, []);
+
   const toggleTagFilter = useCallback((tagId: string) => {
     setActiveTagFilterIds((prev) =>
       prev.includes(tagId) ? prev.filter((id) => id !== tagId) : [...prev, tagId]
@@ -1704,8 +2137,6 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const closeShareModal = useCallback(() => setShareDocumentIds(null), []);
-  const openTagManager = useCallback(() => setIsTagManagerOpen(true), []);
-  const closeTagManager = useCallback(() => setIsTagManagerOpen(false), []);
 
   const triggerPrintDocument = useCallback(
     (docId: string) => {
@@ -2050,19 +2481,49 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
+  const buildChatSourceFromFolder = useCallback(
+    (folder: FolderItem, allFolders: FolderItem[], allDocs: DocumentItem[]): ChatSourceItem => {
+      const count = getFolderDescendantDocIds(folder.id, allFolders, allDocs).length;
+      return {
+        id: `folder-src-${folder.id}`,
+        kind: 'folder',
+        name: folder.name,
+        size: `${count} ${count === 1 ? 'doc' : 'doc'}`,
+        format: 'PDF',
+        isInArchive: true,
+        folderId: folder.id,
+        folderColor: folder.color,
+        isActive: true,
+      };
+    },
+    []
+  );
+
   const mergeChatSources = useCallback(
     (existing: ChatSourceItem[], incoming: ChatSourceItem[]): ChatSourceItem[] => {
       if (incoming.length === 0) return existing;
       const result = [...existing];
       for (const item of incoming) {
+        if (item.kind === 'folder' && item.folderId) {
+          const matchIdx = result.findIndex(
+            (s) => s.kind === 'folder' && (s.folderId === item.folderId || s.id === item.id)
+          );
+          if (matchIdx >= 0) {
+            result[matchIdx] = { ...result[matchIdx], ...item, isActive: true };
+          } else {
+            result.push(item);
+          }
+          continue;
+        }
         const itemNameLower = item.name.trim().toLowerCase();
         const matchIdx = result.findIndex(
           (s) =>
-            s.id === item.id ||
-            (Boolean(item.docId) && (s.docId === item.docId || s.id === item.docId)) ||
-            (Boolean(s.docId) && s.docId === item.id) ||
-            (s.name.trim().toLowerCase() === itemNameLower &&
-              (s.size === item.size || (s.isInArchive && item.isInArchive)))
+            s.kind !== 'folder' &&
+            (s.id === item.id ||
+              (Boolean(item.docId) && (s.docId === item.docId || s.id === item.docId)) ||
+              (Boolean(s.docId) && s.docId === item.id) ||
+              (s.name.trim().toLowerCase() === itemNameLower &&
+                (s.size === item.size || (s.isInArchive && item.isInArchive))))
         );
         if (matchIdx >= 0) {
           result[matchIdx] = { ...result[matchIdx], isActive: true };
@@ -2142,7 +2603,13 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       flowId: ChatFlowId,
       text: string,
       attachmentName?: string,
-      options?: { attachedDocs?: DocumentItem[]; resetThread?: boolean }
+      options?: {
+        attachedDocs?: DocumentItem[];
+        attachedFolders?: FolderItem[];
+        mentionedSourceIds?: string[];
+        resetThread?: boolean;
+        silentUserMessage?: boolean;
+      }
     ) => {
       const trimmed = text.trim();
       if (!trimmed) return;
@@ -2170,6 +2637,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
 
       const resetThread = Boolean(options?.resetThread);
+      const silentUserMessage = Boolean(options?.silentUserMessage);
       const prevMessages = stateRef.current.chatThreads[flowId] ?? [];
       const prevSources = stateRef.current.chatSources[flowId] ?? [];
       const prevSessionId = stateRef.current.activeChatSessionId[flowId];
@@ -2191,38 +2659,93 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const historyBefore = resetThread ? [] : prevMessages;
       const passedDocs = options?.attachedDocs ?? [];
+      const passedFolders = options?.attachedFolders ?? [];
+      const mentionedIds = options?.mentionedSourceIds ?? [];
       const baseSources = resetThread ? [] : prevSources;
-      const incomingSources = passedDocs.map((d) =>
+      const incomingDocSources = passedDocs.map((d) =>
         buildChatSourceFromDoc(d, stateRef.current.documents)
       );
-      const nextSources = mergeChatSources(baseSources, incomingSources);
+      const incomingFolderSources = passedFolders.map((f) =>
+        buildChatSourceFromFolder(f, stateRef.current.folders, stateRef.current.documents)
+      );
+      let nextSources = mergeChatSources(baseSources, [
+        ...incomingFolderSources,
+        ...incomingDocSources,
+      ]);
+
+      // Auto-activate any source explicitly tagged with @ for this turn
+      if (mentionedIds.length > 0) {
+        const mentionSet = new Set(mentionedIds);
+        nextSources = nextSources.map((s) =>
+          mentionSet.has(s.id) || (s.docId && mentionSet.has(s.docId)) || (s.folderId && mentionSet.has(s.folderId))
+            ? { ...s, isActive: true }
+            : s
+        );
+      }
 
       setChatSources((prev) => ({
         ...prev,
         [flowId]: nextSources,
       }));
+      stateRef.current = {
+        ...stateRef.current,
+        chatSources: { ...stateRef.current.chatSources, [flowId]: nextSources },
+      };
 
-      const activeSourceIds = nextSources
-        .filter((s) => s.isActive)
-        .map((s) => s.docId ?? s.id);
+      const activeSourceIds = resolveActiveSourceDocIds(
+        nextSources,
+        stateRef.current.folders,
+        stateRef.current.documents
+      );
+      const activeFolderSourceIds = nextSources
+        .filter((s) => s.isActive && s.kind === 'folder' && s.folderId)
+        .map((s) => s.folderId!);
       const hasExplicitSources = nextSources.length > 0;
       setSourceDocIds((prev) => ({
         ...prev,
         [flowId]: activeSourceIds,
       }));
 
+      // Resolve @-mentioned sources unambiguously
+      const mentionedSourcesMatched =
+        mentionedIds.length > 0
+          ? nextSources.filter(
+              (s) =>
+                mentionedIds.includes(s.id) ||
+                (s.docId && mentionedIds.includes(s.docId)) ||
+                (s.folderId && mentionedIds.includes(s.folderId))
+            )
+          : [];
+      const mentionedDocIds = resolveActiveSourceDocIds(
+        mentionedSourcesMatched.map((s) => ({ ...s, isActive: true })),
+        stateRef.current.folders,
+        stateRef.current.documents
+      );
+      const mentionedLabels = mentionedSourcesMatched.map((s) =>
+        s.kind === 'folder' && s.folderId
+          ? `Cartella "${s.name}" (${getFolderDescendantDocIds(s.folderId, stateRef.current.folders, stateRef.current.documents).length} documenti)`
+          : `Documento "${s.name}"`
+      );
+
       const transientExtraDocs = nextSources
         .filter((s) => s.isActive && s.transientDoc)
         .map((s) => s.transientDoc!);
 
       const attachments =
-        passedDocs.length > 0
-          ? passedDocs.map((d) => ({
-            id: d.id,
-            name: d.name,
-            size: d.size,
-            format: d.format,
-          }))
+        passedDocs.length > 0 || passedFolders.length > 0
+          ? [
+              ...passedFolders.map((f) => ({
+                id: `folder-src-${f.id}`,
+                name: `Cartella: ${f.name}`,
+                size: `${getFolderDescendantDocIds(f.id, stateRef.current.folders, stateRef.current.documents).length} doc`,
+              })),
+              ...passedDocs.map((d) => ({
+                id: d.id,
+                name: d.name,
+                size: d.size,
+                format: d.format,
+              })),
+            ]
           : undefined;
 
       const userMsg: ChatMessage = {
@@ -2236,15 +2759,50 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         modality: 'text',
       };
 
-      const rawNextMessagesAfterUser = resetThread ? [userMsg] : [...prevMessages, userMsg];
+      const rawNextMessagesAfterUser = silentUserMessage
+        ? prevMessages
+        : resetThread
+          ? [userMsg]
+          : [...prevMessages, userMsg];
       const userTurnCountAtSend = rawNextMessagesAfterUser.filter((m) => m.role === 'user').length;
       const nextMessagesAfterUser = expireAndPurgeDeletedSnapshots(
         rawNextMessagesAfterUser,
         userTurnCountAtSend
       );
 
+      // Deterministic chat confirmation for an already-shown pending SOURCE proposal
+      if (
+        !silentUserMessage &&
+        !resetThread &&
+        passedDocs.length === 0 &&
+        passedFolders.length === 0 &&
+        isPureCalendarConfirmation(trimmed)
+      ) {
+        const pendingSrcMatch = findLatestPendingSourceProposal(historyBefore);
+        if (pendingSrcMatch && confirmSourceProposalRef.current) {
+          chatAbortControllerRef.current = null;
+          setChatThreads((prev) => ({ ...prev, [flowId]: nextMessagesAfterUser }));
+          stateRef.current = {
+            ...stateRef.current,
+            chatThreads: { ...stateRef.current.chatThreads, [flowId]: nextMessagesAfterUser },
+          };
+          const ok = confirmSourceProposalRef.current(
+            pendingSrcMatch.messageId,
+            pendingSrcMatch.proposal.id,
+            { flowId }
+          );
+          if (ok) return;
+        }
+      }
+
       // Deterministic chat confirmation for an already-shown pending calendar proposal
-      if (!resetThread && passedDocs.length === 0 && isPureCalendarConfirmation(trimmed)) {
+      if (
+        !silentUserMessage &&
+        !resetThread &&
+        passedDocs.length === 0 &&
+        passedFolders.length === 0 &&
+        isPureCalendarConfirmation(trimmed)
+      ) {
         const pendingMatch = findLatestPendingCalendarProposal(historyBefore);
         if (pendingMatch && confirmCalendarProposalRef.current) {
           chatAbortControllerRef.current = null;
@@ -2314,6 +2872,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         prompt: trimmed,
         history: historyBefore,
         attachedDocIds: activeSourceIds,
+        activeFolderSourceIds,
+        mentionedDocIds,
+        mentionedLabels,
         extraDocs: transientExtraDocs,
         hasExplicitSources,
         getState: () => stateRef.current,
@@ -2366,6 +2927,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ...(reply.pendingCalendarProposal
               ? { pendingCalendarProposal: reply.pendingCalendarProposal }
               : {}),
+            ...(reply.pendingSourceProposal
+              ? { pendingSourceProposal: reply.pendingSourceProposal }
+              : {}),
             ...(reply.documentDiffs && reply.documentDiffs.length > 0
               ? { documentDiffs: reply.documentDiffs }
               : {}),
@@ -2376,19 +2940,23 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           };
 
           const supersedeOlder = (list: ChatMessage[]): ChatMessage[] =>
-            reply.pendingCalendarProposal
-              ? list.map((m) =>
-                  m.id !== msgId && m.pendingCalendarProposal?.status === 'pending'
-                    ? {
-                        ...m,
-                        pendingCalendarProposal: {
-                          ...m.pendingCalendarProposal,
-                          status: 'superseded',
-                        },
-                      }
-                    : m
-                )
-              : list;
+            list.map((m) => {
+              if (m.id === msgId) return m;
+              let nextM = m;
+              if (reply.pendingCalendarProposal && nextM.pendingCalendarProposal?.status === 'pending') {
+                nextM = {
+                  ...nextM,
+                  pendingCalendarProposal: { ...nextM.pendingCalendarProposal, status: 'superseded' },
+                };
+              }
+              if (reply.pendingSourceProposal && nextM.pendingSourceProposal?.status === 'pending') {
+                nextM = {
+                  ...nextM,
+                  pendingSourceProposal: { ...nextM.pendingSourceProposal, status: 'superseded' },
+                };
+              }
+              return nextM;
+            });
 
           activeStreamFinalizeRef.current = () => {
             setChatThreads((prev) => ({
@@ -2511,7 +3079,16 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const sendDocumentChatMessage = useCallback(
-    (docId: string, text: string, extraAttachedDocs?: DocumentItem[]) => {
+    (
+      docId: string,
+      text: string,
+      extraAttachedDocs?: DocumentItem[],
+      options?: {
+        attachedFolders?: FolderItem[];
+        mentionedSourceIds?: string[];
+        silentUserMessage?: boolean;
+      }
+    ) => {
       const trimmed = text.trim();
       if (!trimmed) return;
 
@@ -2536,6 +3113,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         minute: '2-digit',
       });
 
+      const silentUserMessage = Boolean(options?.silentUserMessage);
+      const passedFolders = options?.attachedFolders ?? [];
+      const mentionedIds = options?.mentionedSourceIds ?? [];
       const historyBefore = stateRef.current.documentChatThreads[docId] ?? [];
       const primaryDoc = stateRef.current.documents.find((d) => d.id === docId);
       const existingDocSources = stateRef.current.documentChatSources[docId] ?? [];
@@ -2546,29 +3126,81 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const incomingExtraSources = (extraAttachedDocs ?? []).map((d) =>
         buildChatSourceFromDoc(d, stateRef.current.documents)
       );
-      const nextDocSources = mergeChatSources(initialPrimarySource, incomingExtraSources);
+      const incomingFolderSources = passedFolders.map((f) =>
+        buildChatSourceFromFolder(f, stateRef.current.folders, stateRef.current.documents)
+      );
+      let nextDocSources = mergeChatSources(initialPrimarySource, [
+        ...incomingFolderSources,
+        ...incomingExtraSources,
+      ]);
+
+      if (mentionedIds.length > 0) {
+        const mentionSet = new Set(mentionedIds);
+        nextDocSources = nextDocSources.map((s) =>
+          mentionSet.has(s.id) || (s.docId && mentionSet.has(s.docId)) || (s.folderId && mentionSet.has(s.folderId))
+            ? { ...s, isActive: true }
+            : s
+        );
+      }
 
       setDocumentChatSources((prev) => ({
         ...prev,
         [docId]: nextDocSources,
       }));
+      stateRef.current = {
+        ...stateRef.current,
+        documentChatSources: { ...stateRef.current.documentChatSources, [docId]: nextDocSources },
+      };
 
-      const attachedDocIds = nextDocSources
-        .filter((s) => s.isActive)
-        .map((s) => s.docId ?? s.id);
+      const attachedDocIds = resolveActiveSourceDocIds(
+        nextDocSources,
+        stateRef.current.folders,
+        stateRef.current.documents
+      );
+      const activeFolderSourceIds = nextDocSources
+        .filter((s) => s.isActive && s.kind === 'folder' && s.folderId)
+        .map((s) => s.folderId!);
       const hasExplicitDocSources = nextDocSources.length > 0;
+
+      const mentionedSourcesMatched =
+        mentionedIds.length > 0
+          ? nextDocSources.filter(
+              (s) =>
+                mentionedIds.includes(s.id) ||
+                (s.docId && mentionedIds.includes(s.docId)) ||
+                (s.folderId && mentionedIds.includes(s.folderId))
+            )
+          : [];
+      const mentionedDocIds = resolveActiveSourceDocIds(
+        mentionedSourcesMatched.map((s) => ({ ...s, isActive: true })),
+        stateRef.current.folders,
+        stateRef.current.documents
+      );
+      const mentionedLabels = mentionedSourcesMatched.map((s) =>
+        s.kind === 'folder' && s.folderId
+          ? `Cartella "${s.name}" (${getFolderDescendantDocIds(s.folderId, stateRef.current.folders, stateRef.current.documents).length} documenti)`
+          : `Documento "${s.name}"`
+      );
+
       const transientExtraDocs = nextDocSources
         .filter((s) => s.isActive && s.transientDoc)
         .map((s) => s.transientDoc!);
 
       const attachments =
-        extraAttachedDocs && extraAttachedDocs.length > 0
-          ? extraAttachedDocs.map((d) => ({
-            id: d.id,
-            name: d.name,
-            size: d.size,
-            format: d.format,
-          }))
+        (extraAttachedDocs && extraAttachedDocs.length > 0) || passedFolders.length > 0
+          ? [
+              ...passedFolders.map((f) => ({
+                id: `folder-src-${f.id}`,
+                name: `Cartella: ${f.name}`,
+                size: `${getFolderDescendantDocIds(f.id, stateRef.current.folders, stateRef.current.documents).length} doc`,
+              })),
+              ...(extraAttachedDocs ?? []).map((d) => ({
+                id: d.id,
+                name: d.name,
+                size: d.size,
+                format: d.format,
+              })),
+            ]
           : undefined;
 
       const userMsg: ChatMessage = {
@@ -2580,15 +3212,47 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         modality: 'text',
       };
 
-      const rawDocMessagesAfterUser = [...historyBefore, userMsg];
+      const rawDocMessagesAfterUser = silentUserMessage ? historyBefore : [...historyBefore, userMsg];
       const docUserTurnCount = rawDocMessagesAfterUser.filter((m) => m.role === 'user').length;
       const nextDocMessagesAfterUser = expireAndPurgeDeletedSnapshots(
         rawDocMessagesAfterUser,
         docUserTurnCount
       );
 
+      // Deterministic chat confirmation for an already-shown pending SOURCE proposal (doc chat)
+      if (
+        !silentUserMessage &&
+        (extraAttachedDocs ?? []).length === 0 &&
+        passedFolders.length === 0 &&
+        isPureCalendarConfirmation(trimmed)
+      ) {
+        const pendingSrcMatch = findLatestPendingSourceProposal(historyBefore);
+        if (pendingSrcMatch && confirmSourceProposalRef.current) {
+          chatAbortControllerRef.current = null;
+          setDocumentChatThreads((prev) => ({ ...prev, [docId]: nextDocMessagesAfterUser }));
+          stateRef.current = {
+            ...stateRef.current,
+            documentChatThreads: {
+              ...stateRef.current.documentChatThreads,
+              [docId]: nextDocMessagesAfterUser,
+            },
+          };
+          const ok = confirmSourceProposalRef.current(
+            pendingSrcMatch.messageId,
+            pendingSrcMatch.proposal.id,
+            { docId }
+          );
+          if (ok) return;
+        }
+      }
+
       // Deterministic chat confirmation for an already-shown pending calendar proposal (doc chat)
-      if ((extraAttachedDocs ?? []).length === 0 && isPureCalendarConfirmation(trimmed)) {
+      if (
+        !silentUserMessage &&
+        (extraAttachedDocs ?? []).length === 0 &&
+        passedFolders.length === 0 &&
+        isPureCalendarConfirmation(trimmed)
+      ) {
         const pendingMatch = findLatestPendingCalendarProposal(historyBefore);
         if (pendingMatch && confirmCalendarProposalRef.current) {
           chatAbortControllerRef.current = null;
@@ -2662,6 +3326,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         prompt: trimmed,
         history: historyBefore,
         attachedDocIds,
+        activeFolderSourceIds,
+        mentionedDocIds,
+        mentionedLabels,
         extraDocs: transientExtraDocs,
         hasExplicitSources: hasExplicitDocSources,
         getState: () => stateRef.current,
@@ -2703,19 +3370,23 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           let tokenIndex = 0;
 
           const supersedeOlderDoc = (list: ChatMessage[]): ChatMessage[] =>
-            reply.pendingCalendarProposal
-              ? list.map((m) =>
-                  m.id !== msgId && m.pendingCalendarProposal?.status === 'pending'
-                    ? {
-                        ...m,
-                        pendingCalendarProposal: {
-                          ...m.pendingCalendarProposal,
-                          status: 'superseded',
-                        },
-                      }
-                    : m
-                )
-              : list;
+            list.map((m) => {
+              if (m.id === msgId) return m;
+              let nextM = m;
+              if (reply.pendingCalendarProposal && nextM.pendingCalendarProposal?.status === 'pending') {
+                nextM = {
+                  ...nextM,
+                  pendingCalendarProposal: { ...nextM.pendingCalendarProposal, status: 'superseded' },
+                };
+              }
+              if (reply.pendingSourceProposal && nextM.pendingSourceProposal?.status === 'pending') {
+                nextM = {
+                  ...nextM,
+                  pendingSourceProposal: { ...nextM.pendingSourceProposal, status: 'superseded' },
+                };
+              }
+              return nextM;
+            });
 
           activeStreamFinalizeRef.current = () => {
             setDocumentChatThreads((prev) => ({
@@ -2761,6 +3432,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                             ...(reply.isError ? { isError: true, retryPrompt: trimmed } : {}),
                             ...(reply.pendingCalendarProposal
                               ? { pendingCalendarProposal: reply.pendingCalendarProposal }
+                              : {}),
+                            ...(reply.pendingSourceProposal
+                              ? { pendingSourceProposal: reply.pendingSourceProposal }
                               : {}),
                             ...(reply.documentDiffs && reply.documentDiffs.length > 0
                               ? { documentDiffs: reply.documentDiffs }
@@ -3348,7 +4022,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         );
         setSourceDocIds((prevIds) => ({
           ...prevIds,
-          [flowId]: updated.filter((s) => s.isActive).map((s) => s.docId ?? s.id),
+          [flowId]: resolveActiveSourceDocIds(
+            updated,
+            stateRef.current.folders,
+            stateRef.current.documents
+          ),
         }));
         return {
           ...prev,
@@ -3377,7 +4055,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const updated = list.map((s) => ({ ...s, isActive }));
         setSourceDocIds((prevIds) => ({
           ...prevIds,
-          [flowId]: updated.filter((s) => s.isActive).map((s) => s.docId ?? s.id),
+          [flowId]: resolveActiveSourceDocIds(
+            updated,
+            stateRef.current.folders,
+            stateRef.current.documents
+          ),
         }));
         return {
           ...prev,
@@ -3386,6 +4068,35 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
     },
     []
+  );
+
+  const removeChatSource = useCallback(
+    (flowId: ChatFlowId, sourceId: string, docId?: string) => {
+      if (docId) {
+        setDocumentChatSources((prev) => ({
+          ...prev,
+          [docId]: (prev[docId] ?? []).filter((s) => s.id !== sourceId),
+        }));
+      } else {
+        setChatSources((prev) => {
+          const updated = (prev[flowId] ?? []).filter((s) => s.id !== sourceId);
+          setSourceDocIds((prevIds) => ({
+            ...prevIds,
+            [flowId]: resolveActiveSourceDocIds(
+              updated,
+              stateRef.current.folders,
+              stateRef.current.documents
+            ),
+          }));
+          return {
+            ...prev,
+            [flowId]: updated,
+          };
+        });
+      }
+      showToast('Fonte rimossa dalla chat', 'info');
+    },
+    [showToast]
   );
 
   const addSourcesToChat = useCallback(
@@ -3402,6 +4113,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const incomingSources: ChatSourceItem[] = matchedDocs.map((d) => ({
         id: d.id,
+        kind: 'document',
         name: d.name,
         size: d.size,
         format: d.format,
@@ -3429,13 +4141,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       }
 
-      const isAlreadyPresent = (list: ChatSourceItem[], doc: DocumentItem) => {
+      const isAlreadyActive = (list: ChatSourceItem[], doc: DocumentItem) => {
         const docNameLower = doc.name.trim().toLowerCase();
         return list.some(
           (s) =>
-            s.id === doc.id ||
-            s.docId === doc.id ||
-            (s.isInArchive && s.name.trim().toLowerCase() === docNameLower)
+            s.kind !== 'folder' &&
+            s.isActive &&
+            (s.id === doc.id ||
+              s.docId === doc.id ||
+              (s.isInArchive && s.name.trim().toLowerCase() === docNameLower))
         );
       };
 
@@ -3450,6 +4164,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               ? [
                   {
                     id: primaryDoc.id,
+                    kind: 'document' as const,
                     name: primaryDoc.name,
                     size: primaryDoc.size,
                     format: primaryDoc.format,
@@ -3459,13 +4174,17 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   },
                 ]
               : [];
-        const newlyAdded = matchedDocs.filter((d) => !isAlreadyPresent(baseList, d));
+        const newlyAdded = matchedDocs.filter((d) => !isAlreadyActive(baseList, d));
         if (newlyAdded.length === 0) return [];
         const newlyAddedSources = incomingSources.filter((s) =>
           newlyAdded.some((d) => d.id === s.id)
         );
         const merged = mergeChatSources(baseList, newlyAddedSources);
         setDocumentChatSources((prev) => ({ ...prev, [dId]: merged }));
+        stateRef.current = {
+          ...stateRef.current,
+          documentChatSources: { ...stateRef.current.documentChatSources, [dId]: merged },
+        };
         const historyId = `doc-session-${dId}`;
         setChatHistory((histPrev) =>
           histPrev.map((entry) =>
@@ -3478,7 +4197,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const fId = resolvedFlowId ?? 'trovare-informazione';
       const sessionId = stateRef.current.activeChatSessionId[fId];
       const existingFlowSources = stateRef.current.chatSources[fId] ?? [];
-      const newlyAdded = matchedDocs.filter((d) => !isAlreadyPresent(existingFlowSources, d));
+      const newlyAdded = matchedDocs.filter((d) => !isAlreadyActive(existingFlowSources, d));
       if (newlyAdded.length === 0) return [];
 
       const newlyAddedSources = incomingSources.filter((s) =>
@@ -3486,9 +4205,17 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       );
       const merged = mergeChatSources(existingFlowSources, newlyAddedSources);
       setChatSources((prev) => ({ ...prev, [fId]: merged }));
+      stateRef.current = {
+        ...stateRef.current,
+        chatSources: { ...stateRef.current.chatSources, [fId]: merged },
+      };
       setSourceDocIds((prevIds) => ({
         ...prevIds,
-        [fId]: merged.filter((s) => s.isActive).map((s) => s.docId ?? s.id),
+        [fId]: resolveActiveSourceDocIds(
+          merged,
+          stateRef.current.folders,
+          stateRef.current.documents
+        ),
       }));
       setChatHistory((histPrev) =>
         histPrev.map((entry) =>
@@ -3499,6 +4226,102 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return newlyAdded;
     },
     [mergeChatSources]
+  );
+
+  const addFolderSourcesToChat = useCallback(
+    (
+      folderIds: string[],
+      target?: { flowId?: ChatFlowId; docId?: string }
+    ): FolderItem[] => {
+      if (folderIds.length === 0) return [];
+      const liveFolders = stateRef.current.folders;
+      const liveDocs = stateRef.current.documents;
+      const matchedFolders = folderIds
+        .map((id) => liveFolders.find((f) => f.id === id))
+        .filter((f): f is FolderItem => Boolean(f));
+      if (matchedFolders.length === 0) return [];
+
+      const incomingSources = matchedFolders.map((f) =>
+        buildChatSourceFromFolder(f, liveFolders, liveDocs)
+      );
+
+      const route = stateRef.current.currentRoute;
+      let resolvedDocId = target?.docId;
+      let resolvedFlowId = target?.flowId;
+      if (!resolvedDocId && !resolvedFlowId) {
+        if (route.startsWith('/chat/doc/')) {
+          resolvedDocId = route.slice('/chat/doc/'.length);
+        } else if (
+          route === '/chat/capire-contratto' ||
+          route === '/chat/trovare-informazione' ||
+          route === '/chat/verificare-documenti'
+        ) {
+          resolvedFlowId = route.replace('/chat/', '') as ChatFlowId;
+        } else {
+          resolvedFlowId = 'trovare-informazione';
+        }
+      }
+
+      const isAlreadyActiveFolder = (list: ChatSourceItem[], folder: FolderItem) =>
+        list.some((s) => s.kind === 'folder' && s.folderId === folder.id && s.isActive);
+
+      if (resolvedDocId) {
+        const dId = resolvedDocId;
+        const primaryDoc = liveDocs.find((d) => d.id === dId);
+        const existingList = stateRef.current.documentChatSources[dId] ?? [];
+        const baseList =
+          existingList.length > 0
+            ? existingList
+            : primaryDoc
+              ? [buildChatSourceFromDoc(primaryDoc, liveDocs)]
+              : [];
+        const newlyAdded = matchedFolders.filter((f) => !isAlreadyActiveFolder(baseList, f));
+        if (newlyAdded.length === 0) return [];
+        const merged = mergeChatSources(
+          baseList,
+          incomingSources.filter((s) => newlyAdded.some((f) => f.id === s.folderId))
+        );
+        setDocumentChatSources((prev) => ({ ...prev, [dId]: merged }));
+        stateRef.current = {
+          ...stateRef.current,
+          documentChatSources: { ...stateRef.current.documentChatSources, [dId]: merged },
+        };
+        const historyId = `doc-session-${dId}`;
+        setChatHistory((histPrev) =>
+          histPrev.map((entry) =>
+            entry.id === historyId ? { ...entry, sources: merged } : entry
+          )
+        );
+        return newlyAdded;
+      }
+
+      const fId = resolvedFlowId ?? 'trovare-informazione';
+      const sessionId = stateRef.current.activeChatSessionId[fId];
+      const existingFlowSources = stateRef.current.chatSources[fId] ?? [];
+      const newlyAdded = matchedFolders.filter((f) => !isAlreadyActiveFolder(existingFlowSources, f));
+      if (newlyAdded.length === 0) return [];
+
+      const merged = mergeChatSources(
+        existingFlowSources,
+        incomingSources.filter((s) => newlyAdded.some((f) => f.id === s.folderId))
+      );
+      setChatSources((prev) => ({ ...prev, [fId]: merged }));
+      stateRef.current = {
+        ...stateRef.current,
+        chatSources: { ...stateRef.current.chatSources, [fId]: merged },
+      };
+      setSourceDocIds((prevIds) => ({
+        ...prevIds,
+        [fId]: resolveActiveSourceDocIds(merged, liveFolders, liveDocs),
+      }));
+      setChatHistory((histPrev) =>
+        histPrev.map((entry) =>
+          entry.id === sessionId ? { ...entry, sources: merged } : entry
+        )
+      );
+      return newlyAdded;
+    },
+    [buildChatSourceFromDoc, buildChatSourceFromFolder, mergeChatSources]
   );
 
   const addTransientSourceToChat = useCallback(
@@ -4077,7 +4900,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const addCalendarEvent = useCallback(
     (input: NewEventInput): CalendarEvent => {
-      const safeTitle = input.title.trim().slice(0, 40);
+      const safeTitle = input.title.trim().slice(0, 80);
       const isAllDay = input.isAllDay ?? (!input.startTime && !input.time);
       const resolvedEndTime =
         !isAllDay && input.startTime
@@ -4127,15 +4950,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const created = createdList[0];
 
-      setEvents((prev) =>
-        [...prev, ...createdList].sort((a, b) => {
-          const d = a.date.localeCompare(b.date);
-          if (d !== 0) return d;
-          if (a.isAllDay && !b.isAllDay) return -1;
-          if (!a.isAllDay && b.isAllDay) return 1;
-          return (a.startTime || '').localeCompare(b.startTime || '');
-        })
-      );
+      const nextEvents = [...stateRef.current.events, ...createdList].sort((a, b) => {
+        const d = a.date.localeCompare(b.date);
+        if (d !== 0) return d;
+        if (a.isAllDay && !b.isAllDay) return -1;
+        if (!a.isAllDay && b.isAllDay) return 1;
+        return (a.startTime || '').localeCompare(b.startTime || '');
+      });
+      stateRef.current = { ...stateRef.current, events: nextEvents };
+      setEvents(nextEvents);
       setIsEventModalOpen(false);
       setEditingEventId(null);
       setEventModalMode('create');
@@ -4161,7 +4984,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const updateCalendarEvent = useCallback(
     (eventId: string, input: NewEventInput) => {
-      const safeTitle = input.title.trim().slice(0, 40);
+      const safeTitle = input.title.trim().slice(0, 80);
       const isAllDay = input.isAllDay ?? (!input.startTime && !input.time);
       const resolvedEndTime =
         !isAllDay && input.startTime
@@ -4180,39 +5003,39 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         input.linkedPractice ||
         (isAllDay ? 'Tutto il giorno' : formattedTime || 'Impegno');
 
-      setEvents((prev) =>
-        prev
-          .map((ev) =>
-            ev.id === eventId
-              ? {
-                  ...ev,
-                  title: safeTitle,
-                  shortTitle: safeTitle,
-                  subtitle,
-                  description: input.description,
-                  date: input.date,
-                  isAllDay,
-                  startTime: isAllDay ? undefined : input.startTime,
-                  endTime: isAllDay ? undefined : input.endTime,
-                  time: formattedTime,
-                  color: input.color || ev.color,
-                  attachments: input.attachments ?? ev.attachments ?? [],
-                  location: input.location,
-                  linkedPractice: input.linkedPractice,
-                  reminder: input.reminder || 'Nessuno',
-                  type,
-                  ...(input.recurrence !== undefined ? { recurrence: input.recurrence } : {}),
-                }
-              : ev
-          )
-          .sort((a, b) => {
-            const d = a.date.localeCompare(b.date);
-            if (d !== 0) return d;
-            if (a.isAllDay && !b.isAllDay) return -1;
-            if (!a.isAllDay && b.isAllDay) return 1;
-            return (a.startTime || '').localeCompare(b.startTime || '');
-          })
-      );
+      const nextEvents = stateRef.current.events
+        .map((ev) =>
+          ev.id === eventId
+            ? {
+                ...ev,
+                title: safeTitle,
+                shortTitle: safeTitle,
+                subtitle,
+                description: input.description,
+                date: input.date,
+                isAllDay,
+                startTime: isAllDay ? undefined : input.startTime,
+                endTime: isAllDay ? undefined : resolvedEndTime,
+                time: formattedTime,
+                color: input.color || ev.color,
+                attachments: input.attachments ?? ev.attachments ?? [],
+                location: input.location,
+                linkedPractice: input.linkedPractice,
+                reminder: input.reminder || 'Nessuno',
+                type,
+                ...(input.recurrence !== undefined ? { recurrence: input.recurrence } : {}),
+              }
+            : ev
+        )
+        .sort((a, b) => {
+          const d = a.date.localeCompare(b.date);
+          if (d !== 0) return d;
+          if (a.isAllDay && !b.isAllDay) return -1;
+          if (!a.isAllDay && b.isAllDay) return 1;
+          return (a.startTime || '').localeCompare(b.startTime || '');
+        });
+      stateRef.current = { ...stateRef.current, events: nextEvents };
+      setEvents(nextEvents);
       setIsEventModalOpen(false);
       setEditingEventId(null);
       setEventModalMode('create');
@@ -4318,10 +5141,123 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [showToast, updateMessagesInContext]
   );
 
+  const confirmSourceProposal = useCallback(
+    (
+      messageId: string,
+      proposalId: string,
+      context: { flowId?: ChatFlowId; docId?: string }
+    ): boolean => {
+      const current = context.docId
+        ? (stateRef.current.documentChatThreads[context.docId] ?? [])
+        : context.flowId
+          ? (stateRef.current.chatThreads[context.flowId] ?? [])
+          : [];
+      const msgIdx = current.findIndex((m) => m.id === messageId);
+      const msg = msgIdx >= 0 ? current[msgIdx] : undefined;
+      const proposal = msg?.pendingSourceProposal;
+      const hasNewerProposal =
+        msgIdx >= 0 &&
+        current.slice(msgIdx + 1).some((later) => Boolean(later.pendingSourceProposal));
+      if (
+        !proposal ||
+        proposal.id !== proposalId ||
+        proposal.status !== 'pending' ||
+        hasNewerProposal
+      ) {
+        return false;
+      }
+
+      if (proposal.docIds.length > 0) {
+        addSourcesToChat(proposal.docIds, context);
+      }
+      if (proposal.folderIds && proposal.folderIds.length > 0) {
+        addFolderSourcesToChat(proposal.folderIds, context);
+      }
+
+      updateMessagesInContext(context, (msgs) =>
+        msgs.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                pendingSourceProposal: {
+                  ...proposal,
+                  status: 'confirmed',
+                },
+              }
+            : m
+        )
+      );
+
+      const addedLabels = [
+        ...(proposal.folderNames ?? []).map((n) => `cartella «${n}»`),
+        ...proposal.docNames.map((n) => `«${n}»`),
+      ];
+      showToast(
+        addedLabels.length === 1
+          ? `${addedLabels[0]} aggiunto alle Fonti`
+          : `${addedLabels.length} fonti aggiunte alla chat`,
+        'success'
+      );
+
+      const followUpPrompt =
+        proposal.originalPrompt.trim() ||
+        `Ora che hai accesso alle fonti richieste (${addedLabels.join(', ')}), rispondi alla mia domanda.`;
+
+      window.setTimeout(() => {
+        if (context.docId) {
+          sendDocumentChatMessage(context.docId, followUpPrompt, [], {
+            silentUserMessage: true,
+          });
+        } else if (context.flowId) {
+          sendChatMessage(context.flowId, followUpPrompt, undefined, {
+            silentUserMessage: true,
+          });
+        }
+      }, 40);
+
+      return true;
+    },
+    [
+      addFolderSourcesToChat,
+      addSourcesToChat,
+      sendChatMessage,
+      sendDocumentChatMessage,
+      showToast,
+      updateMessagesInContext,
+    ]
+  );
+  confirmSourceProposalRef.current = confirmSourceProposal;
+
+  const cancelSourceProposal = useCallback(
+    (
+      messageId: string,
+      proposalId: string,
+      context: { flowId?: ChatFlowId; docId?: string }
+    ) => {
+      updateMessagesInContext(context, (msgs) =>
+        msgs.map((m) =>
+          m.id === messageId && m.pendingSourceProposal?.id === proposalId
+            ? {
+                ...m,
+                pendingSourceProposal: {
+                  ...m.pendingSourceProposal,
+                  status: 'cancelled',
+                },
+              }
+            : m
+        )
+      );
+      showToast('Aggiunta alle fonti annullata', 'info');
+    },
+    [showToast, updateMessagesInContext]
+  );
+
   const deleteCalendarEvent = useCallback(
     (eventId: string) => {
-      const target = events.find((e) => e.id === eventId);
-      setEvents((prev) => prev.filter((e) => e.id !== eventId));
+      const target = stateRef.current.events.find((e) => e.id === eventId);
+      const nextEvents = stateRef.current.events.filter((e) => e.id !== eventId);
+      stateRef.current = { ...stateRef.current, events: nextEvents };
+      setEvents(nextEvents);
       setIsEventModalOpen(false);
       setEditingEventId(null);
       setEventModalPrefill(null);
@@ -4414,10 +5350,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       options?: { openPreview?: boolean; folderId?: string | null; silentToast?: boolean }
     ): Promise<DocumentItem | null> => {
       if (!isSupportedUploadFile(file)) {
-        showToast(
-          `Formato non supportato (${file.name}). Usa PDF, immagini o TXT.`,
-          'warning'
-        );
+        if (!options?.silentToast) {
+          showToast(
+            `Formato non supportato (${file.name}). Usa PDF, immagini o TXT.`,
+            'warning'
+          );
+        }
         return null;
       }
 
@@ -4743,10 +5681,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       activeTagFilterIds,
       archiveSortBy,
       archiveSortOrder,
+      archiveFavoritesOnly,
       selectedDocumentIds,
       selectedDocumentId,
       shareDocumentIds,
-      isTagManagerOpen,
       chatThreads,
       documentChatThreads,
       sourceDocIds,
@@ -4802,10 +5740,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       activeTagFilterIds,
       archiveSortBy,
       archiveSortOrder,
+      archiveFavoritesOnly,
       selectedDocumentIds,
       selectedDocumentId,
       shareDocumentIds,
-      isTagManagerOpen,
       chatThreads,
       documentChatThreads,
       sourceDocIds,
@@ -4855,21 +5793,39 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const stateRef = useRef<AppStateData>(stateData);
   stateRef.current = stateData;
 
-  // Keep localStorage continuously synced with documents, folders & calendar events
-  useEffect(() => {
-    savePersistedSharedState({ documents, folders, events });
-  }, [documents, folders, events]);
+  const isHydratingFromStorageRef = useRef(false);
 
-  // Persist chat history, threads, sources, custom titles & active session IDs (Problema 9.4)
+  // Keep localStorage continuously synced with documents, folders, events & tags
   useEffect(() => {
-    savePersistedChatState({
+    if (isHydratingFromStorageRef.current) return;
+    savePersistedSharedState({ documents, folders, events, tags });
+  }, [documents, folders, events, tags]);
+
+  // Persist chat history, threads, doc threads, sources, custom titles & active session IDs
+  useEffect(() => {
+    if (isHydratingFromStorageRef.current) return;
+    const ok = savePersistedChatState({
       chatHistory,
       chatThreads,
       chatSources,
+      documentChatThreads,
+      documentChatSources,
       activeChatSessionId,
       customChatTitles,
     });
-  }, [chatHistory, chatThreads, chatSources, activeChatSessionId, customChatTitles]);
+    if (!ok) {
+      showToast('Spazio locale quasi pieno: alcune chat meno recenti non sono state salvate.', 'warning');
+    }
+  }, [
+    chatHistory,
+    chatThreads,
+    chatSources,
+    documentChatThreads,
+    documentChatSources,
+    activeChatSessionId,
+    customChatTitles,
+    showToast,
+  ]);
 
   // Persist PDF highlights & sticky notes independently in localStorage
   useEffect(() => {
@@ -4886,14 +5842,29 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Cross-tab synchronization via native storage events
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
-      if (e.key !== SHARED_STATE_STORAGE_KEY || !e.newValue) return;
-      try {
-        const parsed = JSON.parse(e.newValue) as Partial<PersistedSharedState>;
-        if (Array.isArray(parsed.documents)) setDocuments(parsed.documents);
-        if (Array.isArray(parsed.folders)) setFolders(parsed.folders);
-        if (Array.isArray(parsed.events)) setEvents(parsed.events);
-      } catch {
-        // Ignore malformed storage payload
+      if (!e.newValue) return;
+      if (e.key === SHARED_STATE_STORAGE_KEY) {
+        try {
+          isHydratingFromStorageRef.current = true;
+          const parsed = JSON.parse(e.newValue) as Partial<PersistedSharedState>;
+          if (Array.isArray(parsed.documents)) setDocuments(parsed.documents);
+          if (Array.isArray(parsed.folders)) setFolders(parsed.folders);
+          if (Array.isArray(parsed.events)) setEvents(parsed.events);
+          if (Array.isArray(parsed.tags)) setTags(parsed.tags);
+        } catch {
+          // Ignore malformed storage payload
+        } finally {
+          window.setTimeout(() => {
+            isHydratingFromStorageRef.current = false;
+          }, 0);
+        }
+      } else if (e.key === PDF_ANNOTATIONS_STORAGE_KEY) {
+        try {
+          const parsed = JSON.parse(e.newValue) as Record<string, PdfAnnotationsBundle>;
+          if (parsed && typeof parsed === 'object') setPdfAnnotations(parsed);
+        } catch {
+          // Ignore malformed storage payload
+        }
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -5023,18 +5994,71 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           .find((s) => s.id === targetId || s.docId === targetId)?.transientDoc ??
         Object.values(stateRef.current.documentChatSources)
           .flat()
+          .find((s) => s.id === targetId || s.docId === targetId)?.transientDoc ??
+        stateRef.current.chatHistory
+          .flatMap((h) => h.sources)
           .find((s) => s.id === targetId || s.docId === targetId)?.transientDoc;
-      if (!matchedDoc) {
-        navigate('/archive', { replace: true });
-        return;
-      }
       setSelectedDocumentId(null);
-      const shortTitle =
-        matchedDoc.name.length > 24 ? `${matchedDoc.name.slice(0, 24)}…` : matchedDoc.name;
+      const shortTitle = matchedDoc
+        ? matchedDoc.name.length > 24
+          ? `${matchedDoc.name.slice(0, 24)}…`
+          : matchedDoc.name
+        : 'Documento';
       setTabs((prev) =>
         prev.map((t) =>
           t.id === currentActiveTabId
             ? { ...t, route: pathname, title: shortTitle, icon: 'document' }
+            : t
+        )
+      );
+      return;
+    }
+
+    if (pathname === '/') {
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === currentActiveTabId && t.route !== '/'
+            ? { ...t, route: '/', title: 'Home', icon: 'home' }
+            : t
+        )
+      );
+      return;
+    }
+
+    if (pathname === '/voce-live') {
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === currentActiveTabId && t.route !== '/voce-live'
+            ? { ...t, route: '/voce-live', title: 'House · Voce', icon: 'voice' }
+            : t
+        )
+      );
+      return;
+    }
+
+    if (pathname.startsWith('/chat/doc/')) {
+      const targetId = decodeURIComponent(pathname.slice('/chat/doc/'.length));
+      const matchedDoc = stateRef.current.documents.find((d) => d.id === targetId);
+      const title = matchedDoc
+        ? matchedDoc.name.length > 22
+          ? `${matchedDoc.name.slice(0, 22)}…`
+          : matchedDoc.name
+        : 'Chat documento';
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === currentActiveTabId && t.route !== pathname
+            ? { ...t, route: pathname, title, icon: 'chat' }
+            : t
+        )
+      );
+      return;
+    }
+
+    if (pathname === '/chat/trovare-informazione') {
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === currentActiveTabId && t.route !== pathname
+            ? { ...t, route: pathname, title: 'Chat', icon: 'chat' }
             : t
         )
       );
@@ -5080,7 +6104,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           .find((s) => s.id === docId || s.docId === docId)?.transientDoc;
       if (!matchedDoc) return;
 
-      setSelectedDocumentId(null);
+      // Save leaving tab state before opening document in new clean tab
+      saveTabViewState(stateRef.current.activeTabId);
+
       const targetRoute = `/document/${encodeURIComponent(matchedDoc.id)}`;
       const tabTitle =
         matchedDoc.name.length > 24 ? `${matchedDoc.name.slice(0, 24)}…` : matchedDoc.name;
@@ -5091,30 +6117,50 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         route: targetRoute,
         icon: 'document',
       };
+      const cleanState = createCleanTabViewState();
+      tabViewStateRef.current[newTab.id] = cleanState;
+      applyTabViewState(cleanState);
+
+      stateRef.current = { ...stateRef.current, activeTabId: newTab.id };
       setTabs((prev) => [...prev, newTab]);
       setActiveTabId(newTab.id);
       navigate(targetRoute);
     },
-    [navigate]
+    [applyTabViewState, createCleanTabViewState, navigate, saveTabViewState]
   );
 
   // Open an AI ActionLink ("Mostra") in a NEW internal prototype tab, keeping the current Chat tab intact
   const openActionLinkInNewTab = useCallback(
     (link: ActionLink) => {
+      saveTabViewState(stateRef.current.activeTabId);
+
       if (link.type === 'calendar') {
         const matchedEvent = link.eventId
           ? stateRef.current.events.find((e) => e.id === link.eventId)
           : undefined;
         const targetDate = matchedEvent?.date || link.date;
-        if (targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
-          goToDateMonth(targetDate);
-        }
+        const hasValidDate = Boolean(targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate));
+        const targetDt = hasValidDate ? parseIsoDate(targetDate!) : null;
+
         const newTab: AppTab = {
           id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           title: 'Calendario',
           route: '/calendar',
           icon: 'calendar',
         };
+        const cleanState = createCleanTabViewState(
+          hasValidDate && targetDt
+            ? {
+                calendarCursorDate: targetDate!,
+                calendarYear: targetDt.getFullYear(),
+                calendarMonth: targetDt.getMonth(),
+                selectedCalendarDay: targetDate!,
+              }
+            : undefined
+        );
+        tabViewStateRef.current[newTab.id] = cleanState;
+        applyTabViewState(cleanState);
+        stateRef.current = { ...stateRef.current, activeTabId: newTab.id };
         setTabs((prev) => [...prev, newTab]);
         setActiveTabId(newTab.id);
         navigate('/calendar');
@@ -5128,8 +6174,6 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       if (link.type === 'document' && link.docId) {
         const matchedDoc = stateRef.current.documents.find((d) => d.id === link.docId);
-        setLibrarySearchQuery('');
-        setActiveFolderId(matchedDoc ? matchedDoc.folderId : null);
         const targetRoute = matchedDoc
           ? `/archive/document/${encodeURIComponent(matchedDoc.id)}`
           : '/archive';
@@ -5144,6 +6188,13 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           route: targetRoute,
           icon: 'library',
         };
+        const cleanState = createCleanTabViewState({
+          activeFolderId: matchedDoc ? matchedDoc.folderId : null,
+          selectedDocumentId: matchedDoc ? matchedDoc.id : null,
+        });
+        tabViewStateRef.current[newTab.id] = cleanState;
+        applyTabViewState(cleanState);
+        stateRef.current = { ...stateRef.current, activeTabId: newTab.id };
         setTabs((prev) => [...prev, newTab]);
         setActiveTabId(newTab.id);
         navigate(targetRoute);
@@ -5158,19 +6209,23 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const targetRoute = matchedFolder
         ? `/archive/folder/${encodeURIComponent(matchedFolder.id)}`
         : '/archive';
-      setLibrarySearchQuery('');
-      setActiveFolderId(matchedFolder ? matchedFolder.id : null);
       const newTab: AppTab = {
         id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title: matchedFolder ? matchedFolder.name : 'Archivio',
         route: targetRoute,
         icon: 'library',
       };
+      const cleanState = createCleanTabViewState({
+        activeFolderId: matchedFolder ? matchedFolder.id : null,
+      });
+      tabViewStateRef.current[newTab.id] = cleanState;
+      applyTabViewState(cleanState);
+      stateRef.current = { ...stateRef.current, activeTabId: newTab.id };
       setTabs((prev) => [...prev, newTab]);
       setActiveTabId(newTab.id);
       navigate(targetRoute);
     },
-    [goToDateMonth, navigate, openEditEventModal]
+    [applyTabViewState, createCleanTabViewState, navigate, openEditEventModal, saveTabViewState]
   );
 
   const persistNow = useCallback(() => {
@@ -5199,6 +6254,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updateCalendarEvent,
         deleteCalendarEvent,
         addSourcesToChat,
+        addFolderSourcesToChat,
         persistNow,
       }),
     [
@@ -5217,6 +6273,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       updateCalendarEvent,
       deleteCalendarEvent,
       addSourcesToChat,
+      addFolderSourcesToChat,
       persistNow,
     ]
   );
@@ -5321,14 +6378,16 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setArchiveSortBy,
       toggleArchiveSortOrder,
       setArchiveSort,
+      setArchiveFavoritesOnly,
+      highlightedArchiveDocIds,
+      setHighlightedArchiveDocIds,
+      clearHighlightedArchiveDocs,
       toggleSelectDocument,
       clearSelectedDocuments,
       toggleTagFilter,
       clearTagFilters,
       openShareModal,
       closeShareModal,
-      openTagManager,
-      closeTagManager,
       triggerPrintDocument,
       getFolderBreadcrumb,
       createDocumentNote,
@@ -5356,10 +6415,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       retryChatMessage,
       confirmCalendarProposal,
       cancelCalendarProposal,
+      confirmSourceProposal,
+      cancelSourceProposal,
       revertDocumentDiff,
       toggleChatSource,
       setAllChatSourcesActive,
+      removeChatSource,
       addSourcesToChat,
+      addFolderSourcesToChat,
       addTransientSourceToChat,
       saveChatSourceToArchive,
       recoverChatDeletedDocuments,
@@ -5408,6 +6471,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       undoToast,
       executeUndo,
       dismissUndoToast,
+      pauseUndoToast,
+      resumeUndoToast,
       setAgentStatus,
       toggleDebugDrawer,
       setDebugDrawerOpen: setIsDebugDrawerOpen,
@@ -5455,14 +6520,16 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setArchiveSortBy,
       toggleArchiveSortOrder,
       setArchiveSort,
+      setArchiveFavoritesOnly,
+      highlightedArchiveDocIds,
+      setHighlightedArchiveDocIds,
+      clearHighlightedArchiveDocs,
       toggleSelectDocument,
       clearSelectedDocuments,
       toggleTagFilter,
       clearTagFilters,
       openShareModal,
       closeShareModal,
-      openTagManager,
-      closeTagManager,
       triggerPrintDocument,
       getFolderBreadcrumb,
       createDocumentNote,
@@ -5490,10 +6557,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       retryChatMessage,
       confirmCalendarProposal,
       cancelCalendarProposal,
+      confirmSourceProposal,
+      cancelSourceProposal,
       revertDocumentDiff,
       toggleChatSource,
       setAllChatSourcesActive,
+      removeChatSource,
       addSourcesToChat,
+      addFolderSourcesToChat,
       addTransientSourceToChat,
       saveChatSourceToArchive,
       recoverChatDeletedDocuments,
@@ -5536,6 +6607,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       undoToast,
       executeUndo,
       dismissUndoToast,
+      pauseUndoToast,
+      resumeUndoToast,
       toggleDebugDrawer,
       clearToolHistory,
       addLiveEvent,

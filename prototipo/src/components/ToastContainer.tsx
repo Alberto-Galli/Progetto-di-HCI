@@ -21,20 +21,22 @@ const TONE_STYLES: Record<ToastTone, { container: string; icon: React.ReactNode 
 export const ToastContainer: React.FC = () => {
   const { toasts, dismissToast, undoToast } = useAppState();
 
-  if (toasts.length === 0) return null;
-
   return (
     <div
       className={`fixed left-4 z-50 flex flex-col items-start gap-2 max-w-[390px] pointer-events-none transition-[bottom] duration-200 ease-out ${
         undoToast && !undoToast.exiting ? 'bottom-[74px]' : 'bottom-4'
       }`}
       aria-live="polite"
+      aria-atomic="false"
     >
       {toasts.map((toast) => {
         const style = TONE_STYLES[toast.tone];
+        const isWarning = toast.tone === 'warning';
         return (
           <div
             key={toast.id}
+            role={isWarning ? 'alert' : 'status'}
+            aria-atomic="true"
             data-toast-group={toast.groupKey || undefined}
             data-toast-exiting={toast.exiting ? 'true' : 'false'}
             className={`flex items-center gap-2.5 px-4 py-2.5 rounded-[18px] border shadow-[0_10px_28px_rgba(0,0,0,0.16)] text-[13.5px] font-medium will-change-transform ${
@@ -48,7 +50,9 @@ export const ToastContainer: React.FC = () => {
             <button
               type="button"
               onClick={() => dismissToast(toast.id)}
-              className="w-6 h-6 rounded-full hover:bg-white/12 flex items-center justify-center opacity-70 hover:opacity-100 cursor-pointer shrink-0 transition-colors"
+              className={`w-6 h-6 rounded-full flex items-center justify-center opacity-75 hover:opacity-100 cursor-pointer shrink-0 transition-colors ${
+                isWarning ? 'hover:bg-black/10' : 'hover:bg-white/15'
+              }`}
               aria-label="Chiudi notifica"
             >
               <X className="w-3.5 h-3.5" />

@@ -22,10 +22,13 @@ import {
   Check,
   Search,
   Loader2,
+  AtSign,
+  ChevronRight,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
-import type { DocumentFormat, DocumentItem } from '../types/app';
+import { getFolderDescendantDocIds } from '../agent/textAgent';
+import type { ChatSourceItem, DocumentFormat, DocumentItem, FolderItem } from '../types/app';
 
 interface DictationRecognitionEvent {
   resultIndex: number;
@@ -60,6 +63,26 @@ function getSpeechRecognitionCtor(): DictationRecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+const PLACEHOLDER_ROTATE_MS = 10_000;
+
+const GENERAL_PROMPT_SUGGESTIONS = [
+  'Chiedi qualcosa ad House',
+  'Riassumi un documento',
+  'Controlla scadenze e bollette',
+  'Aggiungi un impegno in calendario',
+  'Confronta i tuoi documenti',
+  'Cerca un’informazione in archivio',
+] as const;
+
+const CHAT_WITH_SOURCES_SUGGESTIONS = [
+  'Riassumi questo documento',
+  'Digita @ per taggare una fonte',
+  'Controlla clausole o anomalie',
+  'Aggiungi una scadenza al calendario',
+  'Trova un dato nel documento',
+  'Chiedi qualcosa ad House',
+] as const;
+
 function truncateFileName15(name: string): string {
   return name.length > 15 ? `${name.slice(0, 15)}...` : name;
 }
@@ -90,11 +113,18 @@ export interface PromptBarStateSnapshot {
 }
 
 export interface PromptBarProps {
-  onSubmitPrompt: (text: string, attachedDocs: DocumentItem[]) => void;
+  onSubmitPrompt: (
+    text: string,
+    attachedDocs: DocumentItem[],
+    attachedFolders?: FolderItem[],
+    mentionedSourceIds?: string[]
+  ) => void;
   onActivateLiveVoice: () => void;
   maxLines?: number;
   autoFocus?: boolean;
   onStateChange?: (state: PromptBarStateSnapshot) => void;
+  /** Sources already present in the current chat that the user can mention unambiguously with "@" */
+  mentionableSources?: ChatSourceItem[];
 }
 
 export const PromptBar: React.FC<PromptBarProps> = ({
@@ -103,9 +133,11 @@ export const PromptBar: React.FC<PromptBarProps> = ({
   maxLines = 5,
   autoFocus = false,
   onStateChange,
+  mentionableSources,
 }) => {
   const {
     documents,
+    folders,
     isChatProcessing,
     isChatStreaming,
     stopChatGeneration,
@@ -128,12 +160,24 @@ export const PromptBar: React.FC<PromptBarProps> = ({
     agentStatus === 'acting';
 
   const [value, setValue] = useState('');
+  const [isTextareaFocused, setIsTextareaFocused] = useState(false);
+  const [showTabHint, setShowTabHint] = useState(false);
+  const tabHintTimerRef = useRef<number | null>(null);
   const [attachedDocs, setAttachedDocs] = useState<DocumentItem[]>([]);
+  const [attachedFolders, setAttachedFolders] = useState<FolderItem[]>([]);
   const [isPlusMenuOpen, setIsPlusMenuOpen] = useState(false);
   const [isArchivePickerOpen, setIsArchivePickerOpen] = useState(false);
   const [archiveFilter, setArchiveFilter] = useState('');
+  const [isArchiveFoldersExpanded, setIsArchiveFoldersExpanded] = useState(false);
+  const [isArchiveDocsExpanded, setIsArchiveDocsExpanded] = useState(false);
   const [isOverflowPopoverOpen, setIsOverflowPopoverOpen] = useState(false);
   const [isUploadingFromPc, setIsUploadingFromPc] = useState(false);
+
+  // "@" Mention autocomplete state (restricted to sources already in Fonti)
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionRange, setMentionRange] = useState<{ start: number; end: number } | null>(null);
+  const [mentionHighlightIdx, setMentionHighlightIdx] = useState(0);
+  const mentionPopoverRef = useRef<HTMLDivElement | null>(null);
 
   // Speech-to-Text dictation state (separate from VoiceAgentContext live conversation)
   const [isDictating, setIsDictating] = useState(false);
@@ -147,20 +191,114 @@ export const PromptBar: React.FC<PromptBarProps> = ({
   const pcFileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
+  // Rotating placeholder suggestions every 10s when input is empty & idle
+  const hasMentionableSources = Boolean(mentionableSources && mentionableSources.length > 0);
+  const suggestionPool = hasMentionableSources
+    ? CHAT_WITH_SOURCES_SUGGESTIONS
+    : GENERAL_PROMPT_SUGGESTIONS;
+  const [suggestionIdx, setSuggestionIdx] = useState(0);
+  const [isPlaceholderFading, setIsPlaceholderFading] = useState(false);
+
+  useEffect(() => {
+    setSuggestionIdx(0);
+    setIsPlaceholderFading(false);
+  }, [hasMentionableSources]);
+
+  useEffect(() => {
+    if (isDictating || value.length > 0) return;
+
+    let swapTimer: number | null = null;
+    const intervalId = window.setInterval(() => {
+      setIsPlaceholderFading(true);
+      swapTimer = window.setTimeout(() => {
+        setSuggestionIdx((prev) => (prev + 1) % suggestionPool.length);
+        setIsPlaceholderFading(false);
+      }, 220);
+    }, PLACEHOLDER_ROTATE_MS);
+
+    return () => {
+      window.clearInterval(intervalId);
+      if (swapTimer !== null) window.clearTimeout(swapTimer);
+    };
+  }, [isDictating, suggestionPool.length, value.length]);
+
+  const currentPlaceholder = isDictating
+    ? 'Dettatura vocale attiva... parla pure'
+    : suggestionPool[suggestionIdx % suggestionPool.length];
+
   const hasText = value.trim().length > 0;
+  const totalAttachmentsCount = attachedDocs.length + attachedFolders.length;
+  const canSubmit = hasText || totalAttachmentsCount > 0;
+
+  const isMentionPopoverOpen = mentionableSources !== undefined && mentionQuery !== null;
+
+  const filteredMentionSources = useMemo(() => {
+    if (!mentionableSources || mentionQuery === null) return [];
+    const q = mentionQuery.trim().toLowerCase();
+    if (!q) return mentionableSources;
+    return mentionableSources.filter((s) => s.name.toLowerCase().includes(q));
+  }, [mentionableSources, mentionQuery]);
+
+  const detectMentionTrigger = useCallback(
+    (text: string, caretPos: number | null) => {
+      if (mentionableSources === undefined) {
+        setMentionQuery(null);
+        setMentionRange(null);
+        return;
+      }
+      const pos = caretPos ?? text.length;
+      const beforeCaret = text.slice(0, pos);
+      const match = beforeCaret.match(/(^|\s)@([^\s@\[]*)$/);
+      if (match) {
+        const query = match[2] ?? '';
+        const atIndex = pos - query.length - 1;
+        setMentionQuery(query);
+        setMentionRange({ start: atIndex, end: pos });
+        setMentionHighlightIdx(0);
+      } else {
+        setMentionQuery(null);
+        setMentionRange(null);
+      }
+    },
+    [mentionableSources]
+  );
+
+  const insertMentionSource = useCallback(
+    (source: ChatSourceItem) => {
+      if (!mentionRange) return;
+      const token = `@[${source.name}] `;
+      const nextVal =
+        value.slice(0, mentionRange.start) + token + value.slice(mentionRange.end);
+      const nextCaret = mentionRange.start + token.length;
+      setValue(nextVal);
+      setMentionQuery(null);
+      setMentionRange(null);
+      setMentionHighlightIdx(0);
+      window.requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(nextCaret, nextCaret);
+        }
+      });
+    },
+    [mentionRange, value]
+  );
 
   // Notify parent (e.g. FloatingHousePrompt in Calendar) about content/popover/dictation state
   useEffect(() => {
     onStateChange?.({
-      hasContent: hasText || attachedDocs.length > 0 || isUploadingFromPc,
-      hasOpenPopover: isPlusMenuOpen || isArchivePickerOpen || isOverflowPopoverOpen,
+      hasContent: hasText || totalAttachmentsCount > 0 || isUploadingFromPc,
+      hasOpenPopover:
+        isPlusMenuOpen || isArchivePickerOpen || isOverflowPopoverOpen || isMentionPopoverOpen,
       isDictating,
     });
   }, [
-    attachedDocs.length,
+    totalAttachmentsCount,
     hasText,
     isArchivePickerOpen,
     isDictating,
+    isMentionPopoverOpen,
     isOverflowPopoverOpen,
     isPlusMenuOpen,
     isUploadingFromPc,
@@ -226,6 +364,67 @@ export const PromptBar: React.FC<PromptBarProps> = ({
     syncTextareaHeight(textareaRef.current);
   }, [value, syncTextareaHeight]);
 
+  const isAutocompletableSuggestion =
+    !isDictating &&
+    value.length === 0 &&
+    !isMentionPopoverOpen &&
+    currentPlaceholder !== 'Chiedi qualcosa ad House';
+
+  const triggerTabHint = useCallback(() => {
+    if (tabHintTimerRef.current !== null) {
+      window.clearTimeout(tabHintTimerRef.current);
+      tabHintTimerRef.current = null;
+    }
+    setShowTabHint(true);
+    tabHintTimerRef.current = window.setTimeout(() => {
+      setShowTabHint(false);
+      tabHintTimerRef.current = null;
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    if (!isTextareaFocused || !isAutocompletableSuggestion) {
+      if (tabHintTimerRef.current !== null) {
+        window.clearTimeout(tabHintTimerRef.current);
+        tabHintTimerRef.current = null;
+      }
+      setShowTabHint(false);
+    }
+  }, [isTextareaFocused, isAutocompletableSuggestion]);
+
+  useEffect(() => {
+    return () => {
+      if (tabHintTimerRef.current !== null) {
+        window.clearTimeout(tabHintTimerRef.current);
+      }
+    };
+  }, []);
+
+  const applySuggestionAutocomplete = useCallback(() => {
+    if (!isAutocompletableSuggestion) return;
+    if (currentPlaceholder === 'Digita @ per taggare una fonte') {
+      setValue('@');
+      detectMentionTrigger('@', 1);
+      window.requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(1, 1);
+        }
+      });
+      return;
+    }
+    setValue(currentPlaceholder);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(currentPlaceholder.length, currentPlaceholder.length);
+        syncTextareaHeight(el);
+      }
+    });
+  }, [currentPlaceholder, detectMentionTrigger, isAutocompletableSuggestion, syncTextareaHeight]);
+
   useEffect(() => {
     const handleResize = () => syncTextareaHeight(textareaRef.current);
     window.addEventListener('resize', handleResize);
@@ -268,7 +467,8 @@ export const PromptBar: React.FC<PromptBarProps> = ({
 
   // Close popovers on outside click or Escape (no dark backdrop)
   useEffect(() => {
-    if (!isPlusMenuOpen && !isArchivePickerOpen && !isOverflowPopoverOpen) return;
+    if (!isPlusMenuOpen && !isArchivePickerOpen && !isOverflowPopoverOpen && !isMentionPopoverOpen)
+      return;
 
     const handlePointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
@@ -288,6 +488,15 @@ export const PromptBar: React.FC<PromptBarProps> = ({
       ) {
         setIsOverflowPopoverOpen(false);
       }
+      if (
+        isMentionPopoverOpen &&
+        mentionPopoverRef.current &&
+        !mentionPopoverRef.current.contains(target) &&
+        !textareaRef.current?.contains(target)
+      ) {
+        setMentionQuery(null);
+        setMentionRange(null);
+      }
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -296,6 +505,8 @@ export const PromptBar: React.FC<PromptBarProps> = ({
         setIsArchivePickerOpen(false);
         setArchiveFilter('');
         setIsOverflowPopoverOpen(false);
+        setMentionQuery(null);
+        setMentionRange(null);
       }
     };
 
@@ -305,7 +516,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isPlusMenuOpen, isArchivePickerOpen, isOverflowPopoverOpen]);
+  }, [isPlusMenuOpen, isArchivePickerOpen, isOverflowPopoverOpen, isMentionPopoverOpen]);
 
   const toggleDictation = useCallback(async () => {
     if (isDictating) {
@@ -400,10 +611,30 @@ export const PromptBar: React.FC<PromptBarProps> = ({
     });
   };
 
+  const toggleFolderAttachment = (folder: FolderItem) => {
+    setAttachedFolders((prev) => {
+      const exists = prev.some((f) => f.id === folder.id);
+      if (exists) {
+        return prev.filter((f) => f.id !== folder.id);
+      }
+      return [...prev, folder];
+    });
+  };
+
   const removeAttachment = (docId: string) => {
     setAttachedDocs((prev) => {
       const next = prev.filter((d) => d.id !== docId);
-      if (next.length < 3) {
+      if (next.length + attachedFolders.length < 3) {
+        setIsOverflowPopoverOpen(false);
+      }
+      return next;
+    });
+  };
+
+  const removeFolderAttachment = (folderId: string) => {
+    setAttachedFolders((prev) => {
+      const next = prev.filter((f) => f.id !== folderId);
+      if (next.length + attachedDocs.length < 3) {
         setIsOverflowPopoverOpen(false);
       }
       return next;
@@ -450,7 +681,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
     e?.preventDefault();
     if (isAiBusy) return;
     const trimmed = value.trim();
-    if (!trimmed) return;
+    if (!trimmed && attachedDocs.length === 0 && attachedFolders.length === 0) return;
 
     if (isDictating) {
       stopDictation();
@@ -460,12 +691,38 @@ export const PromptBar: React.FC<PromptBarProps> = ({
     }
 
     const docsToPass = [...attachedDocs];
+    const foldersToPass = [...attachedFolders];
+
+    // Resolve unambiguous @[Name] mentions against sources already present in Fonti
+    const mentionedSourceIds: string[] = [];
+    if (mentionableSources && mentionableSources.length > 0 && trimmed) {
+      for (const m of trimmed.matchAll(/@\[([^\]]+)\]/g)) {
+        const tagName = (m[1] ?? '').trim().toLowerCase();
+        const found = mentionableSources.find((s) => s.name.trim().toLowerCase() === tagName);
+        if (found && !mentionedSourceIds.includes(found.id)) {
+          mentionedSourceIds.push(found.id);
+        }
+      }
+    }
+
+    const promptToSend =
+      trimmed ||
+      (foldersToPass.length > 0 && docsToPass.length === 0
+        ? foldersToPass.length === 1
+          ? `Analizza i documenti nella cartella ${foldersToPass[0].name}`
+          : 'Analizza le cartelle selezionate'
+        : docsToPass.length === 1 && foldersToPass.length === 0
+          ? 'Analizza questo documento'
+          : 'Analizza queste fonti');
     setValue('');
     setAttachedDocs([]);
+    setAttachedFolders([]);
+    setMentionQuery(null);
+    setMentionRange(null);
     setIsPlusMenuOpen(false);
     setIsArchivePickerOpen(false);
     setIsOverflowPopoverOpen(false);
-    onSubmitPrompt(trimmed, docsToPass);
+    onSubmitPrompt(promptToSend, docsToPass, foldersToPass, mentionedSourceIds);
   };
 
   const handlePrimaryRightClick = () => {
@@ -473,7 +730,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
       handleStopAiGeneration();
       return;
     }
-    if (hasText) {
+    if (canSubmit) {
       handleSubmit();
       return;
     }
@@ -482,6 +739,12 @@ export const PromptBar: React.FC<PromptBarProps> = ({
     }
     onActivateLiveVoice();
   };
+
+  const filteredArchiveFolders = useMemo(() => {
+    const q = archiveFilter.trim().toLowerCase();
+    if (!q) return folders;
+    return folders.filter((f) => f.name.toLowerCase().includes(q));
+  }, [archiveFilter, folders]);
 
   const filteredArchiveDocs = useMemo(() => {
     const q = archiveFilter.trim().toLowerCase();
@@ -494,9 +757,19 @@ export const PromptBar: React.FC<PromptBarProps> = ({
     );
   }, [archiveFilter, documents]);
 
-  const showOverflowBadge = attachedDocs.length >= 3;
-  const visibleChips = showOverflowBadge ? attachedDocs.slice(0, 2) : attachedDocs;
-  const hiddenCount = showOverflowBadge ? attachedDocs.length - 2 : 0;
+  const allAttachmentEntries = useMemo(
+    () => [
+      ...attachedFolders.map((f) => ({ kind: 'folder' as const, id: f.id, folder: f })),
+      ...attachedDocs.map((d) => ({ kind: 'document' as const, id: d.id, doc: d })),
+    ],
+    [attachedDocs, attachedFolders]
+  );
+
+  const showOverflowBadge = allAttachmentEntries.length >= 3;
+  const visibleEntries = showOverflowBadge
+    ? allAttachmentEntries.slice(0, 2)
+    : allAttachmentEntries;
+  const hiddenCount = showOverflowBadge ? allAttachmentEntries.length - 2 : 0;
 
   return (
     <div className="w-full max-w-[888px] mx-auto relative">
@@ -553,7 +826,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
         {isArchivePickerOpen && (
           <div
             ref={plusPopoverRef}
-            className="absolute bottom-full left-0 mb-2.5 w-[320px] sm:w-[360px] bg-white rounded-2xl border border-[#e3e6e5] shadow-[0_16px_44px_rgba(0,0,0,0.13)] p-2.5 z-50 animate-modal-in"
+            className="absolute bottom-full left-0 mb-2.5 w-[320px] sm:w-[360px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl border border-[#e3e6e5] shadow-[0_16px_44px_rgba(0,0,0,0.13)] p-2.5 z-50 animate-modal-in"
           >
             <div className="flex items-center justify-between px-1 pb-2">
               <span className="text-[13px] font-semibold text-[#141414]">
@@ -578,120 +851,359 @@ export const PromptBar: React.FC<PromptBarProps> = ({
                 type="text"
                 value={archiveFilter}
                 onChange={(e) => setArchiveFilter(e.target.value)}
-                placeholder="Cerca documento..."
+                placeholder="Cerca cartella o documento..."
                 className="w-full h-8 pl-8 pr-2.5 rounded-xl bg-[#f5f6f6] border border-transparent focus:border-[#28b28d]/50 outline-none text-[13px] text-[#141414] placeholder:text-[#8a8a8a]"
               />
             </div>
 
-            <div className="max-h-[220px] overflow-y-auto space-y-1">
-              {filteredArchiveDocs.length === 0 ? (
+            <div className="max-h-[280px] overflow-y-auto space-y-1.5">
+              {filteredArchiveFolders.length === 0 && filteredArchiveDocs.length === 0 ? (
                 <p className="text-[12.5px] text-[#737373] text-center py-4">
-                  Nessun documento trovato
+                  Nessuna cartella o documento trovato
                 </p>
               ) : (
-                filteredArchiveDocs.map((doc) => {
-                  const isSelected = attachedDocs.some((d) => d.id === doc.id);
-                  return (
-                    <button
-                      key={doc.id}
-                      type="button"
-                      onClick={() => toggleArchiveAttachment(doc)}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#e8f5ef] text-[#0f6b52]'
-                          : 'hover:bg-[#f5f6f6] text-[#1c1c1c]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        {renderDocumentTypeIcon(doc.format, doc.name)}
-                        <div className="min-w-0">
-                          <p className="text-[13px] font-medium truncate" title={doc.name}>
-                            {doc.name}
-                          </p>
-                          <p className="text-[11px] text-[#737373] truncate">
-                            {doc.property} · {doc.format}
-                          </p>
-                        </div>
+                <>
+                  {filteredArchiveFolders.length > 0 && (() => {
+                    const showFolders =
+                      isArchiveFoldersExpanded || Boolean(archiveFilter.trim());
+                    return (
+                      <div className="rounded-xl border border-[#e3e9e6] bg-white overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setIsArchiveFoldersExpanded((v) => !v)}
+                          aria-expanded={showFolders}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-[#f4f8f6] text-left transition-colors cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#1c2421]">
+                            <ChevronRight
+                              className={`w-3.5 h-3.5 text-[#0f6b52] transition-transform duration-150 ${
+                                showFolders ? 'rotate-90' : ''
+                              }`}
+                            />
+                            <FolderOpen className="w-3.5 h-3.5 text-[#0f6b52]" />
+                            <span>Cartelle</span>
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#edf5f1] text-[#0f6b52] text-[11px] font-bold">
+                            {filteredArchiveFolders.length}
+                          </span>
+                        </button>
+                        {showFolders && (
+                          <div className="p-1.5 pt-1 space-y-1 border-t border-[#eef3f1]">
+                            {filteredArchiveFolders.map((folder) => {
+                              const isSelected = attachedFolders.some((f) => f.id === folder.id);
+                              const docCount = getFolderDescendantDocIds(
+                                folder.id,
+                                folders,
+                                documents
+                              ).length;
+                              return (
+                                <button
+                                  key={folder.id}
+                                  type="button"
+                                  onClick={() => toggleFolderAttachment(folder)}
+                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-[#e8f5ef] text-[#0f6b52]'
+                                      : 'hover:bg-[#f5f6f6] text-[#1c1c1c]'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <FolderOpen
+                                      className="w-4 h-4 shrink-0"
+                                      style={{ color: folder.color || '#0f6b52' }}
+                                    />
+                                    <div className="min-w-0">
+                                      <p className="text-[13px] font-medium truncate" title={folder.name}>
+                                        {folder.name}
+                                      </p>
+                                      <p className="text-[11px] text-[#5e6663] truncate">
+                                        Intera cartella · {docCount}{' '}
+                                        {docCount === 1 ? 'documento' : 'documenti'}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                                      isSelected
+                                        ? 'bg-[#0f6b52] border-[#0f6b52] text-white'
+                                        : 'border-[#d0d5d3] bg-white'
+                                    }`}
+                                  >
+                                    {isSelected && <Check className="w-3 h-3" />}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                      <span
-                        className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
-                          isSelected
-                            ? 'bg-[#0f6b52] border-[#0f6b52] text-white'
-                            : 'border-[#d0d5d3] bg-white'
-                        }`}
-                      >
-                        {isSelected && <Check className="w-3 h-3" />}
-                      </span>
-                    </button>
-                  );
-                })
+                    );
+                  })()}
+
+                  {filteredArchiveDocs.length > 0 && (() => {
+                    const showDocs =
+                      isArchiveDocsExpanded || Boolean(archiveFilter.trim());
+                    return (
+                      <div className="rounded-xl border border-[#e3e9e6] bg-white overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => setIsArchiveDocsExpanded((v) => !v)}
+                          aria-expanded={showDocs}
+                          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-[#f4f8f6] text-left transition-colors cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#1c2421]">
+                            <ChevronRight
+                              className={`w-3.5 h-3.5 text-[#0f6b52] transition-transform duration-150 ${
+                                showDocs ? 'rotate-90' : ''
+                              }`}
+                            />
+                            <FileText className="w-3.5 h-3.5 text-[#0f6b52]" />
+                            <span>Documenti</span>
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#edf5f1] text-[#0f6b52] text-[11px] font-bold">
+                            {filteredArchiveDocs.length}
+                          </span>
+                        </button>
+                        {showDocs && (
+                          <div className="p-1.5 pt-1 space-y-1 border-t border-[#eef3f1]">
+                            {filteredArchiveDocs.map((doc) => {
+                              const isSelected = attachedDocs.some((d) => d.id === doc.id);
+                              return (
+                                <button
+                                  key={doc.id}
+                                  type="button"
+                                  onClick={() => toggleArchiveAttachment(doc)}
+                                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-[#e8f5ef] text-[#0f6b52]'
+                                      : 'hover:bg-[#f5f6f6] text-[#1c1c1c]'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    {renderDocumentTypeIcon(doc.format, doc.name)}
+                                    <div className="min-w-0">
+                                      <p className="text-[13px] font-medium truncate" title={doc.name}>
+                                        {doc.name}
+                                      </p>
+                                      <p className="text-[11px] text-[#5e6663] truncate">
+                                        {doc.property} · {doc.format}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                                      isSelected
+                                        ? 'bg-[#0f6b52] border-[#0f6b52] text-white'
+                                        : 'border-[#d0d5d3] bg-white'
+                                    }`}
+                                  >
+                                    {isSelected && <Check className="w-3 h-3" />}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </>
               )}
             </div>
           </div>
         )}
 
-        {/* Attached Document Chips Row */}
-        {(attachedDocs.length > 0 || isUploadingFromPc) && (
-          <div className="flex flex-wrap items-center gap-2 px-1 pb-2.5 mb-2 border-b border-[#f0f2f1]">
-            {visibleChips.map((doc) => (
-              <div
-                key={doc.id}
-                title={doc.name}
-                className="inline-flex items-center gap-2 h-8 pl-2.5 pr-1.5 rounded-xl bg-[#f4f6f5] border border-[#e3e7e5] text-[13px] font-medium text-[#1c1c1c] max-w-[210px]"
-              >
-                {renderDocumentTypeIcon(doc.format, doc.name)}
-                <span className="truncate">{truncateFileName15(doc.name)}</span>
-                <button
-                  type="button"
-                  onClick={() => removeAttachment(doc.id)}
-                  className="w-5 h-5 rounded-md hover:bg-[#e2e6e4] flex items-center justify-center text-[#737373] hover:text-[#141414] cursor-pointer shrink-0"
-                  title={`Rimuovi ${doc.name}`}
-                  aria-label={`Rimuovi ${doc.name}`}
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            ))}
+        {/* "@" Mention Popover for sources already present in Fonti */}
+        {isMentionPopoverOpen && (
+          <div
+            ref={mentionPopoverRef}
+            role="listbox"
+            aria-label="Tagga una fonte con chiocciola"
+            data-mention-popover
+            className="absolute bottom-full left-0 right-0 sm:right-auto sm:w-[390px] max-w-[calc(100vw-2rem)] mb-2.5 bg-white rounded-2xl border border-[#cde3d8] shadow-[0_16px_44px_rgba(15,107,82,0.14)] p-2 z-50 animate-modal-in"
+          >
+            <div className="flex items-center justify-between gap-2 px-2 pb-1.5 border-b border-[#eef2f0] mb-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#0f6b52]">
+                <AtSign className="w-3.5 h-3.5 shrink-0" />
+                <span>Tagga dalle Fonti della chat</span>
+              </span>
+              <span className="text-[11px] text-[#5e6663]">↑↓ · Invio</span>
+            </div>
 
-            {/* Overflow Numeric Badge when 3 or more documents are attached */}
+            {filteredMentionSources.length === 0 ? (
+              <p className="px-2.5 py-3 text-[12.5px] text-[#5e6663] text-center">
+                {mentionableSources && mentionableSources.length === 0
+                  ? 'Nessuna fonte in questa chat. Aggiungi prima un documento o una cartella dal pannello Fonti.'
+                  : `Nessuna fonte in chat corrisponde a «@${mentionQuery}».`}
+              </p>
+            ) : (
+              <div className="max-h-[220px] overflow-y-auto space-y-0.5">
+                {filteredMentionSources.map((src, idx) => {
+                  const isHighlighted = idx === mentionHighlightIdx;
+                  const isFolder = src.kind === 'folder';
+                  const folderDocCount =
+                    isFolder && src.folderId
+                      ? getFolderDescendantDocIds(src.folderId, folders, documents).length
+                      : 0;
+                  return (
+                    <button
+                      key={src.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isHighlighted}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        insertMentionSource(src);
+                      }}
+                      onMouseEnter={() => setMentionHighlightIdx(idx)}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                        isHighlighted
+                          ? 'bg-[#edf5f1] text-[#0f6b52]'
+                          : 'hover:bg-[#f6f8f7] text-[#141414]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        {isFolder ? (
+                          <FolderOpen
+                            className="w-4 h-4 shrink-0"
+                            style={{ color: src.folderColor || '#0f6b52' }}
+                          />
+                        ) : (
+                          renderDocumentTypeIcon(src.format, src.name)
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-semibold truncate">@{src.name}</p>
+                          <p className="text-[11px] text-[#5e6663] truncate">
+                            {isFolder
+                              ? `Cartella · ${folderDocCount} ${folderDocCount === 1 ? 'documento' : 'documenti'}`
+                              : `${src.format} · ${src.size}`}
+                          </p>
+                        </div>
+                      </div>
+                      {!src.isActive && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#eef1f0] text-[#5e6663] text-[10.5px] font-semibold shrink-0">
+                          Esclusa
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Attached Document & Folder Chips Row */}
+        {(allAttachmentEntries.length > 0 || isUploadingFromPc) && (
+          <div className="flex flex-wrap items-center gap-2 px-1 pb-2.5 mb-2 border-b border-[#f0f2f1]">
+            {visibleEntries.map((entry) =>
+              entry.kind === 'folder' ? (
+                <div
+                  key={`folder-${entry.id}`}
+                  title={`Cartella: ${entry.folder.name}`}
+                  className="inline-flex items-center gap-2 h-8 pl-2.5 pr-1.5 rounded-xl bg-[#edf5f1] border border-[#cde3d8] text-[13px] font-medium text-[#0f6b52] max-w-[220px]"
+                >
+                  <FolderOpen
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: entry.folder.color || '#0f6b52' }}
+                  />
+                  <span className="truncate">{truncateFileName15(entry.folder.name)}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeFolderAttachment(entry.folder.id)}
+                    className="w-5 h-5 rounded-md hover:bg-[#d8ebe1] flex items-center justify-center text-[#0f6b52] cursor-pointer shrink-0"
+                    title={`Rimuovi cartella ${entry.folder.name}`}
+                    aria-label={`Rimuovi cartella ${entry.folder.name}`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ) : (
+                <div
+                  key={entry.doc.id}
+                  title={entry.doc.name}
+                  className="inline-flex items-center gap-2 h-8 pl-2.5 pr-1.5 rounded-xl bg-[#f4f6f5] border border-[#e3e7e5] text-[13px] font-medium text-[#1c1c1c] max-w-[210px]"
+                >
+                  {renderDocumentTypeIcon(entry.doc.format, entry.doc.name)}
+                  <span className="truncate">{truncateFileName15(entry.doc.name)}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeAttachment(entry.doc.id)}
+                    className="w-5 h-5 rounded-md hover:bg-[#e2e6e4] flex items-center justify-center text-[#737373] hover:text-[#141414] cursor-pointer shrink-0"
+                    title={`Rimuovi ${entry.doc.name}`}
+                    aria-label={`Rimuovi ${entry.doc.name}`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              )
+            )}
+
+            {/* Overflow Numeric Badge when 3 or more items are attached */}
             {showOverflowBadge && (
               <div ref={overflowContainerRef} className="relative">
                 <button
                   type="button"
                   onClick={() => setIsOverflowPopoverOpen((v) => !v)}
-                  title={attachedDocs.map((d) => d.name).join('\n')}
+                  title={allAttachmentEntries
+                    .map((e) => (e.kind === 'folder' ? `Cartella: ${e.folder.name}` : e.doc.name))
+                    .join('\n')}
                   className="inline-flex items-center justify-center h-8 px-2.5 rounded-xl bg-[#eef2f0] hover:bg-[#e1e8e4] border border-[#d6dfda] text-[12.5px] font-semibold text-[#333333] cursor-pointer"
-                  aria-label={`Altri ${hiddenCount} documenti allegati`}
+                  aria-label={`Altri ${hiddenCount} elementi allegati`}
                 >
                   +{hiddenCount}
                 </button>
 
                 {isOverflowPopoverOpen && (
-                  <div className="absolute bottom-full left-0 mb-2 w-[280px] bg-white rounded-2xl border border-[#e3e6e5] shadow-[0_14px_40px_rgba(0,0,0,0.12)] p-2 z-50 animate-modal-in">
+                  <div className="absolute bottom-full left-0 mb-2 w-[280px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl border border-[#e3e6e5] shadow-[0_14px_40px_rgba(0,0,0,0.12)] p-2 z-50 animate-modal-in">
                     <div className="px-2 py-1 text-[11.5px] font-semibold uppercase tracking-wider text-[#737373]">
-                      Documenti allegati ({attachedDocs.length})
+                      Fonti allegate ({allAttachmentEntries.length})
                     </div>
                     <div className="max-h-[210px] overflow-y-auto space-y-1 mt-1">
-                      {attachedDocs.map((doc) => (
-                        <div
-                          key={doc.id}
-                          title={doc.name}
-                          className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl hover:bg-[#f5f7f6] text-[13px] text-[#141414]"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            {renderDocumentTypeIcon(doc.format, doc.name)}
-                            <span className="truncate">{doc.name}</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => removeAttachment(doc.id)}
-                            className="w-5 h-5 rounded-md hover:bg-[#e5e7eb] flex items-center justify-center text-[#737373] hover:text-[#141414] cursor-pointer shrink-0"
-                            aria-label={`Rimuovi ${doc.name}`}
+                      {allAttachmentEntries.map((entry) =>
+                        entry.kind === 'folder' ? (
+                          <div
+                            key={`ov-folder-${entry.id}`}
+                            title={entry.folder.name}
+                            className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl hover:bg-[#f5f7f6] text-[13px] text-[#141414]"
                           >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ))}
+                            <div className="flex items-center gap-2 min-w-0">
+                              <FolderOpen
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: entry.folder.color || '#0f6b52' }}
+                              />
+                              <span className="truncate">{entry.folder.name}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => removeFolderAttachment(entry.folder.id)}
+                              className="w-5 h-5 rounded-md hover:bg-[#e5e7eb] flex items-center justify-center text-[#737373] hover:text-[#141414] cursor-pointer shrink-0"
+                              aria-label={`Rimuovi cartella ${entry.folder.name}`}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div
+                            key={entry.doc.id}
+                            title={entry.doc.name}
+                            className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl hover:bg-[#f5f7f6] text-[13px] text-[#141414]"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              {renderDocumentTypeIcon(entry.doc.format, entry.doc.name)}
+                              <span className="truncate">{entry.doc.name}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => removeAttachment(entry.doc.id)}
+                              className="w-5 h-5 rounded-md hover:bg-[#e5e7eb] flex items-center justify-center text-[#737373] hover:text-[#141414] cursor-pointer shrink-0"
+                              aria-label={`Rimuovi ${entry.doc.name}`}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )
+                      )}
                     </div>
                   </div>
                 )}
@@ -740,32 +1252,117 @@ export const PromptBar: React.FC<PromptBarProps> = ({
           </div>
 
           {/* Center: Auto-expanding Textarea (up to 5 lines, then scrollable with cursor auto-scroll) */}
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={value}
-            onChange={(e) => {
-              setValue(e.target.value);
-              syncTextareaHeight(e.currentTarget);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                if (!isAiBusy) {
-                  handleSubmit();
+          <div className="relative flex-1 min-w-0 flex items-center">
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={value}
+              onFocus={() => {
+                setIsTextareaFocused(true);
+                if (isAutocompletableSuggestion) {
+                  triggerTabHint();
                 }
-              } else if (e.key === 'Enter' && e.shiftKey) {
-                window.requestAnimationFrame(() => {
-                  syncTextareaHeight(textareaRef.current, true);
-                });
-              }
-            }}
-            placeholder={
-              isDictating ? 'Dettatura vocale attiva... parla pure' : 'Chiedi qualcosa ad House'
-            }
-            className="flex-1 bg-transparent outline-none resize-none text-[19px] leading-[28px] text-[#141414] placeholder:text-[#949494] px-2 py-[10px] min-w-0 overflow-y-hidden transition-[height] duration-150 prompt-textarea-scroll"
-            aria-label="Chiedi qualcosa ad House"
-          />
+              }}
+              onBlur={() => setIsTextareaFocused(false)}
+              onChange={(e) => {
+                setValue(e.target.value);
+                syncTextareaHeight(e.currentTarget);
+                detectMentionTrigger(e.target.value, e.target.selectionStart);
+              }}
+              onClick={(e) => {
+                detectMentionTrigger(e.currentTarget.value, e.currentTarget.selectionStart);
+                if (isAutocompletableSuggestion) {
+                  triggerTabHint();
+                }
+              }}
+              onKeyUp={(e) => {
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  detectMentionTrigger(e.currentTarget.value, e.currentTarget.selectionStart);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (isMentionPopoverOpen) {
+                  if (e.key === 'ArrowDown' && filteredMentionSources.length > 0) {
+                    e.preventDefault();
+                    setMentionHighlightIdx((prev) => (prev + 1) % filteredMentionSources.length);
+                    return;
+                  }
+                  if (e.key === 'ArrowUp' && filteredMentionSources.length > 0) {
+                    e.preventDefault();
+                    setMentionHighlightIdx(
+                      (prev) => (prev - 1 + filteredMentionSources.length) % filteredMentionSources.length
+                    );
+                    return;
+                  }
+                  if (
+                    (e.key === 'Enter' || e.key === 'Tab') &&
+                    !e.shiftKey &&
+                    filteredMentionSources.length > 0
+                  ) {
+                    e.preventDefault();
+                    const chosen =
+                      filteredMentionSources[mentionHighlightIdx] ?? filteredMentionSources[0];
+                    if (chosen) insertMentionSource(chosen);
+                    return;
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setMentionQuery(null);
+                    setMentionRange(null);
+                    return;
+                  }
+                }
+
+                if (e.key === 'Tab' && !e.shiftKey && isAutocompletableSuggestion) {
+                  e.preventDefault();
+                  applySuggestionAutocomplete();
+                  return;
+                }
+
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (!isAiBusy) {
+                    handleSubmit();
+                  }
+                } else if (e.key === 'Enter' && e.shiftKey) {
+                  window.requestAnimationFrame(() => {
+                    syncTextareaHeight(textareaRef.current, true);
+                  });
+                }
+              }}
+              placeholder={currentPlaceholder}
+              className={`flex-1 bg-transparent outline-none resize-none text-[17.5px] leading-[26px] text-[#141414] placeholder:text-[17px] placeholder:text-[#949494] placeholder:transition-opacity placeholder:duration-200 ${
+                isPlaceholderFading ? 'placeholder:opacity-0' : 'placeholder:opacity-100'
+              } px-2 py-[11px] min-w-0 overflow-y-hidden transition-[height] duration-150 prompt-textarea-scroll`}
+              aria-label="Chiedi qualcosa ad House"
+            />
+            {isAutocompletableSuggestion && (
+              <div
+                aria-hidden={!showTabHint}
+                className="pointer-events-none absolute inset-0 flex items-center px-2 py-[11px] overflow-hidden"
+              >
+                <span className="text-[17px] leading-[26px] whitespace-pre invisible shrink-0">
+                  {currentPlaceholder}
+                </span>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applySuggestionAutocomplete();
+                  }}
+                  title="Premi Tab per completare con il suggerimento"
+                  className={`hidden sm:inline-flex items-center ml-2 px-1.5 py-[1px] rounded-[5px] bg-transparent hover:bg-[#f4f6f5]/70 border border-[#e3e6e5] text-[10.5px] font-medium text-[#a3aaa7] hover:text-[#6e7774] transition-opacity duration-300 shrink-0 select-none ${
+                    showTabHint && !isPlaceholderFading
+                      ? 'opacity-65 hover:opacity-95 pointer-events-auto cursor-pointer'
+                      : 'opacity-0 pointer-events-none'
+                  }`}
+                >
+                  <kbd className="font-sans">Tab</kbd>
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Right Controls: 1) Neutral Dictation Mic, 2) Single Highlighted Primary Action Button */}
           <div className="flex items-center gap-2 shrink-0">
@@ -794,19 +1391,19 @@ export const PromptBar: React.FC<PromptBarProps> = ({
 
             <button
               type="button"
-              disabled={!isAiBusy && isDictating && !hasText}
+              disabled={!isAiBusy && isDictating && !canSubmit}
               onClick={handlePrimaryRightClick}
               className={`w-12 h-12 rounded-full flex items-center justify-center transition-all ${
                 isAiBusy
                   ? 'bg-gray-200 hover:bg-gray-300 text-gray-600 shadow-none cursor-pointer'
-                  : isDictating && !hasText
+                  : isDictating && !canSubmit
                     ? 'bg-[#e5e7e6] text-[#9aa3a0] cursor-not-allowed shadow-none'
                     : 'bg-[#0f6b52] hover:bg-[#0b5641] text-white shadow-[0_3px_12px_rgba(15,107,82,0.3)] cursor-pointer'
               }`}
               title={
                 isAiBusy
                   ? 'Interrompi elaborazione'
-                  : hasText
+                  : canSubmit
                     ? 'Invia richiesta ad House'
                     : isDictating
                       ? 'Interazione vocale live non disponibile durante la dettatura'
@@ -815,7 +1412,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
               aria-label={
                 isAiBusy
                   ? 'Interrompi elaborazione'
-                  : hasText
+                  : canSubmit
                     ? 'Invia richiesta'
                     : isDictating
                       ? 'Interazione vocale live non disponibile durante la dettatura'
@@ -824,7 +1421,7 @@ export const PromptBar: React.FC<PromptBarProps> = ({
             >
               {isAiBusy ? (
                 <Square className="w-4 h-4 fill-current" />
-              ) : hasText ? (
+              ) : canSubmit ? (
                 <ArrowUp className="w-[23px] h-[23px] stroke-[2.3]" />
               ) : (
                 <AudioLines className="w-[23px] h-[23px]" />

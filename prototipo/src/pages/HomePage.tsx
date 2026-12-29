@@ -4,7 +4,7 @@ import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
 import { PromptBar } from '../components/PromptBar';
 import { HomeUploadModal } from '../components/HomeUploadModal';
-import type { DocumentItem } from '../types/app';
+import type { DocumentItem, FolderItem } from '../types/app';
 
 export const HomePage: React.FC = () => {
   const { navigateTo, sendChatMessage } = useAppState();
@@ -30,11 +30,16 @@ export const HomePage: React.FC = () => {
     setPendingUploadFiles((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const handleHomePromptSubmit = (text: string, attachedDocs: DocumentItem[]) => {
+  const handleHomePromptSubmit = (
+    text: string,
+    attachedDocs: DocumentItem[],
+    attachedFolders: FolderItem[] = []
+  ) => {
     const cleanTabTitle = text.length > 26 ? `${text.slice(0, 26)}…` : text;
     navigateTo('/chat/trovare-informazione', cleanTabTitle, 'chat');
     sendChatMessage('trovare-informazione', text, undefined, {
       attachedDocs,
+      attachedFolders,
       resetThread: true,
     });
   };
@@ -45,7 +50,7 @@ export const HomePage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 h-full min-h-0 w-full flex flex-col items-center px-5 sm:px-8 overflow-hidden relative bg-gradient-to-b from-white via-white to-[#f7faf8]">
+    <div className="flex-1 h-full min-h-0 w-full flex flex-col items-center px-5 sm:px-8 overflow-y-auto bg-gradient-to-b from-white via-white to-[#f7faf8]">
       {/* Hidden native file input for Quick Upload button */}
       <input
         ref={quickUploadInputRef}
@@ -56,8 +61,7 @@ export const HomePage: React.FC = () => {
         className="hidden"
       />
 
-      {/* Upper Section: Fixed in upper area so prompt bar expansion never shifts title or buttons */}
-      <div className="w-full flex flex-col items-center pt-[10vh] sm:pt-[12vh] shrink-0">
+      <div className="w-full max-w-[920px] flex-1 flex flex-col items-center justify-center gap-8 sm:gap-11 py-8 sm:py-12">
         {/* 1. Central Top Brand Header: "House DOC" with visible space */}
         <header className="flex flex-col items-center text-center select-none shrink-0">
           <h1 className="flex items-baseline justify-center gap-3.5 leading-none">
@@ -68,15 +72,15 @@ export const HomePage: React.FC = () => {
               DOC
             </span>
           </h1>
-          <p className="font-caveat text-[24px] sm:text-[28px] font-medium text-[#6e7472] mt-2 leading-snug">
+          <p className="font-caveat text-[24px] sm:text-[28px] font-medium text-[#5e6663] mt-2 leading-snug">
             La cura giusta per la tua casa
           </p>
         </header>
 
-        {/* 2. Compact Quick Actions Row positioned slightly lower */}
+        {/* 2. Compact Quick Actions Row */}
         <nav
           aria-label="Azioni rapide"
-          className="mt-11 sm:mt-13 flex flex-wrap items-center justify-center gap-3 sm:gap-4 shrink-0"
+          className="flex flex-wrap items-center justify-center gap-3 sm:gap-4 shrink-0"
         >
           <button
             type="button"
@@ -122,19 +126,19 @@ export const HomePage: React.FC = () => {
             <span className="text-[14px] font-medium">Cronologia chat</span>
           </button>
         </nav>
-      </div>
 
-      {/* 3. Prompt Bar anchored symmetrically on a fixed pivot point (expands equally up & down) */}
-      <section
-        aria-label="Barra dei comandi di House"
-        className="absolute left-0 right-0 top-[67%] -translate-y-1/2 px-5 sm:px-8 z-20"
-      >
-        <PromptBar
-          maxLines={5}
-          onSubmitPrompt={handleHomePromptSubmit}
-          onActivateLiveVoice={handleActivateLiveVoice}
-        />
-      </section>
+        {/* 3. Prompt Bar in normal flex flow so it never overlaps quick actions on short/narrow viewports */}
+        <section
+          aria-label="Barra dei comandi di House"
+          className="w-full z-20 shrink-0"
+        >
+          <PromptBar
+            maxLines={5}
+            onSubmitPrompt={handleHomePromptSubmit}
+            onActivateLiveVoice={handleActivateLiveVoice}
+          />
+        </section>
+      </div>
 
       {/* Upload Summary & Destination Folder Modal (conditionally mounted so state resets to Archivio each open) */}
       {pendingUploadFiles.length > 0 && (

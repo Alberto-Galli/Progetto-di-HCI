@@ -196,11 +196,15 @@ export interface ChatAttachment {
 
 export interface ChatSourceItem {
   id: string;
+  /** 'document' (default) or 'folder' when an entire Archive folder is attached to Fonti */
+  kind?: 'document' | 'folder';
   name: string;
   size: string;
   format: DocumentFormat;
   isInArchive: boolean;
   docId?: string;
+  folderId?: string;
+  folderColor?: string;
   isActive: boolean;
   transientDoc?: DocumentItem;
 }
@@ -265,6 +269,17 @@ export interface PendingCalendarProposal {
   createdEventId?: string;
 }
 
+export interface PendingSourceProposal {
+  id: string;
+  docIds: string[];
+  docNames: string[];
+  folderIds?: string[];
+  folderNames?: string[];
+  originalPrompt: string;
+  reason?: string;
+  status: 'pending' | 'confirmed' | 'cancelled' | 'superseded';
+}
+
 export interface ExecutedActionPill {
   summary: string;
   ctaType?: 'calendar' | 'doc' | 'library';
@@ -299,6 +314,7 @@ export interface ChatMessage {
   isError?: boolean;
   retryPrompt?: string;
   pendingCalendarProposal?: PendingCalendarProposal;
+  pendingSourceProposal?: PendingSourceProposal;
   documentDiffs?: DocumentEditDiff[];
 }
 
@@ -545,10 +561,10 @@ export interface AppStateData {
   activeTagFilterIds: string[];
   archiveSortBy: ArchiveSortBy;
   archiveSortOrder: ArchiveSortOrder;
+  archiveFavoritesOnly: boolean;
   selectedDocumentIds: string[];
   selectedDocumentId: string | null;
   shareDocumentIds: string[] | null;
-  isTagManagerOpen: boolean;
   chatThreads: Record<ChatFlowId, ChatMessage[]>;
   documentChatThreads: Record<string, ChatMessage[]>;
   sourceDocIds: Record<ChatFlowId, string[]>;

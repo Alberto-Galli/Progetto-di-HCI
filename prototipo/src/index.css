@@ -16,7 +16,7 @@
   --color-ink: #141414;
   --color-ink-strong: #0f0f0f;
   --color-ink-secondary: #616161;
-  --color-ink-muted: #949494;
+  --color-ink-muted: #5e6663;
 
   --color-brand-green: #13a10e;
   --color-brand-green-hover: #10840b;
@@ -62,20 +62,23 @@
 
   button:not(:disabled):hover,
   [role="button"]:hover {
-    box-shadow: inset 0 0 0 999px var(--overlay-hover);
+    background-image: linear-gradient(var(--overlay-hover), var(--overlay-hover));
   }
 
   button:not(:disabled):active,
   [role="button"]:active {
-    box-shadow: inset 0 0 0 999px var(--overlay-pressed);
+    background-image: none;
     transform: translateY(1px) scale(0.985);
   }
 
   button:focus-visible,
   [role="button"]:focus-visible,
   input:focus-visible,
-  select:focus-visible {
-    outline: 2px solid rgba(15, 107, 82, 0.45);
+  select:focus-visible,
+  textarea:focus-visible,
+  a:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid #0f6b52;
     outline-offset: 2px;
   }
 }
@@ -380,4 +383,15 @@
 
 .pdf-text-layer.selecting .endOfContent {
   top: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

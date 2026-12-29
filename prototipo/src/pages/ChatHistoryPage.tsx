@@ -62,7 +62,9 @@ export const ChatHistoryPage: React.FC = () => {
 
   const handleCreateNewChat = () => {
     startNewChat(returnFlowId, returnDocId);
-    if (!returnDocId) {
+    if (returnDocId) {
+      navigateTo(`/chat/doc/${returnDocId}`, 'Nuova chat', 'chat');
+    } else {
       navigateTo(`/chat/${returnFlowId}`, 'Nuova chat', 'chat');
     }
   };
@@ -266,7 +268,7 @@ export const ChatHistoryPage: React.FC = () => {
       </header>
 
       {/* Central Dedicated Scrollable Container */}
-      <main className="flex-1 min-h-0 px-6 pb-6 flex flex-col items-center">
+      <div className="flex-1 min-h-0 px-6 pb-6 flex flex-col items-center">
         <div className="w-full max-w-[780px] flex-1 min-h-0 bg-white rounded-[24px] border border-[#e3e8e6] shadow-[0_8px_32px_rgba(0,0,0,0.06)] flex flex-col overflow-hidden relative">
           {/* Container Subheader: Cronologia / Archivio switcher + Select All + Search Bar */}
           <div className="px-5 py-3.5 border-b border-[#eff2f1] bg-[#fafcfb] flex flex-col gap-3 shrink-0">
@@ -714,7 +716,7 @@ export const ChatHistoryPage: React.FC = () => {
             </div>
           )}
         </div>
-      </main>
+      </div>
     </div>
   );
 };

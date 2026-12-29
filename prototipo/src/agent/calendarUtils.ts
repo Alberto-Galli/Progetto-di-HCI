@@ -52,6 +52,7 @@ export const REMINDER_OPTIONS = [
   '15 minuti prima',
   '1 ora prima',
   '1 giorno prima',
+  '3 giorni prima',
   '1 settimana prima',
 ] as const;
 
@@ -73,6 +74,17 @@ export function toIsoDate(year: number, monthIndex: number, day: number): string
   const m = String(monthIndex + 1).padStart(2, '0');
   const d = String(day).padStart(2, '0');
   return `${year}-${m}-${d}`;
+}
+
+export function isValidIsoDate(iso: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const [y, m, d] = iso.split('-').map((n) => parseInt(n, 10));
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+
+export function isValidTime24(hhmm: string): boolean {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(hhmm);
 }
 
 export function getTodayIso(): string {
