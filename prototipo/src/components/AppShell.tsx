@@ -11,6 +11,7 @@ import { UndoToast } from './UndoToast';
 import { GlobalDropOverlay } from './GlobalDropOverlay';
 import { ShareDocumentModal } from './ShareDocumentModal';
 import { VoiceCaptionsOverlay } from './VoiceCaptionsOverlay';
+import { AbstractArtBackdrop } from './AbstractArtBackdrop';
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const location = useLocation();
@@ -68,15 +69,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   }, [location.pathname, documents, folders]);
 
   return (
-    <div className="h-screen overflow-hidden bg-[#f5f5f5] flex flex-col px-2 pb-2 pt-1 select-none">
+    <div className="h-screen overflow-hidden bg-[#edf1ee] flex flex-col px-2 pb-2 pt-1 select-none">
       {/* Google Chrome-Style Tab Bar */}
       <ChromeTabBar />
 
-      {/* Main White Rounded Surface seamlessly fused with active tab */}
-      <main className="flex-1 min-h-0 bg-white rounded-[24px] relative flex flex-col overflow-hidden shadow-[0_1px_6px_rgba(0,0,0,0.03)] select-text">
+      {/* Main Warm Alabaster Rounded Surface with Abstract Artistic Backdrop */}
+      <main className="flex-1 min-h-0 bg-[#faf9f6] rounded-[24px] relative flex flex-col overflow-hidden shadow-[0_2px_10px_rgba(15,107,82,0.04)] select-text">
+        <AbstractArtBackdrop />
         <div
           key={tabScopedPageKey}
-          className={`flex-1 h-full min-h-0 flex flex-col overflow-hidden ${
+          className={`relative z-10 flex-1 h-full min-h-0 flex flex-col overflow-hidden ${
             disableEnterAnimation ? '' : 'animate-page-enter'
           }`}
         >

@@ -182,7 +182,7 @@ const FolderCard: React.FC<FolderCardProps> = ({
           ? 'ring-2 ring-[#0f6b52] bg-[#def0e5]/75 scale-[1.01] shadow-sm'
           : highlighted
             ? 'bg-[#e3f4ec] border-2 border-[#0f6b52] shadow-[0_6px_20px_rgba(15,107,82,0.18)]'
-            : 'bg-[#f8f9f9] border border-[#eaeded] hover:border-[#cfd8d5] hover:bg-[#f2f6f4]'
+            : 'bg-white/85 backdrop-blur-[2px] border border-[#e5eae7] hover:border-[#cfd8d5] hover:bg-white'
       }`}
     >
       {/* Compact stylized folder silhouette preserving its characteristic shape */}
@@ -373,7 +373,7 @@ const DocumentRowCard: React.FC<DocumentRowCardProps> = ({
           ? 'bg-[#e3f4ec] border-[#0f6b52] ring-2 ring-[#0f6b52]/40 shadow-[0_4px_18px_rgba(15,107,82,0.16)]'
           : selected
             ? 'bg-[#eff8f4] border-[#0f6b52] shadow-[0_2px_10px_rgba(15,107,82,0.08)]'
-            : 'bg-white border-[#eaeded] hover:border-[#cfd9d5] hover:bg-[#fafcfb] hover:shadow-[0_2px_8px_rgba(0,0,0,0.03)]'
+            : 'bg-white/90 border-[#e5eae7] hover:border-[#cfd9d5] hover:bg-white hover:shadow-[0_2px_8px_rgba(0,0,0,0.04)]'
       }`}
     >
       {/* 1. Left Selection Checkbox */}
@@ -873,7 +873,7 @@ export const LibraryPage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 h-full min-h-0 flex flex-col relative overflow-hidden bg-white">
+    <div className="flex-1 h-full min-h-0 flex flex-col relative overflow-hidden bg-transparent">
       <h1 className="sr-only">Archivio documenti</h1>
       {/* Hidden native file input for Upload file button */}
       <input
@@ -886,13 +886,13 @@ export const LibraryPage: React.FC = () => {
       />
 
       {/* Top Single-Row Control Bar: Back Arrow · Sort · Global Search · Nuova cartella · Carica */}
-      <div className="px-6 sm:px-10 lg:px-14 py-3.5 border-b border-[#eff2f1] shrink-0 bg-white">
+      <div className="px-6 sm:px-10 lg:px-14 py-3.5 border-b border-[#0f6b52]/10 shrink-0 bg-transparent">
         <div className="flex flex-wrap md:flex-nowrap items-center gap-2.5 sm:gap-3">
           {/* 0. Back Arrow aligned on the exact same horizontal row */}
           <button
             type="button"
             onClick={handleBackNavigation}
-            className="w-10 h-10 rounded-full border border-[#dce2df] flex items-center justify-center text-[#4a524f] hover:bg-[#f4f6f5] transition-colors cursor-pointer shrink-0"
+            className="w-10 h-10 rounded-full bg-white/85 backdrop-blur-xs border border-[#d6e0dc] flex items-center justify-center text-[#4a524f] hover:bg-white transition-colors cursor-pointer shrink-0 shadow-2xs"
             title={activeFolderId ? 'Torna alla cartella precedente' : 'Indietro'}
             aria-label={activeFolderId ? 'Torna alla cartella precedente' : 'Torna indietro'}
           >
@@ -900,7 +900,7 @@ export const LibraryPage: React.FC = () => {
           </button>
 
           {/* 1. Sort Dropdown + Direction Toggle */}
-          <div className="flex items-center h-10 rounded-full bg-[#f5f7f6] border border-[#e3e8e6] pl-3.5 pr-1.5 gap-1.5 shrink-0">
+          <div className="flex items-center h-10 rounded-full bg-white/85 backdrop-blur-xs border border-[#d8e2de] pl-3.5 pr-1.5 gap-1.5 shrink-0 shadow-2xs">
             <select
               value={archiveSortBy}
               onChange={(e) => setArchiveSortBy(e.target.value as ArchiveSortBy)}
@@ -964,7 +964,7 @@ export const LibraryPage: React.FC = () => {
           </button>
 
           {/* 2. Global Archive Search Bar (flex-1 on the exact same row) */}
-          <div className="flex-1 min-w-[180px] flex items-center gap-2.5 h-10 rounded-full bg-[#f5f7f6] border border-[#e3e8e6] focus-within:bg-white focus-within:border-[#28b28d]/60 focus-within:shadow-[0_4px_16px_rgba(15,107,82,0.08)] px-4 transition-all">
+          <div className="flex-1 min-w-[180px] flex items-center gap-2.5 h-10 rounded-full bg-white/85 backdrop-blur-xs border border-[#d8e2de] shadow-2xs focus-within:bg-white focus-within:border-[#28b28d]/60 focus-within:shadow-[0_4px_16px_rgba(15,107,82,0.08)] px-4 transition-all">
             <Search className="w-4 h-4 text-[#737b78] shrink-0" />
             <input
               type="text"
@@ -1212,7 +1212,7 @@ export const LibraryPage: React.FC = () => {
                 })}
               </div>
             ) : (
-              <div className="rounded-[20px] border border-dashed border-[#dce2df] bg-[#fafcfb] py-8 px-6 text-center space-y-2">
+              <div className="rounded-[20px] border border-dashed border-[#d7dfdb] bg-white/60 backdrop-blur-[2px] py-8 px-6 text-center space-y-2">
                 {showFavoritesOnly && !isSearching ? (
                   <>
                     <p className="text-[15px] font-medium text-[#3d4441]">

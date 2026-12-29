@@ -55,9 +55,9 @@ export const VoiceLivePage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 h-full min-h-0 w-full flex flex-col overflow-hidden bg-gradient-to-b from-white via-[#f8fbf9] to-[#eef6f2] relative">
+    <div className="flex-1 h-full min-h-0 w-full flex flex-col overflow-hidden bg-transparent relative">
       {/* Dedicated Top Header Bar — 3-column grid keeps status pill dead-centered with the voice card */}
-      <header className="px-4 sm:px-6 py-3 border-b border-[#e5ede9] bg-white/90 backdrop-blur-sm grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 shrink-0 z-30">
+      <header className="px-4 sm:px-6 py-3 border-b border-[#0f6b52]/10 bg-transparent grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 shrink-0 z-30">
         <button
           type="button"
           onClick={handleBack}

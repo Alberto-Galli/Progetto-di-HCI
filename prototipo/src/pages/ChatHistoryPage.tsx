@@ -237,7 +237,7 @@ export const ChatHistoryPage: React.FC = () => {
           : `${sectionEntries.length} conversazioni`;
 
   return (
-    <div className="flex-1 h-full min-h-0 flex flex-col overflow-hidden bg-gradient-to-b from-white via-white to-[#f7faf8]">
+    <div className="flex-1 h-full min-h-0 flex flex-col overflow-hidden bg-transparent">
       {/* Top Header: Left Back · Center Title · Right Quick New Chat */}
       <header className="px-6 pt-5 pb-4 shrink-0">
         <div className="max-w-[780px] mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-3">
@@ -283,7 +283,7 @@ export const ChatHistoryPage: React.FC = () => {
 
       {/* Central Dedicated Scrollable Container */}
       <div className="flex-1 min-h-0 px-6 pb-6 flex flex-col items-center">
-        <div className="w-full max-w-[780px] flex-1 min-h-0 bg-white rounded-[24px] border border-[#e3e8e6] shadow-[0_8px_32px_rgba(0,0,0,0.06)] flex flex-col overflow-hidden relative">
+        <div className="w-full max-w-[780px] flex-1 min-h-0 bg-white/92 backdrop-blur-md rounded-[24px] border border-[#e3e8e6] shadow-[0_8px_32px_rgba(0,0,0,0.06)] flex flex-col overflow-hidden relative">
           {/* Container Subheader: Cronologia / Archivio switcher + Select All + Search Bar */}
           <div className="px-5 py-3.5 border-b border-[#eff2f1] bg-[#fafcfb] flex flex-col gap-3 shrink-0">
             <div className="flex flex-wrap items-center justify-between gap-2">

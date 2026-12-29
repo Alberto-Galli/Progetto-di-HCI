@@ -51,7 +51,7 @@ function ConcaveCorner({ side }: { side: 'left' | 'right' }) {
       height="12"
       viewBox="0 0 12 12"
       aria-hidden="true"
-      className={`pointer-events-none absolute bottom-0 w-[12px] h-[12px] text-white ${
+      className={`pointer-events-none absolute bottom-0 w-[12px] h-[12px] text-[#faf9f6] ${
         side === 'left' ? '-left-[12px]' : '-right-[12px]'
       }`}
     >
@@ -249,7 +249,7 @@ export const ChromeTabBar: React.FC = () => {
                 isCrowded ? 'min-w-[110px]' : 'min-w-[96px]'
               } cursor-pointer transition-colors duration-150 ${
                 isActive
-                  ? 'bg-white rounded-t-[14px] text-[#141414] z-10'
+                  ? 'bg-[#faf9f6] rounded-t-[14px] text-[#141414] z-10'
                   : 'rounded-t-[12px] text-[#191919]/70 hover:bg-black/5 hover:text-[#141414]'
               } ${isDragging ? 'opacity-65' : ''}`}
             >

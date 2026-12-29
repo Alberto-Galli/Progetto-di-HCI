@@ -608,10 +608,10 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
   }, [demoMode, messages, isChatProcessing]);
 
   return (
-    <div className="flex-1 h-full min-h-0 flex flex-col relative overflow-hidden bg-white">
+    <div className="flex-1 h-full min-h-0 flex flex-col relative overflow-hidden bg-transparent">
       <h1 className="sr-only">{headerTitle}</h1>
       {/* Refreshed Top Bar inside Chat Canvas */}
-      <header className="px-4 sm:px-5 py-2.5 border-b border-[#edf1ef] bg-white flex items-center justify-between gap-3 shrink-0 z-30">
+      <header className="px-4 sm:px-5 py-2.5 border-b border-[#0f6b52]/10 bg-transparent flex items-center justify-between gap-3 shrink-0 z-30">
         {/* Left: Back + Inline Directly Editable Chat Title */}
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <button
@@ -845,7 +845,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
           data-chat-column
           className={`${
             leftPaneDoc ? 'flex-1 xl:flex-none xl:w-1/2 xl:shrink-0' : 'flex-1'
-          } min-w-0 h-full flex flex-col relative bg-white overflow-hidden`}
+          } min-w-0 h-full flex flex-col relative bg-transparent overflow-hidden`}
         >
           <div
             ref={scrollRef}
@@ -1782,7 +1782,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
           </div>
 
           {/* Flex-flow Bottom PromptBar (never covers messages when expanded!) */}
-          <div className="shrink-0 px-4 sm:px-6 pt-2 pb-4 bg-white border-t border-[#eff2f1] z-10">
+          <div className="shrink-0 px-4 sm:px-6 pt-2 pb-4 bg-transparent z-10">
             <div className={`${leftPaneDoc ? 'max-w-[660px]' : 'max-w-[740px]'} mx-auto`}>
               <PromptBar
                 maxLines={5}

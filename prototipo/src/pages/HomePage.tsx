@@ -50,7 +50,7 @@ export const HomePage: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 h-full min-h-0 w-full flex flex-col items-center px-5 sm:px-8 overflow-y-auto bg-gradient-to-b from-white via-white to-[#f7faf8]">
+    <div className="flex-1 h-full min-h-0 w-full flex flex-col items-center px-5 sm:px-8 overflow-y-auto bg-transparent">
       {/* Hidden native file input for Quick Upload button */}
       <input
         ref={quickUploadInputRef}
@@ -85,7 +85,7 @@ export const HomePage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateTo('/calendar', 'Calendario', 'calendar')}
-            className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-[#f7f8f8] hover:bg-[#edf5f1] border border-[#e7eae9] hover:border-[#28b28d]/40 text-[#1c1c1c] shadow-[0_1px_3px_rgba(0,0,0,0.03)] cursor-pointer"
+            className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-white/82 backdrop-blur-xs hover:bg-[#edf5f1] border border-[#e3e8e6] hover:border-[#28b28d]/45 text-[#1c1c1c] shadow-[0_2px_8px_rgba(15,107,82,0.04)] cursor-pointer"
           >
             <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">
               <CalendarDays className="w-4 h-4" />
@@ -96,7 +96,7 @@ export const HomePage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateTo('/archive', 'Archivio', 'library')}
-            className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-[#f7f8f8] hover:bg-[#edf5f1] border border-[#e7eae9] hover:border-[#28b28d]/40 text-[#1c1c1c] shadow-[0_1px_3px_rgba(0,0,0,0.03)] cursor-pointer"
+            className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-white/82 backdrop-blur-xs hover:bg-[#edf5f1] border border-[#e3e8e6] hover:border-[#28b28d]/45 text-[#1c1c1c] shadow-[0_2px_8px_rgba(15,107,82,0.04)] cursor-pointer"
           >
             <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">
               <FolderOpen className="w-4 h-4" />
@@ -107,7 +107,7 @@ export const HomePage: React.FC = () => {
           <button
             type="button"
             onClick={() => quickUploadInputRef.current?.click()}
-            className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-[#f7f8f8] hover:bg-[#edf5f1] border border-[#e7eae9] hover:border-[#28b28d]/40 text-[#1c1c1c] shadow-[0_1px_3px_rgba(0,0,0,0.03)] cursor-pointer"
+            className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-white/82 backdrop-blur-xs hover:bg-[#edf5f1] border border-[#e3e8e6] hover:border-[#28b28d]/45 text-[#1c1c1c] shadow-[0_2px_8px_rgba(15,107,82,0.04)] cursor-pointer"
           >
             <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">
               <Upload className="w-4 h-4" />
@@ -118,7 +118,7 @@ export const HomePage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateTo('/chat/cronologia', 'Cronologia chat', 'history')}
-            className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-[#f7f8f8] hover:bg-[#edf5f1] border border-[#e7eae9] hover:border-[#28b28d]/40 text-[#1c1c1c] shadow-[0_1px_3px_rgba(0,0,0,0.03)] cursor-pointer"
+            className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-white/82 backdrop-blur-xs hover:bg-[#edf5f1] border border-[#e3e8e6] hover:border-[#28b28d]/45 text-[#1c1c1c] shadow-[0_2px_8px_rgba(15,107,82,0.04)] cursor-pointer"
           >
             <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">
               <History className="w-4 h-4" />

@@ -652,7 +652,7 @@ export const CalendarPage: React.FC = () => {
         </div>
 
         {/* ROW 2, COL 1 (Left Container): Independently Scrollable & Chunked "In programma" */}
-        <aside className="min-h-[260px] max-h-[360px] xl:max-h-none xl:h-full bg-[#f7f7f7] border border-[#ebebeb] rounded-[22px] p-4 flex flex-col overflow-hidden">
+        <aside className="min-h-[260px] max-h-[360px] xl:max-h-none xl:h-full bg-white/72 backdrop-blur-md border border-[#e5eae7] rounded-[22px] p-4 flex flex-col overflow-hidden">
           <div className="flex items-center justify-between gap-2 mb-2.5 shrink-0">
             <h2 className="text-[18px] font-semibold text-[#141414]">
               {showPastAgenda ? 'Passati' : 'In programma'}
@@ -695,7 +695,7 @@ export const CalendarPage: React.FC = () => {
 
         {/* ROW 2, COL 2 (Right Container): Calendar Grid (Week or Month) */}
         {calendarView === 'week' ? (
-          <div className="min-h-[540px] xl:min-h-0 xl:h-full border border-[#e6e6e6] rounded-[22px] overflow-hidden flex flex-col bg-white">
+          <div className="min-h-[540px] xl:min-h-0 xl:h-full border border-[#e4eae7] rounded-[22px] overflow-hidden flex flex-col bg-white/92 backdrop-blur-xs">
             {/* Single independently scrollable Week container with horizontal scroll on narrow screens */}
             <div ref={weekScrollRef} className="flex-1 min-h-0 calendar-always-scroll overflow-x-auto relative pb-16">
               <div className="min-w-[680px]">
@@ -915,7 +915,7 @@ export const CalendarPage: React.FC = () => {
           </div>
         ) : (
           /* MONTH VIEW: Fixed uniform columns minmax(0, 1fr), horizontal scroll on narrow screens */
-          <div className="min-h-[540px] xl:min-h-0 xl:h-full border border-[#e6e6e6] rounded-[22px] overflow-hidden flex flex-col bg-white">
+          <div className="min-h-[540px] xl:min-h-0 xl:h-full border border-[#e4eae7] rounded-[22px] overflow-hidden flex flex-col bg-white/92 backdrop-blur-xs">
             <div ref={monthScrollRef} className="flex-1 min-h-0 calendar-always-scroll overflow-x-auto relative pb-16">
               <div className="min-w-[680px]">
               {/* Sticky Weekday Headers (Lun -> Dom, red Sunday) */}
