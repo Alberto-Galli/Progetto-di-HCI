@@ -22,8 +22,8 @@ import {
   formatItalianLongDate,
   formatRecurrenceLabel,
   formatTimeRange24,
+  getDefaultEndTime,
   getTodayIso,
-  minutesToTime,
   REMINDER_OPTIONS,
   TIME_SLOTS_24H,
   timeToMinutes,
@@ -152,7 +152,7 @@ export const NewEventModal: React.FC = () => {
 
     if (editingEvent) {
       const st = editingEvent.startTime || '09:00';
-      const et = editingEvent.endTime || '10:00';
+      const et = editingEvent.endTime || getDefaultEndTime(st);
       const recFreq: CalendarRecurrenceFrequency = editingEvent.recurrence?.frequency ?? 'none';
       const recEndMode: RecurrenceEndMode = editingEvent.recurrence?.until
         ? 'until'
@@ -193,7 +193,7 @@ export const NewEventModal: React.FC = () => {
       const preDate = eventModalPrefill?.date || selectedCalendarDay || getTodayIso();
       const preAllDay = eventModalPrefill?.isAllDay ?? false;
       const preStart = eventModalPrefill?.startTime || '09:00';
-      const preEnd = eventModalPrefill?.endTime || '10:00';
+      const preEnd = eventModalPrefill?.endTime || getDefaultEndTime(preStart);
       const defaultColor = CALENDAR_COLOR_PALETTE[0].hex;
       const defaultReminder = '1 giorno prima';
 
@@ -315,12 +315,13 @@ export const NewEventModal: React.FC = () => {
   };
 
   const handleStartTimeChange = (newStart: string) => {
+    const prevDefaultEnd = getDefaultEndTime(startTime);
     setStartTime(newStart);
     const startMin = timeToMinutes(newStart);
     const endMin = timeToMinutes(endTime);
     let nextEnd = endTime;
-    if (endMin <= startMin) {
-      nextEnd = minutesToTime(startMin + 60);
+    if (endMin <= startMin || (!editingEvent && endTime === prevDefaultEnd)) {
+      nextEnd = getDefaultEndTime(newStart);
       setEndTime(nextEnd);
     }
     savedTimePairRef.current = { start: newStart, end: nextEnd };

@@ -1,4 +1,8 @@
 import { GoogleGenAI, type Decisions } from '@google/genai';
+import {
+  extractPdfClientSide,
+  renderPdfPagesToImages,
+} from './clientDocumentExtractor';
 import type { DocumentFormat, DocumentScanIssue, DocumentScanReport } from '../types/app';
 
 export interface AnalyzedFileMetadata {
@@ -31,15 +35,22 @@ interface ServerAnalyzeResponse {
   scanReport?: DocumentScanReport;
 }
 
+interface EncodedPageImage {
+  pageNumber: number;
+  data: string;
+  mimeType: string;
+}
+
 const ACCEPTED_EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.txt'];
 const IMAGE_COMPRESSION_THRESHOLD_BYTES = 1.4 * 1024 * 1024;
 const IMAGE_MAX_DIMENSION_PX = 2048;
 const IMAGE_JPEG_QUALITY = 0.85;
 const MAX_REMOTE_PAYLOAD_BYTES = 3.5 * 1024 * 1024;
-const ANALYSIS_TIMEOUT_MS = 25000;
+const STAGE1_TIMEOUT_MS = 8000;
+const ANALYSIS_TIMEOUT_MS = 45000;
 
+// gemini-2.5-flash returns 404 for new keys; start directly on gemini-3.5-flash-lite
 const EXTRACTION_MODEL_CHAIN = [
-  'gemini-2.5-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.8-flash',
 ] as const;
@@ -120,6 +131,19 @@ function extractFallbackExpiryDate(sourceText: string): string | null {
   return null;
 }
 
+function buildLocalSummaryFromText(extractedText: string, format: DocumentFormat, sizeLabel: string): string {
+  const cleaned = extractedText
+    .replace(/\[PAGINA\s+\d+\]/gi, ' ')
+    .replace(/\|[\s:-]+\|/g, ' ')
+    .replace(/\|/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) {
+    return `Documento ${format} (${sizeLabel}) caricato dal dispositivo locale.`;
+  }
+  return cleaned.length > 260 ? `${cleaned.slice(0, 260).trim()}…` : cleaned;
+}
+
 function resolveMimeType(file: File, format: DocumentFormat): string {
   if (file.type) return file.type;
   if (format === 'PDF') return 'application/pdf';
@@ -161,7 +185,6 @@ function loadImageElement(file: Blob): Promise<HTMLImageElement> {
 /**
  * Compresses large JPEG/PNG/WEBP images (> 1.4 MB) client-side via <canvas>
  * resizing the longest side to 2048px and encoding as JPEG 0.85.
- * Returns the original file unchanged if compression fails or doesn't save bytes.
  */
 async function compressImageIfNeeded(
   file: File,
@@ -209,7 +232,6 @@ async function compressImageIfNeeded(
       canvas.width = targetWidth;
       canvas.height = targetHeight;
 
-      // White background prevents black transparency artifacts when encoding PNG/WEBP -> JPEG
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, targetWidth, targetHeight);
       ctx.drawImage(drawSource, 0, 0, targetWidth, targetHeight);
@@ -353,52 +375,40 @@ function parseJsonObject(rawText: string): Record<string, unknown> | null {
   return null;
 }
 
-function buildStage2Prompt(
+/**
+ * Lightweight Stage 2 prompt used when the browser ALREADY extracted the full text
+ * (native PDFs via pdf.js or TXT files). Cuts response size and latency dramatically.
+ */
+function buildMetadataOnlyPrompt(
   fileName: string,
   scanReport: DocumentScanReport,
-  isText: boolean,
-  rawText?: string
+  preExtractedText: string,
+  pageCount: number
 ): string {
   const stage1Hints: string[] = [];
-  if (scanReport.hasTables) {
-    stage1Hints.push(
-      'Attenzione: la pre-analisi ha rilevato tabelle/prospetti dati. Trascrivi OGNI singola tabella integralmente in sintassi Markdown (`| Colonna | Colonna |`) senza omettere righe, colonne o totali.'
-    );
-  }
-  if (scanReport.hasScanOrOcrIssues) {
-    stage1Hints.push(
-      'Attenzione: la pre-analisi ha rilevato possibili difetti di scansione/OCR. Non inventare cifre o parole incerte: scrivi [ILLEGGIBILE] dove non sei sicuro e segnala il punto in `issues`.'
-    );
-  }
   if (scanReport.hasMissingOrAnomalousData) {
     stage1Hints.push(
-      'Attenzione: verifica con cura eventuali dati mancanti, campi vuoti, firme assenti o incongruenze tra importi/date e riportali in `issues`.'
+      'Verifica con cura dati mancanti, campi vuoti, firme assenti o incongruenze tra importi/date e riportali in `issues`.'
     );
   }
   if (scanReport.hasUrgentDeadlineOrCriticalClause) {
     stage1Hints.push(
-      'Attenzione: evidenzia con precisione eventuali scadenze imminenti, penali, rinnovi automatici o clausole vincolanti in `expiryDate`, `expiryLabel`, `highlightedClause` e `issues`.'
+      'Evidenzia con precisione eventuali scadenze, penali, rinnovi automatici o clausole critiche in `expiryDate`, `expiryLabel`, `highlightedClause` e `issues`.'
     );
   }
-
   const hintsBlock =
     stage1Hints.length > 0 ? `\nINDICAZIONI PRE-ANALISI:\n- ${stage1Hints.join('\n- ')}\n` : '';
-  const textBlock =
-    isText && rawText
-      ? `\nCONTENUTO DEL FILE DI TESTO (${fileName}):\n${rawText.slice(0, 24000)}\n`
-      : `\nNome file: ${fileName}\n`;
 
-  return `Sei un esperto di analisi documentale e trascrizione fedele di documenti domestici, contratti, bollette, manutenzioni, polizze e atti italiani.
-Analizza l'intero documento allegato e rispondi ESCLUSIVAMENTE con un JSON valido (senza markdown esterno o backtick) con questa struttura esatta:
+  return `Sei un esperto di analisi documentale italiana (contratti, bollette, rimborsi, manutenzioni, polizze, atti).
+Il testo completo del documento è GIÀ stato estratto localmente dal browser con marcatori [PAGINA N] e tabelle Markdown.
+NON ritrascrivere il testo completo: restituisci ESCLUSIVAMENTE un JSON valido (senza markdown esterno) con questa struttura:
 {
   "title": "titolo breve e chiaro in italiano",
-  "category": "categoria specifica in italiano (es. Contratto di locazione, Bolletta luce, Bolletta gas, Manutenzione caldaia, Polizza assicurativa, Documento d’identità, Fiscale / Tributi, Documento)",
+  "category": "categoria specifica in italiano (es. Contratto di locazione, Bolletta luce, Rimborso spese, Manutenzione caldaia, Polizza assicurativa, Documento d’identità, Fiscale / Tributi, Documento)",
   "summary": "riassunto chiaro di 2-3 frasi in italiano con parti coinvolte, oggetto, importi principali e scadenze rilevanti",
   "expiryDate": "YYYY-MM-DD oppure null se non presente",
-  "expiryLabel": "etichetta specifica in italiano (es. Scadenza pagamento, Fine prima durata contratto, Prossima revisione caldaia, Scadenza documento) oppure null",
+  "expiryLabel": "etichetta specifica in italiano (es. Scadenza pagamento, Fine contratto, Data richiesta) oppure null",
   "highlightedClause": "singola clausola chiave, importo totale o scadenza critica riportata fedelmente, oppure null",
-  "pageCount": 1,
-  "extractedText": "TRASCRIZIONE COMPLETA E FEDELE di tutto il documento",
   "issues": [
     {
       "kind": "readability | missing_data | inconsistency | deadline | clause",
@@ -408,16 +418,67 @@ Analizza l'intero documento allegato e rispondi ESCLUSIVAMENTE con un JSON valid
     }
   ]
 }
+Regole: lascia "issues": [] se non ci sono problemi reali; non inventare numeri o date non presenti nel testo.
+Pagine rilevate: ${pageCount}. Nome file: ${fileName}.
+${hintsBlock}
+TESTO ESTRATTO DAL BROWSER:
+${preExtractedText.slice(0, 28000)}`;
+}
 
-REGOLE FONDAMENTALI PER "extractedText":
-1. Trascrivi TUTTO il testo leggibile del documento, parola per parola, senza riassumere o tagliare sezioni.
-2. Organizza sempre il testo con marcatori di pagina espliciti: [PAGINA 1], [PAGINA 2], ecc., preservando titoli e paragrafi.
-3. OGNI tabella, prospetto consumi, dettaglio costi, riepilogo IVA o elenco incolonnato DEVE essere trascritto fedelmente come tabella Markdown (\`| Colonna 1 | Colonna 2 |\\n| --- | --- |\\n| ... |\`), mantenendo OGNI riga, colonna, subtotale e totale.
-4. Conserva esatti e verificati tutti i codici e riferimenti: POD, PDR, IBAN, codici avviso PagoPA, Codice Fiscale, Partita IVA, numeri contratto/polizza, date e importi con valuta.
-5. Se un testo o una cifra è davvero illeggibile, scrivi [ILLEGGIBILE] e inserisci un elemento in \`issues\` con \`kind: "readability"\`. Non inventare mai numeri o date.
-6. \`pageCount\` deve essere un numero intero >= 1 coerente con il numero effettivo di pagine/immagini.
-7. \`issues\` deve contenere solo segnalazioni reali e utili (lascia [] se il documento è pulito e completo).
-${hintsBlock}${textBlock}`;
+/**
+ * Full multimodal Stage 2 prompt used only when OCR is needed (scanned PDFs / images).
+ */
+function buildStage2OcrPrompt(
+  fileName: string,
+  scanReport: DocumentScanReport
+): string {
+  const stage1Hints: string[] = [];
+  if (scanReport.hasTables) {
+    stage1Hints.push(
+      'Trascrivi OGNI tabella integralmente in sintassi Markdown (`| Colonna | Colonna |`) senza omettere righe, colonne o totali.'
+    );
+  }
+  if (scanReport.hasScanOrOcrIssues) {
+    stage1Hints.push(
+      'Non inventare cifre o parole incerte: scrivi [ILLEGGIBILE] dove non sei sicuro e segnala il punto in `issues`.'
+    );
+  }
+  if (scanReport.hasMissingOrAnomalousData) {
+    stage1Hints.push(
+      'Verifica con cura eventuali dati mancanti, campi vuoti, firme assenti o incongruenze tra importi/date e riportali in `issues`.'
+    );
+  }
+  if (scanReport.hasUrgentDeadlineOrCriticalClause) {
+    stage1Hints.push(
+      'Evidenzia con precisione eventuali scadenze imminenti, penali, rinnovi automatici o clausole vincolanti in `expiryDate`, `expiryLabel`, `highlightedClause` e `issues`.'
+    );
+  }
+
+  const hintsBlock =
+    stage1Hints.length > 0 ? `\nINDICAZIONI PRE-ANALISI:\n- ${stage1Hints.join('\n- ')}\n` : '';
+
+  return `Sei un esperto di analisi documentale e OCR di documenti italiani.
+Analizza l'intero documento allegato e rispondi ESCLUSIVAMENTE con un JSON valido (senza markdown esterno) con questa struttura:
+{
+  "title": "titolo breve e chiaro in italiano",
+  "category": "categoria specifica in italiano",
+  "summary": "riassunto chiaro di 2-3 frasi in italiano con parti coinvolte, oggetto, importi principali e scadenze rilevanti",
+  "expiryDate": "YYYY-MM-DD oppure null se non presente",
+  "expiryLabel": "etichetta specifica in italiano oppure null",
+  "highlightedClause": "singola clausola chiave, importo totale o scadenza critica, oppure null",
+  "pageCount": 1,
+  "extractedText": "TRASCRIZIONE COMPLETA con marcatori [PAGINA 1], [PAGINA 2]... e tabelle in Markdown",
+  "issues": [
+    {
+      "kind": "readability | missing_data | inconsistency | deadline | clause",
+      "severity": "info | warning | error",
+      "message": "descrizione sintetica e utile in italiano",
+      "page": 1
+    }
+  ]
+}
+Nome file: ${fileName}
+${hintsBlock}`;
 }
 
 function mapServerResponse(
@@ -427,28 +488,41 @@ function mapServerResponse(
     format: DocumentFormat;
     sizeLabel: string;
     defaultCategory: string;
-    rawText?: string;
+    preExtractedText?: string;
+    localPageCount?: number;
     fallbackExpiryDate: string | null;
   }
 ): AnalyzedFileMetadata {
-  const { cleanTitle, format, sizeLabel, defaultCategory, rawText, fallbackExpiryDate } = params;
-  const isTxt = format === 'TXT' && typeof rawText === 'string';
+  const {
+    cleanTitle,
+    format,
+    sizeLabel,
+    defaultCategory,
+    preExtractedText,
+    localPageCount,
+    fallbackExpiryDate,
+  } = params;
 
-  const extractedText = isTxt
-    ? rawText!.trim() || (typeof parsed.extractedText === 'string' ? parsed.extractedText.trim() : '')
+  const hasLocalText = typeof preExtractedText === 'string' && preExtractedText.trim().length > 0;
+  const extractedText = hasLocalText
+    ? preExtractedText!.trim()
     : typeof parsed.extractedText === 'string'
       ? parsed.extractedText.trim()
       : '';
 
-  const readStatus: AnalyzedFileMetadata['readStatus'] = isTxt
-    ? 'ok'
-    : parsed.readStatus === 'unreadable' || parsed.readStatus === 'warning' || parsed.readStatus === 'ok'
+  const readStatus: AnalyzedFileMetadata['readStatus'] = hasLocalText
+    ? parsed.readStatus === 'warning'
+      ? 'warning'
+      : 'ok'
+    : parsed.readStatus === 'unreadable' ||
+        parsed.readStatus === 'warning' ||
+        parsed.readStatus === 'ok'
       ? parsed.readStatus
       : extractedText.length >= 15
         ? 'ok'
         : 'unreadable';
 
-  const expiryDate = normalizeExpiryDate(parsed.expiryDate) ?? (isTxt ? fallbackExpiryDate : null);
+  const expiryDate = normalizeExpiryDate(parsed.expiryDate) ?? fallbackExpiryDate;
   const expiryLabel =
     typeof parsed.expiryLabel === 'string' &&
     parsed.expiryLabel.trim() &&
@@ -463,11 +537,13 @@ function mapServerResponse(
       : undefined;
 
   const pageCount =
-    typeof parsed.pageCount === 'number' && Number.isFinite(parsed.pageCount)
-      ? Math.max(0, Math.round(parsed.pageCount))
-      : extractedText
-        ? 1
-        : 0;
+    typeof localPageCount === 'number' && localPageCount > 0
+      ? localPageCount
+      : typeof parsed.pageCount === 'number' && Number.isFinite(parsed.pageCount)
+        ? Math.max(0, Math.round(parsed.pageCount))
+        : extractedText
+          ? 1
+          : 0;
 
   const readErrorMessage =
     readStatus === 'unreadable'
@@ -482,9 +558,7 @@ function mapServerResponse(
     category: parsed.category?.trim() || defaultCategory,
     summary:
       parsed.summary?.trim() ||
-      (isTxt
-        ? rawText!.replace(/\s+/g, ' ').trim().slice(0, 220)
-        : `Documento ${format} (${sizeLabel}) caricato dal dispositivo locale.`),
+      buildLocalSummaryFromText(extractedText, format, sizeLabel),
     expiryDate,
     ...(expiryLabel ? { expiryLabel } : {}),
     ...(highlightedClause ? { highlightedClause } : {}),
@@ -504,8 +578,10 @@ async function runLocalTwoStagePipeline(params: {
   mimeType: string;
   sizeLabel: string;
   defaultCategory: string;
-  rawText?: string;
+  preExtractedText?: string;
+  localPageCount?: number;
   base64Data?: string;
+  encodedPages?: EncodedPageImage[];
 }): Promise<AnalyzedFileMetadata> {
   const {
     apiKey,
@@ -515,14 +591,17 @@ async function runLocalTwoStagePipeline(params: {
     mimeType,
     sizeLabel,
     defaultCategory,
-    rawText,
+    preExtractedText,
+    localPageCount,
     base64Data,
+    encodedPages,
   } = params;
 
   const ai = new GoogleGenAI({ apiKey });
-  const isText = format === 'TXT' && typeof rawText === 'string' && rawText.trim().length > 0;
+  const hasPreExtractedText =
+    typeof preExtractedText === 'string' && preExtractedText.trim().length > 0;
 
-  // --- Stage 1: gemini-decision-2 fast pre-screening ---
+  // --- Stage 1: gemini-decision-2 fast pre-screening (strict 8s cap so it never starves Stage 2) ---
   let stage1Ran = false;
   let isReadableScore = 1;
   let hasScanOrOcrIssues = false;
@@ -534,10 +613,22 @@ async function runLocalTwoStagePipeline(params: {
 
   try {
     const decisionInput: Array<Decisions.DecisionInputContent> = [];
-    if (isText && rawText) {
+    if (hasPreExtractedText && preExtractedText) {
       decisionInput.push({
         type: 'text',
-        text: `Nome file: ${fileName}\n\n${rawText.slice(0, 12000)}`,
+        text: `Nome file: ${fileName}\nPagine: ${localPageCount ?? 1}\n\n${preExtractedText.slice(0, 12000)}`,
+      });
+    } else if (encodedPages && encodedPages.length > 0) {
+      for (const pg of encodedPages.slice(0, 3)) {
+        decisionInput.push({
+          type: 'image',
+          data: pg.data,
+          mime_type: pg.mimeType,
+        });
+      }
+      decisionInput.push({
+        type: 'text',
+        text: `Nome file: ${fileName}`,
       });
     } else if (base64Data && format === 'PDF') {
       decisionInput.push({
@@ -561,59 +652,62 @@ async function runLocalTwoStagePipeline(params: {
       });
     }
 
-    const decisionResponse = await ai.decisions.create({
-      api_version: 'v1beta',
-      model: 'gemini-decision-2',
-      input: decisionInput,
-      questions: {
-        is_readable: {
-          type: 'noul',
-          instructions:
-            'Il documento o l’immagine è chiaramente leggibile, non vuoto, non corrotto, non troppo sfocato o tagliato e consente di distinguere testo e numeri?',
-        },
-        has_scan_or_ocr_issues: {
-          type: 'noul',
-          instructions:
-            'Il documento presenta difetti di scansione o OCR (es. testo sfocato, ombre, rotazione, pieghe, timbri sopra i numeri, caratteri ambigui o tagliati)?',
-        },
-        has_tables: {
-          type: 'noul',
-          instructions:
-            'Il documento contiene una o più tabelle, elenchi strutturati di importi o voci, prospetti consumi, quadri riepilogativi o colonne di dati?',
-        },
-        has_missing_or_anomalous_data: {
-          type: 'noul',
-          instructions:
-            'Nel documento risultano dati mancanti, campi obbligatori vuoti, firme assenti, date incoerenti, totali discordanti o codici incompleti o anomali?',
-        },
-        has_urgent_deadline_or_critical_clause: {
-          type: 'noul',
-          instructions:
-            'Il documento contiene una scadenza di pagamento, rinnovo o disdetta urgente o rilevante, penali, clausole vincolanti, rinnovi automatici o condizioni critiche da evidenziare?',
-        },
-        document_category: {
-          type: 'choice',
-          instructions:
-            'Classifica il documento domestico o amministrativo nella categoria più appropriata.',
-          criteria: {
-            contratto_locazione:
-              'Contratto di affitto, locazione, comodato, proroga o subentro immobiliare',
-            bolletta_utenza:
-              'Bolletta o fattura di luce, gas, acqua, internet, telefono, rifiuti (TARI) o condominio',
-            manutenzione:
-              'Rapporto di intervento, revisione caldaia, bollino blu, certificazione impianti o preventivo lavori',
-            polizza_assicurazione:
-              'Polizza assicurativa casa, auto, vita, RC, rinnovo o quietanza assicurativa',
-            documento_identita:
-              'Carta d’identità, passaporto, patente, tessera sanitaria, codice fiscale o atto anagrafico',
-            fiscale_tributi:
-              'F24, dichiarazione dei redditi, IMU, TARI comunale, avviso Agenzia delle Entrate o ricevuta fiscale',
-            altro:
-              'Qualsiasi altro documento domestico, nota o allegato non rientrante nelle categorie precedenti',
+    const decisionResponse = await withTimeout(
+      ai.decisions.create({
+        api_version: 'v1beta',
+        model: 'gemini-decision-2',
+        input: decisionInput,
+        questions: {
+          is_readable: {
+            type: 'noul',
+            instructions:
+              'Il documento o l’immagine è chiaramente leggibile, non vuoto, non corrotto, non troppo sfocato o tagliato e consente di distinguere testo e numeri?',
+          },
+          has_scan_or_ocr_issues: {
+            type: 'noul',
+            instructions:
+              'Il documento presenta difetti di scansione o OCR (es. testo sfocato, ombre, rotazione, pieghe, timbri sopra i numeri, caratteri ambigui o tagliati)?',
+          },
+          has_tables: {
+            type: 'noul',
+            instructions:
+              'Il documento contiene una o più tabelle, elenchi strutturati di importi o voci, prospetti consumi, quadri riepilogativi o colonne di dati?',
+          },
+          has_missing_or_anomalous_data: {
+            type: 'noul',
+            instructions:
+              'Nel documento risultano dati mancanti, campi obbligatori vuoti, firme assenti, date incoerenti, totali discordanti o codici incompleti o anomali?',
+          },
+          has_urgent_deadline_or_critical_clause: {
+            type: 'noul',
+            instructions:
+              'Il documento contiene una scadenza di pagamento, rinnovo o disdetta urgente o rilevante, penali, clausole vincolanti, rinnovi automatici o condizioni critiche da evidenziare?',
+          },
+          document_category: {
+            type: 'choice',
+            instructions:
+              'Classifica il documento domestico o amministrativo nella categoria più appropriata.',
+            criteria: {
+              contratto_locazione:
+                'Contratto di affitto, locazione, comodato, proroga o subentro immobiliare',
+              bolletta_utenza:
+                'Bolletta o fattura di luce, gas, acqua, internet, telefono, rifiuti (TARI) o condominio',
+              manutenzione:
+                'Rapporto di intervento, revisione caldaia, bollino blu, certificazione impianti o preventivo lavori',
+              polizza_assicurazione:
+                'Polizza assicurativa casa, auto, vita, RC, rinnovo o quietanza assicurativa',
+              documento_identita:
+                'Carta d’identità, passaporto, patente, tessera sanitaria, codice fiscale o atto anagrafico',
+              fiscale_tributi:
+                'F24, dichiarazione dei redditi, IMU, TARI comunale, avviso Agenzia delle Entrate o ricevuta fiscale',
+              altro:
+                'Qualsiasi altro documento domestico, nota o allegato non rientrante nelle categorie precedenti',
+            },
           },
         },
-      },
-    });
+      }),
+      STAGE1_TIMEOUT_MS
+    );
 
     const answers = decisionResponse.answers ?? {};
     const readable = getNoulScore(answers.is_readable);
@@ -628,15 +722,17 @@ async function runLocalTwoStagePipeline(params: {
     const urgentScore = getNoulScore(answers.has_urgent_deadline_or_critical_clause);
     const categoryKey = getChoiceValue(answers.document_category);
 
-    hasScanOrOcrIssues = scanIssuesScore !== null && scanIssuesScore >= 0.5;
-    hasTables = tablesScore !== null && tablesScore >= 0.5;
+    hasScanOrOcrIssues = !hasPreExtractedText && scanIssuesScore !== null && scanIssuesScore >= 0.5;
+    hasTables =
+      (tablesScore !== null && tablesScore >= 0.5) ||
+      Boolean(hasPreExtractedText && preExtractedText && /\n\|.*\|\n\|\s*---/.test(preExtractedText));
     hasMissingOrAnomalousData = missingScore !== null && missingScore >= 0.5;
     hasUrgentDeadlineOrCriticalClause = urgentScore !== null && urgentScore >= 0.5;
     if (categoryKey) {
       detectedCategory = CATEGORY_LABELS[categoryKey] ?? categoryKey;
     }
 
-    if (stage1Ran && isReadableScore < 0.45) {
+    if (!hasPreExtractedText && stage1Ran && isReadableScore < 0.45) {
       stage1Issues.push({
         kind: 'readability',
         severity: 'error',
@@ -667,13 +763,20 @@ async function runLocalTwoStagePipeline(params: {
     }
   } catch {
     stage1Ran = false;
+    if (hasPreExtractedText && preExtractedText && /\n\|.*\|\n\|\s*---/.test(preExtractedText)) {
+      hasTables = true;
+    }
   }
 
   const scanReport: DocumentScanReport = {
     scanner: stage1Ran ? 'gemini-decision-2' : 'fallback',
     scannedAt: new Date().toISOString(),
-    isReadable: stage1Ran ? isReadableScore >= 0.45 : true,
-    readabilityScore: stage1Ran ? Math.round(isReadableScore * 100) / 100 : 1,
+    isReadable: hasPreExtractedText ? true : stage1Ran ? isReadableScore >= 0.45 : true,
+    readabilityScore: hasPreExtractedText
+      ? Math.max(0.95, stage1Ran ? Math.round(isReadableScore * 100) / 100 : 1)
+      : stage1Ran
+        ? Math.round(isReadableScore * 100) / 100
+        : 1,
     hasScanOrOcrIssues,
     hasTables,
     hasMissingOrAnomalousData,
@@ -682,7 +785,7 @@ async function runLocalTwoStagePipeline(params: {
     issues: stage1Issues,
   };
 
-  if (stage1Ran && isReadableScore < 0.45 && format !== 'TXT') {
+  if (!hasPreExtractedText && stage1Ran && isReadableScore < 0.45) {
     return {
       cleanTitle,
       format,
@@ -699,13 +802,26 @@ async function runLocalTwoStagePipeline(params: {
     };
   }
 
-  // --- Stage 2: Multimodal full extraction + Markdown tables + page markers ---
-  const prompt = buildStage2Prompt(fileName, scanReport, isText, rawText);
-  const parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> = [
-    { text: prompt },
-  ];
-  if (!isText && base64Data) {
-    parts.push({ inlineData: { data: base64Data, mimeType } });
+  // --- Stage 2: Fast metadata-only (when browser extracted text) OR OCR multimodal ---
+  const parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> = [];
+  if (hasPreExtractedText && preExtractedText) {
+    parts.push({
+      text: buildMetadataOnlyPrompt(
+        fileName,
+        scanReport,
+        preExtractedText,
+        localPageCount ?? 1
+      ),
+    });
+  } else {
+    parts.push({ text: buildStage2OcrPrompt(fileName, scanReport) });
+    if (encodedPages && encodedPages.length > 0) {
+      for (const pg of encodedPages) {
+        parts.push({ inlineData: { data: pg.data, mimeType: pg.mimeType } });
+      }
+    } else if (base64Data) {
+      parts.push({ inlineData: { data: base64Data, mimeType } });
+    }
   }
 
   let rawModelText = '';
@@ -734,12 +850,12 @@ async function runLocalTwoStagePipeline(params: {
   }
 
   if (!rawModelText) {
-    throw lastError ?? new Error('Nessuna risposta dal modello di estrazione.');
+    throw lastError ?? new Error('Nessuna risposta dal modello di analisi.');
   }
 
   const parsed = parseJsonObject(rawModelText);
   if (!parsed) {
-    throw new Error('Risposta di estrazione non interpretabile.');
+    throw new Error('Risposta di analisi non interpretabile.');
   }
 
   const stage2Issues = normalizeIssues(parsed.issues);
@@ -749,10 +865,12 @@ async function runLocalTwoStagePipeline(params: {
     issues: mergedIssues,
   };
 
-  let extractedText = typeof parsed.extractedText === 'string' ? parsed.extractedText.trim() : '';
-  if (format === 'TXT' && rawText) {
-    extractedText = rawText.trim();
-  }
+  const extractedText =
+    hasPreExtractedText && preExtractedText
+      ? preExtractedText.trim()
+      : typeof parsed.extractedText === 'string'
+        ? parsed.extractedText.trim()
+        : '';
 
   const hasWarningOrError = mergedIssues.some(
     (issue) => issue.severity === 'warning' || issue.severity === 'error'
@@ -761,8 +879,8 @@ async function runLocalTwoStagePipeline(params: {
   let readStatus: AnalyzedFileMetadata['readStatus'];
   let readErrorMessage: string | undefined;
 
-  if (format === 'TXT') {
-    readStatus = 'ok';
+  if (hasPreExtractedText) {
+    readStatus = hasWarningOrError ? 'warning' : 'ok';
   } else if (extractedText.length < 15) {
     readStatus = 'unreadable';
     readErrorMessage =
@@ -783,11 +901,13 @@ async function runLocalTwoStagePipeline(params: {
   const highlightedClause =
     rawClause && rawClause.toLowerCase() !== 'null' ? rawClause : undefined;
   const parsedPageCount =
-    typeof parsed.pageCount === 'number' && Number.isFinite(parsed.pageCount)
-      ? Math.max(0, Math.round(parsed.pageCount))
-      : extractedText
-        ? 1
-        : 0;
+    typeof localPageCount === 'number' && localPageCount > 0
+      ? localPageCount
+      : typeof parsed.pageCount === 'number' && Number.isFinite(parsed.pageCount)
+        ? Math.max(0, Math.round(parsed.pageCount))
+        : extractedText
+          ? 1
+          : 0;
 
   return {
     cleanTitle: String(parsed.title ?? '').trim() || cleanTitle,
@@ -796,12 +916,10 @@ async function runLocalTwoStagePipeline(params: {
     category: String(parsed.category ?? '').trim() || detectedCategory || defaultCategory,
     summary:
       String(parsed.summary ?? '').trim() ||
-      (isText && rawText
-        ? rawText.replace(/\s+/g, ' ').trim().slice(0, 220)
-        : `Documento ${format} (${sizeLabel}) caricato dal dispositivo locale.`),
+      buildLocalSummaryFromText(extractedText, format, sizeLabel),
     expiryDate:
       normalizeExpiryDate(parsed.expiryDate) ??
-      (format === 'TXT' ? extractFallbackExpiryDate(`${fileName}\n${rawText ?? ''}`) : null),
+      extractFallbackExpiryDate(`${fileName}\n${extractedText}`),
     ...(expiryLabel ? { expiryLabel } : {}),
     ...(highlightedClause ? { highlightedClause } : {}),
     extractedText,
@@ -813,10 +931,12 @@ async function runLocalTwoStagePipeline(params: {
 }
 
 /**
- * Runs the 2-stage Document AI pipeline (gemini-decision-2 pre-screening +
- * multimodal full extraction with page markers and Markdown tables).
- * Tries `/api/analyze-document` first, then falls back to `VITE_GEMINI_API_KEY` locally.
- * Never silently reports `readStatus: 'ok'` when a PDF or image could not be read.
+ * Browser-first document analysis pipeline:
+ * 1. Native PDFs & TXT files are extracted locally in the browser (pdf.js -> [PAGINA N] + Markdown tables)
+ *    so the AI only runs fast metadata/anomaly analysis instead of slow full-file transcription.
+ * 2. Scanned PDFs are rendered locally to compressed JPEG pages for lightweight multimodal OCR.
+ * 3. Large images are compressed client-side via <canvas>.
+ * 4. If the remote AI fails or times out on a native PDF/TXT, the locally extracted text is ALWAYS kept.
  */
 export async function analyzeUploadedFile(file: File): Promise<AnalyzedFileMetadata> {
   const format = detectFormat(file);
@@ -825,32 +945,86 @@ export async function analyzeUploadedFile(file: File): Promise<AnalyzedFileMetad
   const defaultCategory = defaultCategoryForFormat(format);
   const originalMimeType = resolveMimeType(file, format);
 
-  let rawText: string | undefined;
+  let preExtractedText: string | undefined;
+  let localPageCount: number | undefined;
+  let isScannedPdf = false;
+
+  // --- Step 0: Offload document parsing onto the user's browser ---
   if (format === 'TXT') {
     try {
-      rawText = await file.text();
+      const txt = await file.text();
+      preExtractedText = txt.trim();
+      localPageCount = 1;
     } catch {
-      rawText = '';
+      preExtractedText = '';
+    }
+  } else if (format === 'PDF') {
+    const pdfExtract = await extractPdfClientSide(file);
+    if (pdfExtract.isPasswordProtected) {
+      return {
+        cleanTitle,
+        format,
+        sizeLabel,
+        category: defaultCategory,
+        summary: 'Il file PDF è protetto da password.',
+        expiryDate: null,
+        extractedText: '',
+        pageCount: 0,
+        readStatus: 'unreadable',
+        readErrorMessage:
+          pdfExtract.error ||
+          'Il file PDF è protetto da password. Rimuovi la password prima di caricarlo.',
+      };
+    }
+
+    if (!pdfExtract.isLikelyScanned && pdfExtract.extractedText.length >= 40) {
+      preExtractedText = pdfExtract.extractedText;
+      localPageCount = pdfExtract.pageCount;
+    } else {
+      isScannedPdf = true;
+      localPageCount = pdfExtract.pageCount || undefined;
     }
   }
 
-  const fallbackExpiryDate = extractFallbackExpiryDate(`${file.name}\n${rawText ?? ''}`);
+  const hasLocalText = Boolean(preExtractedText && preExtractedText.trim().length > 0);
+  const fallbackExpiryDate = extractFallbackExpiryDate(
+    `${file.name}\n${preExtractedText ?? ''}`
+  );
 
-  const buildTxtFallback = (summaryOverride?: string): AnalyzedFileMetadata => ({
-    cleanTitle,
-    format,
-    sizeLabel,
-    category: defaultCategory,
-    summary:
-      summaryOverride ||
-      (rawText && rawText.trim()
-        ? rawText.replace(/\s+/g, ' ').trim().slice(0, 220)
-        : `Nota di testo (${sizeLabel}) caricata dal dispositivo locale.`),
-    expiryDate: fallbackExpiryDate,
-    extractedText: rawText ?? '',
-    pageCount: 1,
-    readStatus: 'ok',
-  });
+  const buildLocalExtractedFallback = (note?: string): AnalyzedFileMetadata => {
+    const text = (preExtractedText ?? '').trim();
+    const hasTables = /\n\|.*\|\n\|\s*---/.test(text);
+    const issues: DocumentScanIssue[] = [];
+    if (note) {
+      issues.push({
+        kind: 'readability',
+        severity: 'info',
+        message: note,
+      });
+    }
+    return {
+      cleanTitle,
+      format,
+      sizeLabel,
+      category: defaultCategory,
+      summary: buildLocalSummaryFromText(text, format, sizeLabel),
+      expiryDate: fallbackExpiryDate,
+      extractedText: text,
+      pageCount: localPageCount ?? 1,
+      readStatus: 'ok',
+      scanReport: {
+        scanner: 'fallback',
+        scannedAt: new Date().toISOString(),
+        isReadable: true,
+        readabilityScore: 0.96,
+        hasScanOrOcrIssues: false,
+        hasTables,
+        hasMissingOrAnomalousData: false,
+        hasUrgentDeadlineOrCriticalClause: Boolean(fallbackExpiryDate),
+        issues,
+      },
+    };
+  };
 
   const buildUnreadableFallback = (message: string): AnalyzedFileMetadata => ({
     cleanTitle,
@@ -865,45 +1039,80 @@ export async function analyzeUploadedFile(file: File): Promise<AnalyzedFileMetad
     readErrorMessage: message,
   });
 
-  // For TXT files exceeding remote payload limit, keep local text immediately with readStatus 'ok'
-  if (format === 'TXT' && file.size > MAX_REMOTE_PAYLOAD_BYTES) {
-    return buildTxtFallback();
-  }
-
-  // Client-side compression for large images (> 1.4 MB) before checking remote payload limit
-  let payloadBlob: Blob = file;
-  let effectiveMimeType = originalMimeType;
-  if (format !== 'TXT' && format !== 'PDF') {
-    const compressed = await compressImageIfNeeded(file, format, originalMimeType);
-    payloadBlob = compressed.blob;
-    effectiveMimeType = compressed.mimeType;
-  }
-
-  // Remote payload limit check (3.5 MB after compression)
-  if (format !== 'TXT' && payloadBlob.size > MAX_REMOTE_PAYLOAD_BYTES) {
-    return {
-      cleanTitle,
-      format,
-      sizeLabel,
-      category: defaultCategory,
-      summary: `Il file (${sizeLabel}) supera il limite di analisi automatica di 3,5 MB.`,
-      expiryDate: fallbackExpiryDate,
-      extractedText: '',
-      pageCount: 0,
-      readStatus: 'too_large',
-      readErrorMessage:
-        'Il file supera il limite di 3,5 MB per l’analisi automatica. Comprimi il documento oppure dividi il PDF in file più piccoli e riprova.',
-    };
-  }
-
+  // Prepare binary payload ONLY when OCR/vision is needed (scanned PDF or image)
   let base64Data: string | undefined;
-  if (format !== 'TXT') {
-    try {
-      base64Data = await blobToBase64(payloadBlob);
-    } catch {
-      return buildUnreadableFallback(
-        'Non è stato possibile leggere i dati del file dal dispositivo. Riprova a selezionarlo.'
-      );
+  let effectiveMimeType = originalMimeType;
+  let encodedPages: EncodedPageImage[] | undefined;
+
+  if (!hasLocalText) {
+    if (format === 'PDF' && isScannedPdf) {
+      const renderedPages = await renderPdfPagesToImages(file, {
+        maxPages: 4,
+        maxDimensionPx: 1600,
+        jpegQuality: 0.82,
+      });
+      if (renderedPages.length > 0) {
+        try {
+          encodedPages = await Promise.all(
+            renderedPages.map(async (pg) => ({
+              pageNumber: pg.pageNumber,
+              data: await blobToBase64(pg.blob),
+              mimeType: pg.mimeType,
+            }))
+          );
+        } catch {
+          encodedPages = undefined;
+        }
+      }
+      if (!encodedPages || encodedPages.length === 0) {
+        if (file.size > MAX_REMOTE_PAYLOAD_BYTES) {
+          return {
+            cleanTitle,
+            format,
+            sizeLabel,
+            category: defaultCategory,
+            summary: `Il file scansionato (${sizeLabel}) supera il limite di analisi automatica di 3,5 MB.`,
+            expiryDate: fallbackExpiryDate,
+            extractedText: '',
+            pageCount: localPageCount ?? 0,
+            readStatus: 'too_large',
+            readErrorMessage:
+              'Il PDF scansionato supera il limite di 3,5 MB per l’OCR automatico. Comprimi o dividi il documento e riprova.',
+          };
+        }
+        try {
+          base64Data = await blobToBase64(file);
+        } catch {
+          return buildUnreadableFallback(
+            'Non è stato possibile leggere i dati del file dal dispositivo. Riprova a selezionarlo.'
+          );
+        }
+      }
+    } else if (format !== 'TXT') {
+      const compressed = await compressImageIfNeeded(file, format, originalMimeType);
+      effectiveMimeType = compressed.mimeType;
+      if (compressed.blob.size > MAX_REMOTE_PAYLOAD_BYTES) {
+        return {
+          cleanTitle,
+          format,
+          sizeLabel,
+          category: defaultCategory,
+          summary: `Il file (${sizeLabel}) supera il limite di analisi automatica di 3,5 MB.`,
+          expiryDate: fallbackExpiryDate,
+          extractedText: '',
+          pageCount: 0,
+          readStatus: 'too_large',
+          readErrorMessage:
+            'Il file supera il limite di 3,5 MB per l’analisi automatica. Comprimi l’immagine e riprova.',
+        };
+      }
+      try {
+        base64Data = await blobToBase64(compressed.blob);
+      } catch {
+        return buildUnreadableFallback(
+          'Non è stato possibile leggere i dati del file dal dispositivo. Riprova a selezionarlo.'
+        );
+      }
     }
   }
 
@@ -920,19 +1129,24 @@ export async function analyzeUploadedFile(file: File): Promise<AnalyzedFileMetad
           fileName: file.name,
           format,
           mimeType: effectiveMimeType,
-          rawText: format === 'TXT' ? rawText?.slice(0, 24000) : undefined,
-          base64Data,
+          preExtractedText: hasLocalText ? preExtractedText?.slice(0, 28000) : undefined,
+          rawText: format === 'TXT' ? preExtractedText?.slice(0, 28000) : undefined,
+          pageCount: localPageCount,
+          base64Data: hasLocalText ? undefined : base64Data,
+          pageImages: hasLocalText ? undefined : encodedPages,
         }),
       });
 
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') ?? '';
+      if (res.ok && contentType.includes('application/json')) {
         const parsed = (await res.json()) as ServerAnalyzeResponse;
         return mapServerResponse(parsed, {
           cleanTitle,
           format,
           sizeLabel,
           defaultCategory,
-          rawText,
+          preExtractedText: hasLocalText ? preExtractedText : undefined,
+          localPageCount,
           fallbackExpiryDate,
         });
       }
@@ -940,14 +1154,16 @@ export async function analyzeUploadedFile(file: File): Promise<AnalyzedFileMetad
       window.clearTimeout(abortTimer);
     }
   } catch {
-    // Fall through to direct browser pipeline when running `vite dev` without serverless route
+    // Fall through to direct browser pipeline on `vite dev` or transient server issues
   }
 
-  // 2. Local fallback using VITE_GEMINI_API_KEY (exact same 2-stage pipeline)
+  // 2. Local browser AI pipeline using VITE_GEMINI_API_KEY
   const localApiKey = (import.meta.env.VITE_GEMINI_API_KEY as string | undefined)?.trim() ?? '';
   if (!localApiKey) {
-    if (format === 'TXT') {
-      return buildTxtFallback();
+    if (hasLocalText) {
+      return buildLocalExtractedFallback(
+        'Testo estratto localmente dal browser. Servizio di riepilogo AI non configurato.'
+      );
     }
     return buildUnreadableFallback(
       'Il servizio di lettura automatica non è al momento raggiungibile. Il file è stato salvato, ma non è stato possibile estrarne il testo: riprova tra poco.'
@@ -964,14 +1180,22 @@ export async function analyzeUploadedFile(file: File): Promise<AnalyzedFileMetad
         mimeType: effectiveMimeType,
         sizeLabel,
         defaultCategory,
-        rawText,
-        base64Data,
+        preExtractedText: hasLocalText ? preExtractedText : undefined,
+        localPageCount,
+        base64Data: hasLocalText ? undefined : base64Data,
+        encodedPages: hasLocalText ? undefined : encodedPages,
       }),
       ANALYSIS_TIMEOUT_MS
     );
   } catch (err) {
-    if (format === 'TXT') {
-      return buildTxtFallback();
+    // ALWAYS keep browser-extracted text if AI metadata call failed/timed out!
+    if (hasLocalText) {
+      const isTimeout = err instanceof Error && err.message === 'TIMEOUT';
+      return buildLocalExtractedFallback(
+        isTimeout
+          ? 'Testo e tabelle estratti localmente dal browser. Il riepilogo AI ha impiegato troppo tempo: puoi già leggere e interrogare il documento.'
+          : 'Testo e tabelle estratti localmente dal browser. Il riepilogo AI non è disponibile al momento.'
+      );
     }
     const isTimeout = err instanceof Error && err.message === 'TIMEOUT';
     return buildUnreadableFallback(

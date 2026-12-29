@@ -35,6 +35,7 @@ import {
   expandRecurringDates,
   formatItalianLongDate,
   formatTimeRange24,
+  getDefaultEndTime,
   getTodayIso,
   parseIsoDate,
 } from '../agent/calendarUtils';
@@ -224,10 +225,15 @@ export interface AppStateContextValue extends AppStateData {
     context: { flowId?: ChatFlowId; docId?: string }
   ) => void;
   toggleChatSource: (flowId: ChatFlowId, sourceId: string, docId?: string) => void;
+  setAllChatSourcesActive: (flowId: ChatFlowId, isActive: boolean, docId?: string) => void;
   addSourcesToChat: (
     docIds: string[],
     target?: { flowId?: ChatFlowId; docId?: string }
   ) => DocumentItem[];
+  addTransientSourceToChat: (
+    doc: DocumentItem,
+    target?: { flowId?: ChatFlowId; docId?: string }
+  ) => void;
   saveChatSourceToArchive: (
     source: ChatSourceItem,
     targetFolderId: string | null,
@@ -493,6 +499,40 @@ function loadPersistedSharedState(): PersistedSharedState | null {
   }
 }
 
+const CALENDAR_NEGATION_OR_MOD_RE =
+  /\b(non|no|annull\w*|cambi\w*|modific\w*|spost\w*|rinvi\w*|anticipa\w*|posticip\w*|titolo|nome|luogo|descrizion\w*|ricorrenz\w*|ripet\w*|togli\w*|rimuov\w*|elimin\w*|ma|per[oò]|invece|tranne|senza|divers\w*|altra|altro|nuov\w*|domani|dopodomani|oggi|luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica|alle|ore|minuti|mezzo|mezza|dura\w*|fino)\b/i;
+
+const CALENDAR_POSITIVE_CONFIRM_RE =
+  /\b(conferm\w*|va\s+bene|vabene|va\s+benissimo|benissimo|ok|okay|okei|s[iì]|perfett\w*|aggiung\w*|salv\w*|crea(?:l[oa])?|fiss\w*|inserisc\w*|proced\w*|fallo|ottim\w*|d['’]?accordo|certo|certamente|esatto|giusto|apposto|a\s+posto)\b/i;
+
+function isPureCalendarConfirmation(text: string): boolean {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/[!?.…,:;()"'«»]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned.length > 72) return false;
+  if (/\d/.test(cleaned)) return false;
+  if (CALENDAR_NEGATION_OR_MOD_RE.test(cleaned)) return false;
+  return CALENDAR_POSITIVE_CONFIRM_RE.test(cleaned);
+}
+
+function findLatestPendingCalendarProposal(
+  messages: ChatMessage[]
+): { messageId: string; proposal: NonNullable<ChatMessage['pendingCalendarProposal']> } | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.pendingCalendarProposal) {
+      if (m.pendingCalendarProposal.status === 'pending' && !m.isStreaming) {
+        return { messageId: m.id, proposal: m.pendingCalendarProposal };
+      }
+      // Latest proposal is already confirmed/cancelled/superseded/streaming -> do NOT auto-confirm an older one
+      return null;
+    }
+  }
+  return null;
+}
+
 function expireAndPurgeDeletedSnapshots(
   messages: ChatMessage[],
   currentUserTurnCount: number
@@ -598,6 +638,20 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const chatAbortControllerRef = useRef<AbortController | null>(null);
   const chatStreamIntervalRef = useRef<number | null>(null);
   const activeStreamFinalizeRef = useRef<(() => void) | null>(null);
+  const confirmCalendarProposalRef = useRef<
+    | ((
+        messageId: string,
+        proposalId: string,
+        context: { flowId?: ChatFlowId; docId?: string }
+      ) => {
+        eventId?: string;
+        date: string;
+        title: string;
+        timeLabel: string;
+        mode: 'create' | 'update';
+      } | null)
+    | null
+  >(null);
 
   // Calendar (synchronized with today's real date)
   const initialTodayIso = useMemo(() => getTodayIso(), []);
@@ -2188,6 +2242,62 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         rawNextMessagesAfterUser,
         userTurnCountAtSend
       );
+
+      // Deterministic chat confirmation for an already-shown pending calendar proposal
+      if (!resetThread && passedDocs.length === 0 && isPureCalendarConfirmation(trimmed)) {
+        const pendingMatch = findLatestPendingCalendarProposal(historyBefore);
+        if (pendingMatch && confirmCalendarProposalRef.current) {
+          chatAbortControllerRef.current = null;
+          setChatThreads((prev) => ({ ...prev, [flowId]: nextMessagesAfterUser }));
+          const confirmed = confirmCalendarProposalRef.current(
+            pendingMatch.messageId,
+            pendingMatch.proposal.id,
+            { flowId }
+          );
+          if (confirmed) {
+            const actionWord = confirmed.mode === 'update' ? 'aggiornato' : 'aggiunto';
+            const dateLong = formatItalianLongDate(confirmed.date);
+            const replyMsg: ChatMessage = {
+              id: `msg-a-${Date.now()}`,
+              role: 'assistant',
+              content: `Fatto! Ho ${actionWord} l’evento **${confirmed.title}** nel tuo calendario per il **${dateLong}** (${confirmed.timeLabel}).`,
+              timestamp: now,
+              modality: 'text',
+              sourceBadge: 'House · Conferma diretta',
+              executedActions: [
+                {
+                  summary:
+                    confirmed.mode === 'update'
+                      ? `Evento aggiornato: "${confirmed.title}"`
+                      : `Evento aggiunto: "${confirmed.title}"`,
+                  ctaType: 'calendar',
+                  status: 'success',
+                },
+              ],
+              actionLinks: [
+                {
+                  label: 'Mostra nel Calendario',
+                  type: 'calendar',
+                  eventId: confirmed.eventId,
+                  date: confirmed.date,
+                },
+              ],
+            };
+            setChatThreads((prev) => {
+              const updatedList = [...(prev[flowId] ?? nextMessagesAfterUser), replyMsg];
+              upsertChatHistoryEntry({
+                id: sessionId,
+                flowId,
+                messages: updatedList,
+                sources: nextSources,
+              });
+              return { ...prev, [flowId]: updatedList };
+            });
+            return;
+          }
+        }
+      }
+
       setChatThreads((prev) => ({
         ...prev,
         [flowId]: nextMessagesAfterUser,
@@ -2265,13 +2375,30 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               reply.highlightDoc?.highlightedClause || reply.highlightDoc?.excerptBody,
           };
 
+          const supersedeOlder = (list: ChatMessage[]): ChatMessage[] =>
+            reply.pendingCalendarProposal
+              ? list.map((m) =>
+                  m.id !== msgId && m.pendingCalendarProposal?.status === 'pending'
+                    ? {
+                        ...m,
+                        pendingCalendarProposal: {
+                          ...m.pendingCalendarProposal,
+                          status: 'superseded',
+                        },
+                      }
+                    : m
+                )
+              : list;
+
           activeStreamFinalizeRef.current = () => {
             setChatThreads((prev) => ({
               ...prev,
-              [flowId]: prev[flowId].map((m) =>
-                m.id === msgId
-                  ? { ...m, content: fullText, isStreaming: false, ...extraFields }
-                  : m
+              [flowId]: supersedeOlder(
+                prev[flowId].map((m) =>
+                  m.id === msgId
+                    ? { ...m, content: fullText, isStreaming: false, ...extraFields }
+                    : m
+                )
               ),
             }));
           };
@@ -2294,9 +2421,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             const partialText = tokens.slice(0, tokenIndex).join('');
             const isDone = tokenIndex >= tokens.length;
 
-            setChatThreads((prev) => ({
-              ...prev,
-              [flowId]: prev[flowId].map((m) =>
+            setChatThreads((prev) => {
+              const updated = prev[flowId].map((m) =>
                 m.id === msgId
                   ? {
                       ...m,
@@ -2310,8 +2436,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                         : {}),
                     }
                   : m
-              ),
-            }));
+              );
+              return {
+                ...prev,
+                [flowId]: isDone ? supersedeOlder(updated) : updated,
+              };
+            });
 
             if (isDone) {
               window.clearInterval(streamInterval);
@@ -2331,7 +2461,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               upsertChatHistoryEntry({
                 id: sessionId,
                 flowId,
-                messages: [...nextMessagesAfterUser, completedAssistantMsg],
+                messages: [...supersedeOlder(nextMessagesAfterUser), completedAssistantMsg],
                 sources: stateRef.current.chatSources[flowId] ?? nextSources,
               });
             }
@@ -2456,6 +2586,64 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         rawDocMessagesAfterUser,
         docUserTurnCount
       );
+
+      // Deterministic chat confirmation for an already-shown pending calendar proposal (doc chat)
+      if ((extraAttachedDocs ?? []).length === 0 && isPureCalendarConfirmation(trimmed)) {
+        const pendingMatch = findLatestPendingCalendarProposal(historyBefore);
+        if (pendingMatch && confirmCalendarProposalRef.current) {
+          chatAbortControllerRef.current = null;
+          setDocumentChatThreads((prev) => ({ ...prev, [docId]: nextDocMessagesAfterUser }));
+          const confirmed = confirmCalendarProposalRef.current(
+            pendingMatch.messageId,
+            pendingMatch.proposal.id,
+            { docId }
+          );
+          if (confirmed) {
+            const actionWord = confirmed.mode === 'update' ? 'aggiornato' : 'aggiunto';
+            const dateLong = formatItalianLongDate(confirmed.date);
+            const replyMsg: ChatMessage = {
+              id: `msg-da-${Date.now()}`,
+              role: 'assistant',
+              content: `Fatto! Ho ${actionWord} l’evento **${confirmed.title}** nel tuo calendario per il **${dateLong}** (${confirmed.timeLabel}).`,
+              timestamp: now,
+              modality: 'text',
+              sourceBadge: 'House · Conferma diretta',
+              executedActions: [
+                {
+                  summary:
+                    confirmed.mode === 'update'
+                      ? `Evento aggiornato: "${confirmed.title}"`
+                      : `Evento aggiunto: "${confirmed.title}"`,
+                  ctaType: 'calendar',
+                  status: 'success',
+                },
+              ],
+              actionLinks: [
+                {
+                  label: 'Mostra nel Calendario',
+                  type: 'calendar',
+                  eventId: confirmed.eventId,
+                  date: confirmed.date,
+                },
+              ],
+            };
+            setDocumentChatThreads((prev) => {
+              const updatedList = [...(prev[docId] ?? nextDocMessagesAfterUser), replyMsg];
+              upsertChatHistoryEntry({
+                id: `doc-session-${docId}`,
+                flowId: 'capire-contratto',
+                docId,
+                titleOverride: primaryDoc?.name,
+                messages: updatedList,
+                sources: nextDocSources,
+              });
+              return { ...prev, [docId]: updatedList };
+            });
+            return;
+          }
+        }
+      }
+
       setDocumentChatThreads((prev) => ({
         ...prev,
         [docId]: nextDocMessagesAfterUser,
@@ -2514,11 +2702,28 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const wordsPerTick = tokens.length > 90 ? 3 : tokens.length > 45 ? 2 : 1;
           let tokenIndex = 0;
 
+          const supersedeOlderDoc = (list: ChatMessage[]): ChatMessage[] =>
+            reply.pendingCalendarProposal
+              ? list.map((m) =>
+                  m.id !== msgId && m.pendingCalendarProposal?.status === 'pending'
+                    ? {
+                        ...m,
+                        pendingCalendarProposal: {
+                          ...m.pendingCalendarProposal,
+                          status: 'superseded',
+                        },
+                      }
+                    : m
+                )
+              : list;
+
           activeStreamFinalizeRef.current = () => {
             setDocumentChatThreads((prev) => ({
               ...prev,
-              [docId]: (prev[docId] ?? []).map((m) =>
-                m.id === msgId ? { ...m, isStreaming: false } : m
+              [docId]: supersedeOlderDoc(
+                (prev[docId] ?? []).map((m) =>
+                  m.id === msgId ? { ...m, isStreaming: false } : m
+                )
               ),
             }));
           };
@@ -2541,9 +2746,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             const partialText = tokens.slice(0, tokenIndex).join('');
             const isDone = tokenIndex >= tokens.length;
 
-            setDocumentChatThreads((prev) => ({
-              ...prev,
-              [docId]: (prev[docId] ?? []).map((m) =>
+            setDocumentChatThreads((prev) => {
+              const updated = (prev[docId] ?? []).map((m) =>
                 m.id === msgId
                   ? {
                       ...m,
@@ -2575,8 +2779,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                         : {}),
                     }
                   : m
-              ),
-            }));
+              );
+              return {
+                ...prev,
+                [docId]: isDone ? supersedeOlderDoc(updated) : updated,
+              };
+            });
 
             if (isDone) {
               window.clearInterval(streamInterval);
@@ -3151,6 +3359,35 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
+  const setAllChatSourcesActive = useCallback(
+    (flowId: ChatFlowId, isActive: boolean, docId?: string) => {
+      if (docId) {
+        setDocumentChatSources((prev) => {
+          const list = prev[docId] ?? [];
+          return {
+            ...prev,
+            [docId]: list.map((s) => ({ ...s, isActive })),
+          };
+        });
+        return;
+      }
+
+      setChatSources((prev) => {
+        const list = prev[flowId] ?? [];
+        const updated = list.map((s) => ({ ...s, isActive }));
+        setSourceDocIds((prevIds) => ({
+          ...prevIds,
+          [flowId]: updated.filter((s) => s.isActive).map((s) => s.docId ?? s.id),
+        }));
+        return {
+          ...prev,
+          [flowId]: updated,
+        };
+      });
+    },
+    []
+  );
+
   const addSourcesToChat = useCallback(
     (
       docIds: string[],
@@ -3262,6 +3499,46 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return newlyAdded;
     },
     [mergeChatSources]
+  );
+
+  const addTransientSourceToChat = useCallback(
+    (doc: DocumentItem, target?: { flowId?: ChatFlowId; docId?: string }) => {
+      const incoming = buildChatSourceFromDoc(doc, stateRef.current.documents);
+      const resolvedDocId = target?.docId;
+      const resolvedFlowId = target?.flowId ?? 'trovare-informazione';
+
+      if (resolvedDocId) {
+        setDocumentChatSources((prev) => {
+          const existing = prev[resolvedDocId] ?? [];
+          const merged = mergeChatSources(existing, [incoming]);
+          const historyId = `doc-session-${resolvedDocId}`;
+          setChatHistory((histPrev) =>
+            histPrev.map((entry) =>
+              entry.id === historyId ? { ...entry, sources: merged } : entry
+            )
+          );
+          return { ...prev, [resolvedDocId]: merged };
+        });
+        return;
+      }
+
+      const sessionId = stateRef.current.activeChatSessionId[resolvedFlowId];
+      setChatSources((prev) => {
+        const existing = prev[resolvedFlowId] ?? [];
+        const merged = mergeChatSources(existing, [incoming]);
+        setSourceDocIds((prevIds) => ({
+          ...prevIds,
+          [resolvedFlowId]: merged.filter((s) => s.isActive).map((s) => s.docId ?? s.id),
+        }));
+        setChatHistory((histPrev) =>
+          histPrev.map((entry) =>
+            entry.id === sessionId ? { ...entry, sources: merged } : entry
+          )
+        );
+        return { ...prev, [resolvedFlowId]: merged };
+      });
+    },
+    [buildChatSourceFromDoc, mergeChatSources]
   );
 
   const prepareTransientPcAttachment = useCallback(
@@ -3802,10 +4079,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (input: NewEventInput): CalendarEvent => {
       const safeTitle = input.title.trim().slice(0, 40);
       const isAllDay = input.isAllDay ?? (!input.startTime && !input.time);
+      const resolvedEndTime =
+        !isAllDay && input.startTime
+          ? input.endTime || getDefaultEndTime(input.startTime)
+          : undefined;
       const formattedTime = isAllDay
         ? undefined
         : input.startTime
-          ? formatTimeRange24(input.startTime, input.endTime, false)
+          ? formatTimeRange24(input.startTime, resolvedEndTime, false)
           : input.time;
       const type: CalendarEventType = input.type ?? (isAllDay ? 'scadenza' : 'appuntamento');
       const color = input.color || CALENDAR_COLOR_PALETTE[0].hex;
@@ -3830,7 +4111,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         date: occDate,
         isAllDay,
         startTime: isAllDay ? undefined : input.startTime,
-        endTime: isAllDay ? undefined : input.endTime,
+        endTime: isAllDay ? undefined : resolvedEndTime,
         time: formattedTime,
         color,
         attachments: input.attachments ?? [],
@@ -3882,10 +4163,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (eventId: string, input: NewEventInput) => {
       const safeTitle = input.title.trim().slice(0, 40);
       const isAllDay = input.isAllDay ?? (!input.startTime && !input.time);
+      const resolvedEndTime =
+        !isAllDay && input.startTime
+          ? input.endTime || getDefaultEndTime(input.startTime)
+          : undefined;
       const formattedTime = isAllDay
         ? undefined
         : input.startTime
-          ? formatTimeRange24(input.startTime, input.endTime, false)
+          ? formatTimeRange24(input.startTime, resolvedEndTime, false)
           : input.time;
       const type: CalendarEventType = input.type ?? (isAllDay ? 'scadenza' : 'appuntamento');
       const subtitle =
@@ -3948,9 +4233,20 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         : context.flowId
           ? (stateRef.current.chatThreads[context.flowId] ?? [])
           : [];
-      const msg = current.find((m) => m.id === messageId);
+      const msgIdx = current.findIndex((m) => m.id === messageId);
+      const msg = msgIdx >= 0 ? current[msgIdx] : undefined;
       const proposal = msg?.pendingCalendarProposal;
-      if (!proposal || proposal.id !== proposalId || proposal.status !== 'pending') return;
+      const hasNewerProposal =
+        msgIdx >= 0 &&
+        current.slice(msgIdx + 1).some((later) => Boolean(later.pendingCalendarProposal));
+      if (
+        !proposal ||
+        proposal.id !== proposalId ||
+        proposal.status !== 'pending' ||
+        hasNewerProposal
+      ) {
+        return null;
+      }
 
       let targetEventId = proposal.targetEventId;
       if (proposal.mode === 'update' && proposal.targetEventId) {
@@ -3983,9 +4279,20 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             : m
         )
       );
+
+      const ev = proposal.eventInput;
+      const resolvedEnd = !ev.isAllDay && ev.startTime ? ev.endTime || getDefaultEndTime(ev.startTime) : undefined;
+      return {
+        eventId: targetEventId,
+        date: ev.date,
+        title: ev.title,
+        timeLabel: ev.isAllDay ? 'Tutto il giorno' : formatTimeRange24(ev.startTime, resolvedEnd, false),
+        mode: proposal.mode,
+      };
     },
     [addCalendarEvent, updateCalendarEvent, updateMessagesInContext]
   );
+  confirmCalendarProposalRef.current = confirmCalendarProposal;
 
   const cancelCalendarProposal = useCallback(
     (
@@ -5051,7 +5358,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       cancelCalendarProposal,
       revertDocumentDiff,
       toggleChatSource,
+      setAllChatSourcesActive,
       addSourcesToChat,
+      addTransientSourceToChat,
       saveChatSourceToArchive,
       recoverChatDeletedDocuments,
       prepareTransientPcAttachment,
@@ -5183,7 +5492,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       cancelCalendarProposal,
       revertDocumentDiff,
       toggleChatSource,
+      setAllChatSourcesActive,
       addSourcesToChat,
+      addTransientSourceToChat,
       saveChatSourceToArchive,
       recoverChatDeletedDocuments,
       prepareTransientPcAttachment,

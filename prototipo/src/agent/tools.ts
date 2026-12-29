@@ -1,5 +1,11 @@
 import { getAgentContext } from './contextSnapshot';
-import { formatItalianLongDate, formatRecurrenceLabel, formatTimeRange24, timeToMinutes } from './calendarUtils';
+import {
+  formatItalianLongDate,
+  formatRecurrenceLabel,
+  formatTimeRange24,
+  getDefaultEndTime,
+  timeToMinutes,
+} from './calendarUtils';
 import type {
   ActionLink,
   AgentToolDefinition,
@@ -1114,7 +1120,8 @@ export function createAgentTools(
           },
           endTime: {
             type: 'string',
-            description: 'Orario di fine opzionale in formato 24h HH:MM (es. "11:30").',
+            description:
+              'Orario di fine opzionale in formato 24h HH:MM (es. "11:30"). Se non specificato dall’utente, viene impostato di default a 1 ora dopo l’orario di inizio.',
           },
           isAllDay: {
             type: 'boolean',
@@ -1183,8 +1190,10 @@ export function createAgentTools(
           );
         }
 
-        const endTime = args.endTime ? String(args.endTime).trim() : undefined;
         const isAllDay = explicitAllDay && !startTime;
+        const rawEndTime = args.endTime ? String(args.endTime).trim() : undefined;
+        const endTime =
+          !isAllDay && startTime ? rawEndTime || getDefaultEndTime(startTime) : undefined;
         if (!isAllDay && startTime && endTime && timeToMinutes(endTime) <= timeToMinutes(startTime)) {
           return failResult(
             `L’orario di fine (${endTime}) deve essere successivo all’orario di inizio (${startTime}).`
@@ -1324,12 +1333,14 @@ export function createAgentTools(
               ? String(nested.startTime).trim()
               : undefined
             : existing.startTime;
-        const nextEnd =
+        const rawNextEnd =
           'endTime' in nested
             ? nested.endTime
               ? String(nested.endTime).trim()
               : undefined
             : existing.endTime;
+        const nextEnd =
+          nextStart && !rawNextEnd ? getDefaultEndTime(nextStart) : rawNextEnd;
 
         if (nextStart && nextEnd && timeToMinutes(nextEnd) <= timeToMinutes(nextStart)) {
           return failResult(

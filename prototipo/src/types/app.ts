@@ -244,6 +244,8 @@ export interface DocumentCitation {
   docName: string;
   page?: number;
   section?: string;
+  /** Exact key values/snippets to temporarily spotlight inside the PDF reader */
+  quotes?: string[];
 }
 
 export interface DocumentEditDiff {
@@ -259,7 +261,7 @@ export interface PendingCalendarProposal {
   mode: 'create' | 'update';
   targetEventId?: string;
   eventInput: NewEventInput;
-  status: 'pending' | 'confirmed' | 'cancelled';
+  status: 'pending' | 'confirmed' | 'cancelled' | 'superseded';
   createdEventId?: string;
 }
 

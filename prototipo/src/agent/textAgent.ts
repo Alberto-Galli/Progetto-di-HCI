@@ -96,9 +96,290 @@ function toFunctionDeclarations(tools: AgentToolDefinition[]): FunctionDeclarati
   });
 }
 
+const IT_MONTH_NUMS: Record<string, string> = {
+  gennaio: '01',
+  febbraio: '02',
+  marzo: '03',
+  aprile: '04',
+  maggio: '05',
+  giugno: '06',
+  luglio: '07',
+  agosto: '08',
+  settembre: '09',
+  ottobre: '10',
+  novembre: '11',
+  dicembre: '12',
+};
+
+function expandItalianDateVariants(raw: string): string[] {
+  const out = [raw];
+  const m = raw
+    .toLowerCase()
+    .match(/\b(\d{1,2})[°º]?\s+(gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)\s+(\d{4})\b/i);
+  if (m) {
+    const dd = m[1].padStart(2, '0');
+    const dRaw = String(parseInt(m[1], 10));
+    const mm = IT_MONTH_NUMS[m[2].toLowerCase()];
+    const mRaw = String(parseInt(mm, 10));
+    const yyyy = m[3];
+    if (mm) {
+      out.push(`${dd}/${mm}/${yyyy}`, `${dRaw}/${mRaw}/${yyyy}`, `${dd}-${mm}-${yyyy}`, `${dd}.${mm}.${yyyy}`);
+    }
+  }
+  return out;
+}
+
+export function extractSpotlightQuotes(
+  replyText: string,
+  docText: string,
+  docName?: string,
+  userQuestion?: string,
+  preferredPage?: number
+): { quotes: string[]; bestPage?: number } {
+  if (!replyText || !docText) return { quotes: [] };
+
+  const normalize = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[’‘`]/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const normalizedDoc = normalize(docText);
+  const normDocBase = docName
+    ? normalize(docName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '))
+    : '';
+
+  const userAskedDate =
+    !userQuestion ||
+    /\b(quando|data|scadenz|fino\s+a|entro|valid|rinnov|durat|termine|giorno|mese|anno|stipula|decorrenz)\b/i.test(
+      userQuestion
+    );
+  const userAskedSignatures = /\b(firm[ae]|firmat|sottoscriz|sottoscritt|appost)/i.test(
+    userQuestion ?? ''
+  );
+
+  const isDocTitleNoise = (val: string) => {
+    const n = normalize(val);
+    if (!n) return true;
+    if (normDocBase && (n === normDocBase || (n.length >= 5 && normDocBase.includes(n)))) {
+      return true;
+    }
+    if (
+      /^(contratto|locazione|bolletta|polizza|rapporto|documento|allegato|pagina|pag\.?\s*\d+|a cosa serve|come [eè] fatto|nel tuo caso specifico|totale|scadenza|importo|data|oggetto)$/i.test(
+        n
+      )
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  // Word/code-boundary check so tokens never match inside longer words ("locazione" in "sublocazione")
+  // or inside compound codes ("004921" in "15146-004921/24")
+  const hasWholeMatch = (haystack: string, needle: string): boolean => {
+    const isCodeLike = /[\d\-\/]/.test(needle) && !/\s/.test(needle);
+    const boundaryRe = isCodeLike ? /[a-zà-ÿ0-9\-\/]/i : /[a-zà-ÿ0-9]/i;
+    const needsLeft = boundaryRe.test(needle[0] ?? '');
+    const needsRight = boundaryRe.test(needle[needle.length - 1] ?? '');
+    let from = 0;
+    while (from <= haystack.length - needle.length) {
+      const idx = haystack.indexOf(needle, from);
+      if (idx === -1) return false;
+      const leftOk = !needsLeft || idx === 0 || !boundaryRe.test(haystack[idx - 1]);
+      const rightIdx = idx + needle.length;
+      const rightOk =
+        !needsRight || rightIdx >= haystack.length || !boundaryRe.test(haystack[rightIdx]);
+      if (leftOk && rightOk) return true;
+      from = idx + 1;
+    }
+    return false;
+  };
+
+  const rankedCandidates: string[] = [];
+
+  // Special semantic handling for signature questions on legacy messages without [[SPOTLIGHT]] tags
+  if (userAskedSignatures) {
+    for (const m of replyText.matchAll(/\b([A-ZÀ-Ý][a-zà-ÿ]+(?:\s+[A-ZÀ-Ý][a-zà-ÿ]+){1,2})\b/g)) {
+      const name = m[1].trim();
+      if (!/^(Contratto di|Via |Corso |Scala |Piano |Interno |Milano|Roma|Bologna|Regime|Parte |Art\.|Pag\.)/i.test(name)) {
+        rankedCandidates.push(name);
+      }
+    }
+  }
+
+  // 1. Direct bold spans & quoted answers (the AI puts the actual answer in **bold**!)
+  for (const m of replyText.matchAll(/\*\*([^*]{3,70})\*\*|[«“"]([^»”"]{4,70})[»”"]/g)) {
+    const val = (m[1] ?? m[2] ?? '').trim();
+    if (!val || /\.pdf$/i.test(val) || isDocTitleNoise(val)) continue;
+    if (!/\d/.test(val) && !/\s/.test(val)) continue;
+    const expanded = expandItalianDateVariants(val);
+    const isDateLike = expanded.length > 1 || /^\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}$/.test(val);
+    if (isDateLike && !userAskedDate) continue;
+    for (const v of expanded) {
+      rankedCandidates.push(v);
+    }
+  }
+  // 1b. Non-bold Italian long dates ONLY when user asked about a date/when/expiry
+  if (userAskedDate) {
+    for (const m of replyText.matchAll(
+      /\b\d{1,2}[°º]?\s+(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)\s+\d{4}\b/gi
+    )) {
+      for (const v of expandItalianDateVariants(m[0].trim())) {
+        rankedCandidates.push(v);
+      }
+    }
+  }
+  // 2. Complete compound codes containing at least one digit (never slice across "-" or "/")
+  for (const m of replyText.matchAll(
+    /(?<![A-Za-z0-9\-\/])(?=[A-Z0-9\-\/]*\d)[A-Z0-9][A-Z0-9\-\/]{5,}[A-Z0-9](?![A-Za-z0-9\-\/])/g
+  )) {
+    const code = m[0].trim();
+    if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(code)) continue;
+    rankedCandidates.push(code);
+  }
+  // 3. Euro amounts (e.g. "€ 1.150,00", "148,45 €")
+  for (const m of replyText.matchAll(/€\s*[\d.,]+|[\d.,]+\s*€/g)) {
+    rankedCandidates.push(m[0].trim());
+  }
+  // 4. Italian dates ONLY when user asked about a date/when/expiry
+  if (userAskedDate) {
+    for (const m of replyText.matchAll(/\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/g)) {
+      rankedCandidates.push(m[0].trim());
+    }
+  }
+
+  const seen = new Set<string>();
+  const matched: string[] = [];
+  for (const cand of rankedCandidates) {
+    const norm = normalize(cand);
+    if (norm.length < 3 || seen.has(norm) || isDocTitleNoise(cand)) continue;
+    if (hasWholeMatch(normalizedDoc, norm)) {
+      seen.add(norm);
+      matched.push(cand);
+      if (matched.length >= 5) break;
+    }
+  }
+
+  // Locate exact [PAGINA N] enclosing the highest-priority matched value.
+  // Respect an explicit preferredPage / "(Pag. N)" hint when that page actually contains the quote;
+  // for signature queries, prefer the last matching page (signatures sit at the end, not the header).
+  let bestPage: number | undefined;
+  if (matched.length > 0) {
+    const firstNorm = normalize(matched[0]);
+    const replyPageMatch = replyText.match(/(?:pag(?:ina|\.)\s*)(\d{1,3})/i);
+    const hintPage =
+      preferredPage ?? (replyPageMatch ? parseInt(replyPageMatch[1], 10) : undefined);
+    const chunks = docText.split(/\[PAGINA\s+(\d{1,3})\]/i);
+    const matchingPages: number[] = [];
+    for (let i = 1; i < chunks.length; i += 2) {
+      const pNum = parseInt(chunks[i], 10);
+      const body = normalize(chunks[i + 1] ?? '');
+      if (hasWholeMatch(body, firstNorm)) {
+        matchingPages.push(pNum);
+      }
+    }
+    if (hintPage && matchingPages.includes(hintPage)) {
+      bestPage = hintPage;
+    } else if (userAskedSignatures && matchingPages.length > 0) {
+      bestPage = matchingPages[matchingPages.length - 1];
+    } else if (matchingPages.length > 0) {
+      bestPage = matchingPages[0];
+    }
+  }
+
+  return { quotes: matched, bestPage };
+}
+
+/**
+ * Parses and strips hidden `[[SPOTLIGHT:docId=...|page=N|terms=a;b]]` directives
+ * emitted by the AI so temporary PDF highlights match the exact semantic answer.
+ */
+function parseSpotlightTags(
+  rawReply: string,
+  candidateDocs: DocumentItem[]
+): { cleanText: string; tagCitations: DocumentCitation[]; hadTag: boolean } {
+  const tagRe = /\[\[SPOTLIGHT:([^\]]+)\]\]/gi;
+  const tagCitations: DocumentCitation[] = [];
+  let hadTag = false;
+
+  const normalize = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[’‘`]/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  for (const match of rawReply.matchAll(tagRe)) {
+    hadTag = true;
+    const payload = match[1] ?? '';
+    const fields = new Map<string, string>();
+    for (const part of payload.split('|')) {
+      const eqIdx = part.indexOf('=');
+      if (eqIdx === -1) continue;
+      fields.set(part.slice(0, eqIdx).trim().toLowerCase(), part.slice(eqIdx + 1).trim());
+    }
+
+    const rawDocId = fields.get('docid') ?? fields.get('doc') ?? '';
+    const rawPage = fields.get('page');
+    const rawTerms = fields.get('terms') ?? '';
+
+    const doc =
+      candidateDocs.find((d) => d.id === rawDocId) ??
+      candidateDocs.find((d) => d.name.toLowerCase() === rawDocId.toLowerCase()) ??
+      (candidateDocs.length === 1 ? candidateDocs[0] : undefined);
+    if (!doc) continue;
+
+    const docText = doc.extractedText || doc.excerptBody || '';
+    const normDoc = normalize(docText);
+
+    const validatedQuotes: string[] = [];
+    const seen = new Set<string>();
+    for (const rawTerm of rawTerms.split(';')) {
+      const cleaned = rawTerm.trim();
+      if (!cleaned) continue;
+      for (const variant of expandItalianDateVariants(cleaned)) {
+        const normV = normalize(variant);
+        if (normV.length < 2 || seen.has(normV)) continue;
+        if (normDoc.includes(normV)) {
+          seen.add(normV);
+          validatedQuotes.push(variant);
+          break;
+        }
+      }
+      if (validatedQuotes.length >= 6) break;
+    }
+
+    if (validatedQuotes.length === 0) continue;
+
+    let page = rawPage ? parseInt(rawPage, 10) : undefined;
+    if (!page || Number.isNaN(page)) {
+      const firstNorm = normalize(validatedQuotes[0]);
+      const chunks = docText.split(/\[PAGINA\s+(\d{1,3})\]/i);
+      for (let i = 1; i < chunks.length; i += 2) {
+        if (normalize(chunks[i + 1] ?? '').includes(firstNorm)) {
+          page = parseInt(chunks[i], 10);
+          break;
+        }
+      }
+    }
+
+    tagCitations.push({
+      docId: doc.id,
+      docName: doc.name,
+      ...(page ? { page } : {}),
+      quotes: validatedQuotes,
+    });
+  }
+
+  const cleanText = rawReply.replace(tagRe, '').replace(/\n{3,}/g, '\n\n').trim();
+  return { cleanText, tagCitations, hadTag };
+}
+
 function deriveCitationsFromReply(
   replyText: string,
-  candidateDocs: DocumentItem[]
+  candidateDocs: DocumentItem[],
+  userQuestion?: string
 ): DocumentCitation[] {
   const lowerReply = replyText.toLowerCase();
   const matched: DocumentCitation[] = [];
@@ -111,18 +392,17 @@ function deriveCitationsFromReply(
       candidateDocs.length === 1;
     if (!mentionsDoc) continue;
 
-    // Extract page reference from reply or first [PAGINA N] marker inside extractedText
-    const pageMatchInReply = replyText.match(/(?:pag(?:ina|\.)\s*)(\d{1,3})/i);
-    const firstPageInDoc = (doc.extractedText || '').match(/\[PAGINA\s+(\d{1,3})\]/i);
-    const page = pageMatchInReply
-      ? parseInt(pageMatchInReply[1], 10)
-      : firstPageInDoc
-        ? parseInt(firstPageInDoc[1], 10)
-        : undefined;
-
-    // Extract closest section header around that page if present
-    let section: string | undefined;
     const text = doc.extractedText || '';
+    const { quotes, bestPage } = extractSpotlightQuotes(replyText, text, doc.name, userQuestion);
+
+    // Avoid cluttering chat with citation buttons when no concrete document value/snippet was matched
+    if (quotes.length === 0) continue;
+
+    const pageMatchInReply = replyText.match(/(?:pag(?:ina|\.)\s*)(\d{1,3})/i);
+    const page =
+      bestPage ?? (pageMatchInReply ? parseInt(pageMatchInReply[1], 10) : undefined);
+
+    let section: string | undefined;
     if (text) {
       const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
       const artLine = lines.find(
@@ -143,6 +423,7 @@ function deriveCitationsFromReply(
       docName: doc.name,
       ...(page ? { page } : {}),
       ...(section ? { section } : {}),
+      quotes,
     });
   }
 
@@ -225,6 +506,12 @@ STILE, LINGUA E CITAZIONI OBBLIGATORIE:
 - **CITAZIONI OBBLIGATORIE:** ogni volta che riporti un dato preso da un documento, cita sempre subito **nome del documento**, **numero di pagina** (dai marcatori \`[PAGINA N]\`, es. \`Pag. 1\`) e **sezione** (se presente). Non cambiare il numero di pagina tra una risposta e l'altra.
 - **LETTURA TABELLE:** il contenuto estratto può contenere tabelle Markdown (\`| colonna | valore |\`): leggile con massima attenzione riga per riga prima di dichiarare assente un importo o una scadenza.
 - **FILE ILLEGGIBILE:** se un documento risulta \`[NON LEGGIBILE / INCOMPLETO]\`, non sostituirlo mai con un altro file dell'Archivio e non inventare dati: avvisa chiaramente l'utente del problema e di come rimediare.
+- **TAG DI EVIDENZIAZIONE PDF (\`[[SPOTLIGHT:...]]\`):** SOLO quando l'utente chiede un dato, un codice, una clausola, un importo, una data o punti specifici (come firme/riferimenti) dentro un documento PDF, aggiungi in fondo alla tua risposta su una riga separata il tag nascosto esattamente in questo formato:
+  \`[[SPOTLIGHT:docId=<id_documento>|page=<N>|terms=<termine1>;<termine2>]]\`
+  Regole tassative:
+  - Inserisci in \`terms\` **solo ed esclusivamente** parole/nomi/codici/valori **letteralmente presenti nel testo del documento** che rispondono **direttamente** a ciò che l'utente ha chiesto (es. se chiede le **firme**, metti i nomi dei firmatari \`Lorenzo Ferretti;Chiara Conti\`, NON la data di stipula; se chiede una scadenza, metti la data esatta nel formato del PDF come \`18/04/2034\`).
+  - **Non** aggiungere mai questo tag per saluti, spiegazioni concettuali generiche, riassunti ampi, o azioni su calendario/archivio.
+  - Non menzionare mai questo tag nel testo visibile all'utente.
 
 PERIMETRO DI COMPETENZA CONSENTITO (AMBITO ESCLUSIVO):
 Puoi rispondere, ragionare ed eseguire azioni (usando sia i documenti/eventi dell'utente sia la tua conoscenza generale) **esclusivamente** nei seguenti ambiti:
@@ -566,10 +853,14 @@ export async function runTextAgent(params: {
         ...freshStateAfter.documents,
         ...extraDocs.filter((ed) => !freshStateAfter.documents.some((d) => d.id === ed.id)),
       ].filter((d) => (!hasExplicitSources ? true : params.attachedDocIds.includes(d.id)));
-      const citations = deriveCitationsFromReply(finalText, allCandidateDocs);
+
+      const { cleanText, tagCitations, hadTag } = parseSpotlightTags(finalText, allCandidateDocs);
+      const citations = hadTag
+        ? tagCitations
+        : deriveCitationsFromReply(cleanText, allCandidateDocs, params.prompt);
 
       return {
-        text: finalText,
+        text: cleanText,
         sourceBadge: `House · ${lastModel}`,
         citations,
         executedActions,

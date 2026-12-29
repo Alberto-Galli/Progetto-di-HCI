@@ -22,6 +22,7 @@ import {
   formatTime24,
   formatTimeRange24,
   getContrastTextColor,
+  getDefaultEndTime,
   getTodayIso,
   getWeekDays,
   minutesToTime,
@@ -473,7 +474,7 @@ export const CalendarPage: React.FC = () => {
 
   const handleWeekCellClick = (dayIso: string, hour: number) => {
     const start = minutesToTime(hour * 60);
-    const end = minutesToTime(Math.min(23 * 60 + 30, (hour + 1) * 60));
+    const end = getDefaultEndTime(start);
     openEventModal('appuntamento', dayIso, {
       date: dayIso,
       startTime: start,

@@ -27,7 +27,10 @@ interface AnalyzeDocumentRequestBody {
   format?: DocumentFormat;
   mimeType?: string;
   rawText?: string;
+  preExtractedText?: string;
+  pageCount?: number;
   base64Data?: string;
+  pageImages?: Array<{ pageNumber: number; data: string; mimeType: string }>;
 }
 
 interface AnalyzeDocumentResponseBody {
@@ -45,7 +48,6 @@ interface AnalyzeDocumentResponseBody {
 }
 
 const EXTRACTION_MODEL_CHAIN = [
-  'gemini-2.5-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.8-flash',
 ] as const;
@@ -192,10 +194,33 @@ function buildStage2Prompt(
   }
 
   const hintsBlock = stage1Hints.length > 0 ? `\nINDICAZIONI PRE-ANALISI:\n- ${stage1Hints.join('\n- ')}\n` : '';
-  const textBlock =
-    isText && rawText
-      ? `\nCONTENUTO DEL FILE DI TESTO (${fileName}):\n${rawText.slice(0, 24000)}\n`
-      : `\nNome file: ${fileName}\n`;
+  if (isText && rawText) {
+    return `Sei un esperto di analisi documentale italiana (contratti, bollette, rimborsi, manutenzioni, polizze, atti).
+Il testo completo del documento è GIÀ stato estratto localmente dal browser con marcatori [PAGINA N] e tabelle Markdown.
+NON ritrascrivere il testo completo: restituisci ESCLUSIVAMENTE un JSON valido (senza markdown esterno) con questa struttura:
+{
+  "title": "titolo breve e chiaro in italiano",
+  "category": "categoria specifica in italiano",
+  "summary": "riassunto chiaro di 2-3 frasi in italiano con parti coinvolte, oggetto, importi principali e scadenze rilevanti",
+  "expiryDate": "YYYY-MM-DD oppure null se non presente",
+  "expiryLabel": "etichetta specifica in italiano oppure null",
+  "highlightedClause": "singola clausola chiave, importo totale o scadenza critica riportata fedelmente, oppure null",
+  "issues": [
+    {
+      "kind": "readability | missing_data | inconsistency | deadline | clause",
+      "severity": "info | warning | error",
+      "message": "descrizione sintetica e utile in italiano",
+      "page": 1
+    }
+  ]
+}
+Regole: lascia "issues": [] se non ci sono problemi reali; non inventare numeri o date. Nome file: ${fileName}.
+${hintsBlock}
+TESTO ESTRATTO DAL BROWSER:
+${rawText.slice(0, 28000)}`;
+  }
+
+  const textBlock = `\nNome file: ${fileName}\n`;
 
   return `Sei un esperto di analisi documentale e trascrizione fedele di documenti domestici, contratti, bollette, manutenzioni, polizze e atti italiani.
 Analizza l'intero documento allegato e rispondi ESCLUSIVAMENTE con un JSON valido (senza markdown esterno o backtick) con questa struttura esatta:
@@ -311,10 +336,27 @@ export default async function handler(
             : 'image/jpeg');
 
   const rawText = typeof body.rawText === 'string' ? body.rawText : undefined;
+  const preExtractedText =
+    typeof body.preExtractedText === 'string' && body.preExtractedText.trim()
+      ? body.preExtractedText.trim()
+      : format === 'TXT' && rawText && rawText.trim()
+        ? rawText.trim()
+        : undefined;
+  const localPageCount =
+    typeof body.pageCount === 'number' && Number.isFinite(body.pageCount) && body.pageCount > 0
+      ? Math.round(body.pageCount)
+      : undefined;
   const base64Data = typeof body.base64Data === 'string' ? body.base64Data.trim() : undefined;
+  const pageImages = Array.isArray(body.pageImages)
+    ? body.pageImages.filter(
+        (img): img is { pageNumber: number; data: string; mimeType: string } =>
+          Boolean(img && typeof img.data === 'string' && img.data.trim())
+      )
+    : [];
 
-  const isText = format === 'TXT' && typeof rawText === 'string' && rawText.trim().length > 0;
-  if (!isText && !base64Data) {
+  const hasLocalText = Boolean(preExtractedText && preExtractedText.length > 0);
+  const isText = hasLocalText;
+  if (!hasLocalText && !base64Data && pageImages.length === 0) {
     res.status(400).json({ error: 'Nessun contenuto del documento fornito.' });
     return;
   }
@@ -335,10 +377,22 @@ export default async function handler(
 
   try {
     const decisionInput: Array<Decisions.DecisionInputContent> = [];
-    if (isText && rawText) {
+    if (hasLocalText && preExtractedText) {
       decisionInput.push({
         type: 'text',
-        text: `Nome file: ${fileName}\n\n${rawText.slice(0, 12000)}`,
+        text: `Nome file: ${fileName}\nPagine: ${localPageCount ?? 1}\n\n${preExtractedText.slice(0, 12000)}`,
+      });
+    } else if (pageImages.length > 0) {
+      for (const pg of pageImages.slice(0, 3)) {
+        decisionInput.push({
+          type: 'image',
+          data: pg.data,
+          mime_type: pg.mimeType || 'image/jpeg',
+        });
+      }
+      decisionInput.push({
+        type: 'text',
+        text: `Nome file: ${fileName}`,
       });
     } else if (base64Data && format === 'PDF') {
       decisionInput.push({
@@ -504,12 +558,20 @@ export default async function handler(
 
   // --- Stage 2: Multimodal full extraction + Markdown tables + page markers ---
   try {
-    const prompt = buildStage2Prompt(fileName, scanReport, isText, rawText);
+    const prompt = buildStage2Prompt(fileName, scanReport, isText, preExtractedText ?? rawText);
     const parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> = [
       { text: prompt },
     ];
-    if (!isText && base64Data) {
-      parts.push({ inlineData: { data: base64Data, mimeType } });
+    if (!isText) {
+      if (pageImages.length > 0) {
+        for (const pg of pageImages) {
+          parts.push({
+            inlineData: { data: pg.data, mimeType: pg.mimeType || 'image/jpeg' },
+          });
+        }
+      } else if (base64Data) {
+        parts.push({ inlineData: { data: base64Data, mimeType } });
+      }
     }
 
     let rawModelText = '';
@@ -563,17 +625,19 @@ export default async function handler(
     const highlightedClause =
       rawClause && rawClause.toLowerCase() !== 'null' ? rawClause : undefined;
 
-    let extractedText = typeof parsed.extractedText === 'string' ? parsed.extractedText.trim() : '';
-    if (isText && rawText && !extractedText) {
-      extractedText = rawText.trim();
-    }
+    let extractedText = hasLocalText
+      ? preExtractedText!
+      : typeof parsed.extractedText === 'string'
+        ? parsed.extractedText.trim()
+        : '';
 
     const parsedPageCount =
-      typeof parsed.pageCount === 'number' && Number.isFinite(parsed.pageCount)
+      localPageCount ??
+      (typeof parsed.pageCount === 'number' && Number.isFinite(parsed.pageCount)
         ? Math.max(0, Math.round(parsed.pageCount))
         : extractedText
           ? 1
-          : 0;
+          : 0);
 
     const stage2Issues = normalizeIssues(parsed.issues);
     const mergedIssues = mergeIssues(stage1Issues, stage2Issues);

@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
-  BookOpen,
+  Bookmark,
   Check,
   FileWarning,
   Highlighter,
   Loader2,
+  LocateFixed,
   MousePointer,
   Pencil,
   StickyNote,
@@ -113,6 +115,593 @@ function formatNoteTime(iso: string): string {
   }).format(dt);
 }
 
+/**
+ * Merges adjacent or overlapping rects on the same visual line into smooth continuous
+ * highlighter bands while keeping wide gaps (table columns, 2-column headers) separate.
+ */
+function mergeHighlightRects(rects: PdfHighlightRect[]): PdfHighlightRect[] {
+  if (rects.length <= 1) return rects;
+
+  const sorted = [...rects]
+    .filter((r) => r.w > 0.15 && r.h > 0.15)
+    .sort((a, b) => {
+      const aMidY = a.y + a.h / 2;
+      const bMidY = b.y + b.h / 2;
+      const avgH = Math.max(0.6, (a.h + b.h) / 2);
+      if (Math.abs(aMidY - bMidY) > avgH * 0.55) {
+        return aMidY - bMidY;
+      }
+      return a.x - b.x;
+    });
+
+  const merged: PdfHighlightRect[] = [];
+  for (const r of sorted) {
+    const prev = merged[merged.length - 1];
+    if (!prev) {
+      merged.push({ ...r });
+      continue;
+    }
+
+    const prevMidY = prev.y + prev.h / 2;
+    const currMidY = r.y + r.h / 2;
+    const minH = Math.min(prev.h, r.h);
+    const sameLine = Math.abs(prevMidY - currMidY) <= Math.max(0.45, minH * 0.65);
+    const prevRight = prev.x + prev.w;
+    const horizGap = r.x - prevRight;
+
+    // Merge if same visual line and touching / within a normal word-space gap (<= 1.4% page width)
+    if (sameLine && horizGap <= 1.4) {
+      const left = Math.min(prev.x, r.x);
+      const top = Math.min(prev.y, r.y);
+      const right = Math.max(prevRight, r.x + r.w);
+      const bottom = Math.max(prev.y + prev.h, r.y + r.h);
+      prev.x = left;
+      prev.y = top;
+      prev.w = right - left;
+      prev.h = bottom - top;
+    } else {
+      merged.push({ ...r });
+    }
+  }
+
+  return merged;
+}
+
+function getCharOffsetRangeInTextNode(
+  textNode: Text,
+  minX: number,
+  maxX: number
+): { start: number; end: number; rect: DOMRect; text: string } | null {
+  const value = textNode.nodeValue ?? '';
+  if (!value.length) return null;
+
+  const range = document.createRange();
+  let start = -1;
+  let end = -1;
+  let minLeft = Infinity;
+  let maxRight = -Infinity;
+  let minTop = Infinity;
+  let maxBottom = -Infinity;
+
+  for (let i = 0; i < value.length; i++) {
+    range.setStart(textNode, i);
+    range.setEnd(textNode, i + 1);
+    const rect = range.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+
+    // Match character if its horizontal box overlaps the drag span (with tiny generous edge)
+    const charMidX = rect.left + rect.width / 2;
+    if (rect.right >= minX && rect.left <= maxX && charMidX >= minX - rect.width * 0.35 && charMidX <= maxX + rect.width * 0.35) {
+      if (start === -1) start = i;
+      end = i + 1;
+      minLeft = Math.min(minLeft, rect.left);
+      maxRight = Math.max(maxRight, rect.right);
+      minTop = Math.min(minTop, rect.top);
+      maxBottom = Math.max(maxBottom, rect.bottom);
+    }
+  }
+
+  range.detach?.();
+  if (start === -1 || end <= start || !Number.isFinite(minLeft)) return null;
+
+  const sliceText = value.slice(start, end);
+  if (!sliceText.trim()) return null;
+
+  return {
+    start,
+    end,
+    rect: new DOMRect(minLeft, minTop, maxRight - minLeft, maxBottom - minTop),
+    text: sliceText,
+  };
+}
+
+/**
+ * Pure geometric highlighter engine over PDF.js TextLayer spans.
+ * Unlike native DOM selection, dragging past the end of a line or slightly off-line
+ * NEVER jumps into unrelated columns, headers, or subsequent paragraphs.
+ */
+function computeSnappedTextHighlight(
+  textLayerEl: HTMLElement | null,
+  pageRect: DOMRect,
+  startClient: { x: number; y: number },
+  endClient: { x: number; y: number }
+): { rects: PdfHighlightRect[]; text: string } | null {
+  if (!textLayerEl || pageRect.width <= 0 || pageRect.height <= 0) return null;
+
+  const spanInfos: Array<{
+    node: Text;
+    rect: DOMRect;
+    midY: number;
+    text: string;
+  }> = [];
+
+  const spans = textLayerEl.querySelectorAll('span');
+  for (const span of spans) {
+    if (span.getAttribute('role') === 'img') continue;
+    const first = span.firstChild;
+    if (!first || first.nodeType !== Node.TEXT_NODE) continue;
+    const txt = first.nodeValue ?? '';
+    if (!txt.trim()) continue;
+    const r = span.getBoundingClientRect();
+    if (r.width <= 1 || r.height < 4 || r.height > pageRect.height * 0.12) continue;
+    spanInfos.push({ node: first as Text, rect: r, midY: r.top + r.height / 2, text: txt });
+  }
+
+  if (spanInfos.length === 0) return null;
+
+  // Group spans into visual horizontal lines by Y center
+  const lines: Array<{ midY: number; height: number; top: number; bottom: number; spans: typeof spanInfos }> = [];
+  for (const info of spanInfos) {
+    let matched: (typeof lines)[number] | null = null;
+    let bestDist = Infinity;
+    for (const line of lines) {
+      const tol = Math.max(4, Math.min(line.height, info.rect.height) * 0.55);
+      const dist = Math.abs(line.midY - info.midY);
+      if (dist <= tol && dist < bestDist) {
+        bestDist = dist;
+        matched = line;
+      }
+    }
+    if (matched) {
+      matched.spans.push(info);
+      matched.top = Math.min(matched.top, info.rect.top);
+      matched.bottom = Math.max(matched.bottom, info.rect.bottom);
+      matched.height = matched.bottom - matched.top;
+      matched.midY = (matched.top + matched.bottom) / 2;
+    } else {
+      lines.push({
+        midY: info.midY,
+        height: info.rect.height,
+        top: info.rect.top,
+        bottom: info.rect.bottom,
+        spans: [info],
+      });
+    }
+  }
+
+  lines.sort((a, b) => a.midY - b.midY);
+  for (const line of lines) {
+    line.spans.sort((a, b) => a.rect.left - b.rect.left);
+  }
+
+  // Find anchor line closest to drag start Y
+  let startLineIdx = -1;
+  let bestStartLineDist = Infinity;
+  lines.forEach((line, idx) => {
+    const dist =
+      startClient.y >= line.top - 4 && startClient.y <= line.bottom + 4
+        ? 0
+        : Math.abs(line.midY - startClient.y);
+    if (dist < bestStartLineDist) {
+      bestStartLineDist = dist;
+      startLineIdx = idx;
+    }
+  });
+
+  if (startLineIdx === -1) return null;
+  const startLine = lines[startLineIdx];
+  const maxVerticalSnap = Math.max(22, startLine.height * 2.2);
+  if (bestStartLineDist > maxVerticalSnap) {
+    // User started dragging in empty margin or image area far from any text line
+    return null;
+  }
+
+  const verticalDelta = Math.abs(endClient.y - startClient.y);
+  const isSingleLine = verticalDelta <= Math.max(12, startLine.height * 1.15);
+
+  const rawRects: PdfHighlightRect[] = [];
+  const textParts: string[] = [];
+
+  const pushDomRect = (r: DOMRect) => {
+    const padY = Math.max(1, r.height * 0.1);
+    const padX = 1.5;
+    rawRects.push({
+      x: clampPercent(((r.left - padX - pageRect.left) / pageRect.width) * 100, 0, 100),
+      y: clampPercent(((r.top - padY - pageRect.top) / pageRect.height) * 100, 0, 100),
+      w: clampPercent(((r.width + padX * 2) / pageRect.width) * 100, 0.25, 100),
+      h: clampPercent(((r.height + padY * 2) / pageRect.height) * 100, 0.4, 100),
+    });
+  };
+
+  if (isSingleLine) {
+    const minX = Math.min(startClient.x, endClient.x);
+    const maxX = Math.max(startClient.x, endClient.x);
+    if (maxX - minX < 3) return null;
+
+    // Detect column clusters on this line (gap > 28px = distinct column) so dragging past one column
+    // stops cleanly at that column's last letter and does NOT spill into a neighbor column!
+    const clusters: Array<(typeof spanInfos)> = [];
+    for (const sp of startLine.spans) {
+      const prevCluster = clusters[clusters.length - 1];
+      if (!prevCluster) {
+        clusters.push([sp]);
+        continue;
+      }
+      const prevRight = prevCluster[prevCluster.length - 1].rect.right;
+      if (sp.rect.left - prevRight > Math.max(26, startLine.height * 2.4)) {
+        clusters.push([sp]);
+      } else {
+        prevCluster.push(sp);
+      }
+    }
+
+    // Lock to the column cluster where the drag STARTED (or nearest to startClient.x)
+    let activeCluster = clusters[0];
+    let bestClusterDist = Infinity;
+    for (const cluster of clusters) {
+      const cLeft = cluster[0].rect.left;
+      const cRight = cluster[cluster.length - 1].rect.right;
+      const dist =
+        startClient.x >= cLeft - 10 && startClient.x <= cRight + 10
+          ? 0
+          : Math.min(Math.abs(startClient.x - cLeft), Math.abs(startClient.x - cRight));
+      if (dist < bestClusterDist) {
+        bestClusterDist = dist;
+        activeCluster = cluster;
+      }
+    }
+
+    for (const sp of activeCluster) {
+      if (sp.rect.right < minX || sp.rect.left > maxX) continue;
+      if (sp.rect.left >= minX - 2 && sp.rect.right <= maxX + 2) {
+        pushDomRect(sp.rect);
+        textParts.push(sp.text.trim());
+      } else {
+        const sliced = getCharOffsetRangeInTextNode(sp.node, minX, maxX);
+        if (sliced) {
+          pushDomRect(sliced.rect);
+          textParts.push(sliced.text.trim());
+        }
+      }
+    }
+  } else {
+    // Multi-line geometric band selection between start and end
+    const goingDown = endClient.y >= startClient.y;
+    const topPt = goingDown ? startClient : endClient;
+    const botPt = goingDown ? endClient : startClient;
+
+    // Identify target line range
+    let topIdx = startLineIdx;
+    let botIdx = startLineIdx;
+    lines.forEach((line, idx) => {
+      if (line.bottom >= topPt.y - 2 && line.top <= botPt.y + 2) {
+        if (topIdx === startLineIdx && line.midY < lines[topIdx].midY) topIdx = idx;
+        if (idx < topIdx) topIdx = idx;
+        if (idx > botIdx) botIdx = idx;
+      }
+    });
+
+    const minXBound = Math.min(topPt.x, botPt.x);
+    const maxXBound = Math.max(topPt.x, botPt.x);
+    const lineH = startLine.height;
+
+    // Bound multi-line sweep horizontally if user clearly stayed within a single narrow column
+    const restrictColumn =
+      maxXBound - minXBound < pageRect.width * 0.48 &&
+      lines.slice(topIdx, botIdx + 1).some((l) =>
+        l.spans.some((sp, idx, arr) => idx > 0 && sp.rect.left - arr[idx - 1].rect.right > lineH * 2.5)
+      );
+
+    for (let idx = topIdx; idx <= botIdx; idx++) {
+      const line = lines[idx];
+      const lineLeft = idx === topIdx ? topPt.x : restrictColumn ? minXBound - 24 : -Infinity;
+      const lineRight = idx === botIdx ? botPt.x : restrictColumn ? maxXBound + 24 : Infinity;
+      const lineChunks: string[] = [];
+
+      for (const sp of line.spans) {
+        if (sp.rect.right < lineLeft || sp.rect.left > lineRight) continue;
+        if (sp.rect.left >= lineLeft - 2 && sp.rect.right <= lineRight + 2) {
+          pushDomRect(sp.rect);
+          lineChunks.push(sp.text.trim());
+        } else {
+          const sliced = getCharOffsetRangeInTextNode(sp.node, lineLeft, lineRight);
+          if (sliced) {
+            pushDomRect(sliced.rect);
+            lineChunks.push(sliced.text.trim());
+          }
+        }
+      }
+
+      if (lineChunks.length > 0) {
+        textParts.push(lineChunks.join(' '));
+      }
+    }
+  }
+
+  if (rawRects.length === 0) return null;
+
+  return {
+    rects: mergeHighlightRects(rawRects),
+    text: textParts.join(' ').replace(/\s+/g, ' ').trim().slice(0, 320),
+  };
+}
+
+export interface PdfSpotlightTarget {
+  page?: number;
+  quotes: string[];
+  nonce: number;
+}
+
+function normalizeForSpotlight(str: string): string {
+  return str
+    .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/\s+/g, ' ');
+}
+
+/**
+ * Finds exact character-level bounding boxes in a rendered PDF.js TextLayer
+ * matching any temporary spotlight quote/value (never persisted to annotations).
+ */
+function findSpotlightRectsInTextLayer(
+  textLayerEl: HTMLElement | null,
+  pageRect: DOMRect,
+  quotes: string[]
+): PdfHighlightRect[] {
+  if (!textLayerEl || quotes.length === 0 || pageRect.width <= 0 || pageRect.height <= 0) {
+    return [];
+  }
+
+  const normalizedQuotes = quotes
+    .map((q) => normalizeForSpotlight(q).trim())
+    .filter((q) => q.length >= 2);
+  if (normalizedQuotes.length === 0) return [];
+
+  const spans = Array.from(textLayerEl.querySelectorAll('span')).filter((s) => {
+    if (s.getAttribute('role') === 'img') return false;
+    const node = s.firstChild;
+    return Boolean(node && node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? '').trim());
+  });
+
+  if (spans.length === 0) return [];
+
+  // Build concatenated text map across spans so phrases spanning adjacent PDF.js spans still match
+  let fullNorm = '';
+  const segments: Array<{ node: Text; raw: string; normStart: number; normEnd: number }> = [];
+  for (let i = 0; i < spans.length; i++) {
+    const node = spans[i].firstChild as Text;
+    const raw = node.nodeValue ?? '';
+    const norm = normalizeForSpotlight(raw);
+    const start = fullNorm.length;
+    fullNorm += norm;
+    segments.push({ node, raw, normStart: start, normEnd: start + norm.length });
+    if (i < spans.length - 1) fullNorm += ' ';
+  }
+
+  const rawRects: PdfHighlightRect[] = [];
+  const pushRangeRects = (matchStart: number, matchEnd: number) => {
+    for (const seg of segments) {
+      if (seg.normEnd <= matchStart || seg.normStart >= matchEnd) continue;
+      const localStart = Math.max(0, Math.min(seg.raw.length, matchStart - seg.normStart));
+      const localEnd = Math.max(localStart, Math.min(seg.raw.length, matchEnd - seg.normStart));
+      if (localEnd <= localStart) continue;
+      try {
+        const range = document.createRange();
+        range.setStart(seg.node, localStart);
+        range.setEnd(seg.node, localEnd);
+        for (const cr of Array.from(range.getClientRects())) {
+          if (cr.width <= 1.5 || cr.height <= 2 || cr.height > pageRect.height * 0.14) continue;
+          const padY = Math.max(1.5, cr.height * 0.18);
+          const padX = 2.5;
+          rawRects.push({
+            x: clampPercent(((cr.left - padX - pageRect.left) / pageRect.width) * 100, 0, 100),
+            y: clampPercent(((cr.top - padY - pageRect.top) / pageRect.height) * 100, 0, 100),
+            w: clampPercent(((cr.width + padX * 2) / pageRect.width) * 100, 0.35, 100),
+            h: clampPercent(((cr.height + padY * 2) / pageRect.height) * 100, 0.5, 100),
+          });
+        }
+        range.detach?.();
+      } catch {
+        // Ignore invalid range edges
+      }
+    }
+  };
+
+  for (const q of normalizedQuotes) {
+    const isCodeLike = /[\d\-\/]/.test(q) && !/\s/.test(q);
+    const boundaryChar = isCodeLike ? /[a-zà-ÿ0-9\-\/]/i : /[a-zà-ÿ0-9]/i;
+    const needsLeft = boundaryChar.test(q[0] ?? '');
+    const needsRight = boundaryChar.test(q[q.length - 1] ?? '');
+    let from = 0;
+    let hits = 0;
+    while (from <= fullNorm.length - q.length && hits < 8) {
+      const idx = fullNorm.indexOf(q, from);
+      if (idx === -1) break;
+      const leftOk = !needsLeft || idx === 0 || !boundaryChar.test(fullNorm[idx - 1]);
+      const rightIdx = idx + q.length;
+      const rightOk =
+        !needsRight || rightIdx >= fullNorm.length || !boundaryChar.test(fullNorm[rightIdx]);
+      if (leftOk && rightOk) {
+        pushRangeRects(idx, rightIdx);
+        hits++;
+      }
+      from = idx + 1;
+    }
+  }
+
+  const merged = mergeHighlightRects(rawRects);
+  if (merged.length === 0) return merged;
+
+  // Coherence rule 1: if a spotlight hits part of a section heading line (e.g. "Canone di locazione"
+  // inside "Art. 3 — Canone di locazione e spese condominiali"), expand that band to cover the WHOLE title!
+  // Coherence rule 2: if a spotlight hits a value cell in a table row (e.g. "IT001E12345678"),
+  // also highlight its row label column ("Codice POD fornitura elettrica") for immediate context!
+  const lineGroups: Array<{
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+    height: number;
+    text: string;
+    items: Array<{ left: number; right: number; top: number; bottom: number; text: string }>;
+  }> = [];
+  for (const s of spans) {
+    const r = s.getBoundingClientRect();
+    if (r.width <= 1 || r.height < 4 || r.height > pageRect.height * 0.12) continue;
+    const midY = r.top + r.height / 2;
+    let group = lineGroups.find(
+      (g) => Math.abs((g.top + g.bottom) / 2 - midY) <= Math.max(4, Math.min(g.height, r.height) * 0.55)
+    );
+    const txt = (s.firstChild?.nodeValue ?? '').trim();
+    const item = { left: r.left, right: r.right, top: r.top, bottom: r.bottom, text: txt };
+    if (group) {
+      group.left = Math.min(group.left, r.left);
+      group.right = Math.max(group.right, r.right);
+      group.top = Math.min(group.top, r.top);
+      group.bottom = Math.max(group.bottom, r.bottom);
+      group.height = group.bottom - group.top;
+      group.text = `${group.text} ${txt}`.trim();
+      group.items.push(item);
+    } else {
+      lineGroups.push({
+        top: r.top,
+        bottom: r.bottom,
+        left: r.left,
+        right: r.right,
+        height: r.height,
+        text: txt,
+        items: [item],
+      });
+    }
+  }
+
+  for (const g of lineGroups) {
+    g.items.sort((a, b) => a.left - b.left);
+  }
+
+  // Median line height on the page helps recognize larger section headings
+  const sortedHeights = lineGroups.map((g) => g.height).sort((a, b) => a - b);
+  const medianH = sortedHeights[Math.floor(sortedHeights.length / 2)] ?? 10;
+
+  const isSectionHeadingLine = (g: (typeof lineGroups)[number]) => {
+    const trimmed = g.text.replace(/\s+/g, ' ').trim();
+    if (!trimmed || trimmed.length > 90) return false;
+    // Never treat table rows (with wide multi-column text/amounts) as section headings
+    if (/€|\d{1,2}\/\d{1,2}\/\d{4}/.test(trimmed)) return false;
+    // Never treat two-column rows (e.g. side-by-side signature boxes) as a single heading
+    const colGap = Math.max(28, g.height * 2.2);
+    for (let i = 1; i < g.items.length; i++) {
+      if (g.items[i].left - g.items[i - 1].right > colGap) return false;
+    }
+    if (/^art\.\s*\d+\s*[—–\-:]/i.test(trimmed)) return true;
+    if (g.height >= medianH * 1.18 && trimmed.length <= 75) return true;
+    return false;
+  };
+
+  const toRectPct = (left: number, top: number, right: number, bottom: number): PdfHighlightRect => {
+    const h = bottom - top;
+    const padY = Math.max(1.5, h * 0.18);
+    const padX = 2.5;
+    return {
+      x: clampPercent(((left - padX - pageRect.left) / pageRect.width) * 100, 0, 100),
+      y: clampPercent(((top - padY - pageRect.top) / pageRect.height) * 100, 0, 100),
+      w: clampPercent(((right - left + padX * 2) / pageRect.width) * 100, 0.35, 100),
+      h: clampPercent(((h + padY * 2) / pageRect.height) * 100, 0.5, 100),
+    };
+  };
+
+  const expanded: PdfHighlightRect[] = [];
+  const addedLabelLines = new Set<(typeof lineGroups)[number]>();
+
+  for (const mr of merged) {
+    const mrLeftPx = pageRect.left + (mr.x / 100) * pageRect.width;
+    const mrTopPx = pageRect.top + (mr.y / 100) * pageRect.height;
+    const mrBotPx = mrTopPx + (mr.h / 100) * pageRect.height;
+    const mrMidY = (mrTopPx + mrBotPx) / 2;
+
+    const line = lineGroups.find((g) => mrMidY >= g.top - 2 && mrMidY <= g.bottom + 2);
+    if (line && isSectionHeadingLine(line)) {
+      expanded.push(toRectPct(line.left, line.top, line.right, line.bottom));
+      continue;
+    }
+
+    expanded.push(mr);
+
+    // Check if this line is a multi-column table row where the spotlight hit a value column
+    if (line && line.items.length >= 2 && !addedLabelLines.has(line)) {
+      const colGapThreshold = Math.max(24, line.height * 2.2);
+      const clusters: Array<{ left: number; right: number; top: number; bottom: number; text: string }> = [];
+      for (const it of line.items) {
+        const prev = clusters[clusters.length - 1];
+        if (!prev || it.left - prev.right > colGapThreshold) {
+          clusters.push({ left: it.left, right: it.right, top: it.top, bottom: it.bottom, text: it.text });
+        } else {
+          prev.right = Math.max(prev.right, it.right);
+          prev.top = Math.min(prev.top, it.top);
+          prev.bottom = Math.max(prev.bottom, it.bottom);
+          prev.text = `${prev.text} ${it.text}`.trim();
+        }
+      }
+
+      if (clusters.length >= 2) {
+        const labelCluster = clusters[0];
+        const hitOutsideLabel = mrLeftPx > labelCluster.right + colGapThreshold * 0.4;
+        const labelText = labelCluster.text.replace(/\s+/g, ' ').trim();
+        // A genuine table row label is plain descriptive text — never a key:value field
+        // ("IBAN: IT60...", "CF: ...", "Residente in: ..."), contact info, amount, date, or address
+        // from an adjacent side-by-side card column.
+        const looksLikeRowLabel =
+          labelText.length >= 3 &&
+          labelText.length <= 64 &&
+          /[a-zà-ÿ]{3}/i.test(labelText) &&
+          !/[:@€·]|(?:\+\d)|(?:\d{1,2}\/\d{1,2}\/\d{2,4})|(?:\d{4,})/.test(labelText) &&
+          !/^(dott\.?|sig\.?(?:ra)?|via|corso|viale|piazza|nata\s+a|nato\s+a|residente)\b/i.test(
+            labelText
+          );
+        // Also skip if the hit cluster already carries its own inline "Key: value" label
+        // (e.g. "Email: ... · Tel: +39 348 512 9044" or "Data stipula: 02/12/2026").
+        const targetCluster = clusters
+          .slice(1)
+          .find((c) => mrLeftPx >= c.left - 4 && mrLeftPx <= c.right + 4);
+        const targetHasOwnInlineLabel = Boolean(
+          targetCluster && /[a-zà-ÿ]{2,}\s*:/i.test(targetCluster.text)
+        );
+        // Skip row-label expansion when the left column already contains its own spotlight match
+        // (e.g. side-by-side signature boxes "Lorenzo Ferretti" / "Chiara Conti").
+        const labelAlreadyMatched = merged.some((other) => {
+          const oLeft = pageRect.left + (other.x / 100) * pageRect.width;
+          const oRight = oLeft + (other.w / 100) * pageRect.width;
+          const oMidY = pageRect.top + ((other.y + other.h / 2) / 100) * pageRect.height;
+          return (
+            oMidY >= labelCluster.top - 2 &&
+            oMidY <= labelCluster.bottom + 2 &&
+            oLeft < labelCluster.right &&
+            oRight > labelCluster.left
+          );
+        });
+        if (hitOutsideLabel && looksLikeRowLabel && !targetHasOwnInlineLabel && !labelAlreadyMatched) {
+          addedLabelLines.add(line);
+          expanded.push(
+            toRectPct(labelCluster.left, labelCluster.top, labelCluster.right, labelCluster.bottom)
+          );
+        }
+      }
+    }
+  }
+
+  return mergeHighlightRects(expanded);
+}
+
 interface PdfPageCanvasProps {
   pdfDoc: pdfjsLib.PDFDocumentProxy;
   pageNumber: number;
@@ -124,10 +713,16 @@ interface PdfPageCanvasProps {
   openNoteId: string | null;
   editingNoteId: string | null;
   selectedHighlightId: string | null;
+  spotlight?: PdfSpotlightTarget | null;
+  onSpotlightRects?: (page: number, rects: PdfHighlightRect[]) => void;
   onSelectNote: (noteId: string | null) => void;
   onStartEditNote: (noteId: string | null) => void;
   onSelectHighlight: (highlightId: string | null) => void;
-  onCreateDragHighlight: (page: number, rect: PdfHighlightRect) => void;
+  onCreateTextHighlight: (
+    page: number,
+    rects: PdfHighlightRect[],
+    selectedText?: string
+  ) => void;
   onCreateStickyNote: (page: number, xPct: number, yPct: number) => void;
   onUpdateStickyNote: (
     noteId: string,
@@ -149,10 +744,12 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   openNoteId,
   editingNoteId,
   selectedHighlightId,
+  spotlight,
+  onSpotlightRects,
   onSelectNote,
   onStartEditNote,
   onSelectHighlight,
-  onCreateDragHighlight,
+  onCreateTextHighlight,
   onCreateStickyNote,
   onUpdateStickyNote,
   onDeleteStickyNote,
@@ -166,8 +763,11 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     width: 612 * scale,
     height: 792 * scale,
   });
-  const [dragRect, setDragRect] = useState<PdfHighlightRect | null>(null);
-  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [dragPreviewRects, setDragPreviewRects] = useState<PdfHighlightRect[]>([]);
+  const [spotlightRects, setSpotlightRects] = useState<PdfHighlightRect[]>([]);
+  const [textLayerVersion, setTextLayerVersion] = useState<number>(0);
+  const dragStartClientRef = useRef<{ x: number; y: number } | null>(null);
+  const dragPreviewDataRef = useRef<{ rects: PdfHighlightRect[]; text?: string } | null>(null);
   const [noteDraftText, setNoteDraftText] = useState<string>('');
 
   const openNote = useMemo(
@@ -235,6 +835,15 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
             viewport,
           });
           await textLayer.render();
+
+          // Official PDF.js anti-selection-jump guard for native Leggi mode selection
+          if (!textLayerEl.querySelector('.endOfContent')) {
+            const endDiv = document.createElement('div');
+            endDiv.className = 'endOfContent';
+            textLayerEl.appendChild(endDiv);
+          }
+
+          setTextLayerVersion((v) => v + 1);
         }
       } catch (err) {
         if ((err as { name?: string })?.name === 'RenderingCancelledException') return;
@@ -254,6 +863,28 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     };
   }, [pdfDoc, pageNumber, scale]);
 
+  // Recompute temporary violet spotlight overlays whenever spotlight target or zoom/text layer changes
+  useEffect(() => {
+    if (
+      !spotlight ||
+      !spotlight.quotes.length ||
+      !textLayerRef.current ||
+      !pageContainerRef.current ||
+      (spotlight.page && spotlight.page !== pageNumber)
+    ) {
+      setSpotlightRects([]);
+      onSpotlightRects?.(pageNumber, []);
+      return;
+    }
+    const found = findSpotlightRectsInTextLayer(
+      textLayerRef.current,
+      pageContainerRef.current.getBoundingClientRect(),
+      spotlight.quotes
+    );
+    setSpotlightRects(found);
+    onSpotlightRects?.(pageNumber, found);
+  }, [spotlight, textLayerVersion, pageNumber, onSpotlightRects]);
+
   const toRelativePercent = useCallback((clientX: number, clientY: number) => {
     const el = pageContainerRef.current;
     if (!el) return null;
@@ -267,12 +898,16 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
 
   const handlePagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    if (toolMode === 'read') {
+      textLayerRef.current?.classList.add('selecting');
+      return;
+    }
     if (toolMode === 'highlight') {
       e.preventDefault();
-      const pt = toRelativePercent(e.clientX, e.clientY);
-      if (!pt) return;
-      dragStartRef.current = pt;
-      setDragRect({ x: pt.x, y: pt.y, w: 0, h: 0 });
+      window.getSelection()?.removeAllRanges();
+      dragStartClientRef.current = { x: e.clientX, y: e.clientY };
+      dragPreviewDataRef.current = null;
+      setDragPreviewRects([]);
       e.currentTarget.setPointerCapture(e.pointerId);
     } else if (toolMode === 'sticky') {
       e.preventDefault();
@@ -283,41 +918,77 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
   };
 
   const handlePagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (toolMode !== 'highlight' || !dragStartRef.current) return;
-    const pt = toRelativePercent(e.clientX, e.clientY);
-    if (!pt) return;
-    const sx = dragStartRef.current.x;
-    const sy = dragStartRef.current.y;
-    setDragRect({
-      x: Math.min(sx, pt.x),
-      y: Math.min(sy, pt.y),
-      w: Math.abs(pt.x - sx),
-      h: Math.abs(pt.y - sy),
-    });
+    if (toolMode !== 'highlight' || !dragStartClientRef.current) return;
+    const pageEl = pageContainerRef.current;
+    if (!pageEl) return;
+    const pageRect = pageEl.getBoundingClientRect();
+
+    // Primary: precision geometric text-line snapping (immune to DOM-order jumps!)
+    const snapped = computeSnappedTextHighlight(
+      textLayerRef.current,
+      pageRect,
+      dragStartClientRef.current,
+      { x: e.clientX, y: e.clientY }
+    );
+
+    if (snapped && snapped.rects.length > 0) {
+      dragPreviewDataRef.current = snapped;
+      setDragPreviewRects(snapped.rects);
+      return;
+    }
+
+    // Fallback for scanned/image regions with no text layer underneath
+    const sx = clampPercent(((dragStartClientRef.current.x - pageRect.left) / pageRect.width) * 100, 0, 100);
+    const sy = clampPercent(((dragStartClientRef.current.y - pageRect.top) / pageRect.height) * 100, 0, 100);
+    const ex = clampPercent(((e.clientX - pageRect.left) / pageRect.width) * 100, 0, 100);
+    const ey = clampPercent(((e.clientY - pageRect.top) / pageRect.height) * 100, 0, 100);
+    const fallbackRect: PdfHighlightRect = {
+      x: Math.min(sx, ex),
+      y: Math.min(sy, ey),
+      w: Math.abs(ex - sx),
+      h: Math.abs(ey - sy),
+    };
+    if (fallbackRect.w >= 1.2 && fallbackRect.h >= 0.8) {
+      dragPreviewDataRef.current = { rects: [fallbackRect] };
+      setDragPreviewRects([fallbackRect]);
+    } else {
+      dragPreviewDataRef.current = null;
+      setDragPreviewRects([]);
+    }
   };
 
   const handlePagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (toolMode !== 'highlight' || !dragStartRef.current) return;
+    if (toolMode === 'read') {
+      textLayerRef.current?.classList.remove('selecting');
+      return;
+    }
+    if (toolMode !== 'highlight' || !dragStartClientRef.current) return;
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
       // Ignore if pointer capture already released
     }
-    const endPt = toRelativePercent(e.clientX, e.clientY);
-    const sx = dragStartRef.current.x;
-    const sy = dragStartRef.current.y;
-    const finalRect = endPt
-      ? {
-          x: Math.min(sx, endPt.x),
-          y: Math.min(sy, endPt.y),
-          w: Math.abs(endPt.x - sx),
-          h: Math.abs(endPt.y - sy),
-        }
-      : dragRect;
-    dragStartRef.current = null;
-    setDragRect(null);
-    if (finalRect && finalRect.w >= 1.2 && finalRect.h >= 0.8) {
-      onCreateDragHighlight(pageNumber, finalRect);
+
+    const pageEl = pageContainerRef.current;
+    let finalData = dragPreviewDataRef.current;
+    if (pageEl) {
+      const snapped = computeSnappedTextHighlight(
+        textLayerRef.current,
+        pageEl.getBoundingClientRect(),
+        dragStartClientRef.current,
+        { x: e.clientX, y: e.clientY }
+      );
+      if (snapped && snapped.rects.length > 0) {
+        finalData = snapped;
+      }
+    }
+
+    dragStartClientRef.current = null;
+    dragPreviewDataRef.current = null;
+    setDragPreviewRects([]);
+
+    if (finalData && finalData.rects.length > 0) {
+      onCreateTextHighlight(pageNumber, finalData.rects, finalData.text);
     }
   };
 
@@ -334,7 +1005,7 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
       onPointerUp={handlePagePointerUp}
       className={`relative mx-auto bg-white rounded-[8px] shadow-[0_4px_20px_rgba(0,0,0,0.09)] border border-[#dfe5e2] select-text ${
         toolMode === 'highlight'
-          ? 'cursor-crosshair select-none'
+          ? 'cursor-text select-none'
           : toolMode === 'sticky'
             ? 'cursor-cell select-none'
             : 'cursor-text'
@@ -380,7 +1051,9 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                   }}
                   title={hl.selectedText ? `«${hl.selectedText.slice(0, 80)}» — Clicca per opzioni` : 'Evidenziazione — Clicca per rimuovere'}
                   aria-label="Evidenziazione testo"
-                  className={`pointer-events-auto absolute rounded-[3px] cursor-pointer transition-shadow ${
+                  className={`${
+                    toolMode === 'read' ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'
+                  } absolute rounded-[4px] transition-shadow ${
                     isSelected ? 'ring-2 ring-[#0f6b52]' : 'hover:ring-1 hover:ring-black/25'
                   }`}
                 />
@@ -428,20 +1101,39 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
           );
         })}
 
-        {/* Live Drag Highlight Preview */}
-        {dragRect && dragRect.w > 0 && dragRect.h > 0 && (
+        {/* Temporary AI Answer Spotlight Overlay (distinct violet tint, never saved) */}
+        {spotlightRects.map((sr, idx) => (
           <div
+            key={`spotlight-${idx}`}
+            data-spotlight-highlight
+            data-spotlight-first={idx === 0 ? 'true' : undefined}
             style={{
-              left: `${dragRect.x}%`,
-              top: `${dragRect.y}%`,
-              width: `${dragRect.w}%`,
-              height: `${dragRect.h}%`,
+              left: `${sr.x}%`,
+              top: `${sr.y}%`,
+              width: `${sr.w}%`,
+              height: `${sr.h}%`,
+              backgroundColor: 'rgba(124, 58, 237, 0.24)',
+              mixBlendMode: 'multiply',
+            }}
+            className="absolute rounded-[5px] ring-2 ring-[#7c3aed]/75 pointer-events-none transition-all duration-300"
+          />
+        ))}
+
+        {/* Live Snapped Highlighter Preview Bands */}
+        {dragPreviewRects.map((dr, idx) => (
+          <div
+            key={`preview-${idx}`}
+            style={{
+              left: `${dr.x}%`,
+              top: `${dr.y}%`,
+              width: `${dr.w}%`,
+              height: `${dr.h}%`,
               backgroundColor: COLOR_STYLES[activeColor].highlightBg,
               mixBlendMode: 'multiply',
             }}
-            className="absolute rounded-[3px] border border-[#0f6b52]/50"
+            className="absolute rounded-[4px] pointer-events-none"
           />
-        )}
+        ))}
       </div>
 
       {/* Sticky Notes Pins & Openable Cards */}
@@ -651,12 +1343,16 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
 export interface PdfReaderEditorProps {
   doc: DocumentItem;
   focusPage?: number;
+  spotlight?: PdfSpotlightTarget | null;
+  onClearSpotlight?: () => void;
   className?: string;
 }
 
 export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
   doc,
   focusPage,
+  spotlight,
+  onClearSpotlight,
   className = '',
 }) => {
   const {
@@ -684,6 +1380,42 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [selectedHighlightId, setSelectedHighlightId] = useState<string | null>(null);
   const [annotationsMenuOpen, setAnnotationsMenuOpen] = useState<boolean>(false);
+  const [spotlightCounts, setSpotlightCounts] = useState<Record<number, number>>({});
+  const lastScrolledNonceRef = useRef<number | null>(null);
+
+  const handleSpotlightRects = useCallback(
+    (pageNum: number, rects: PdfHighlightRect[]) => {
+      setSpotlightCounts((prev) =>
+        prev[pageNum] === rects.length ? prev : { ...prev, [pageNum]: rects.length }
+      );
+      if (
+        spotlight &&
+        rects.length > 0 &&
+        lastScrolledNonceRef.current !== spotlight.nonce &&
+        (!spotlight.page || spotlight.page === pageNum)
+      ) {
+        lastScrolledNonceRef.current = spotlight.nonce;
+        window.requestAnimationFrame(() => {
+          const pageEl = pageRefs.current[pageNum];
+          const firstSpot = pageEl?.querySelector('[data-spotlight-first="true"]') as HTMLElement | null;
+          (firstSpot ?? pageEl)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      }
+    },
+    [spotlight]
+  );
+
+  useEffect(() => {
+    if (!spotlight) {
+      setSpotlightCounts({});
+      lastScrolledNonceRef.current = null;
+    }
+  }, [spotlight]);
+
+  const totalSpotlightMatches = useMemo(
+    () => Object.values(spotlightCounts).reduce((sum, n) => sum + n, 0),
+    [spotlightCounts]
+  );
 
   // Floating bar shown when user selects text in Leggi mode
   const [pendingSelection, setPendingSelection] = useState<{
@@ -692,6 +1424,7 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
     text: string;
     x: number;
     y: number;
+    placement: 'above' | 'below';
   } | null>(null);
 
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
@@ -872,24 +1605,38 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
     if (pageRect.width <= 0 || pageRect.height <= 0) return;
 
     const clientRects = Array.from(range.getClientRects()).filter(
-      (r) => r.width > 2 && r.height > 2
+      (r) => r.width > 1.5 && r.height > 1.5 && r.height < pageRect.height * 0.14
     );
     if (clientRects.length === 0) return;
 
-    const rects: PdfHighlightRect[] = clientRects.map((r) => ({
-      x: clampPercent(((r.left - pageRect.left) / pageRect.width) * 100, 0, 100),
-      y: clampPercent(((r.top - pageRect.top) / pageRect.height) * 100, 0, 100),
-      w: clampPercent((r.width / pageRect.width) * 100, 0.5, 100),
-      h: clampPercent((r.height / pageRect.height) * 100, 0.5, 100),
-    }));
+    const rawRects: PdfHighlightRect[] = clientRects.map((r) => {
+      const padY = Math.max(1, r.height * 0.1);
+      return {
+        x: clampPercent(((r.left - pageRect.left) / pageRect.width) * 100, 0, 100),
+        y: clampPercent(((r.top - padY - pageRect.top) / pageRect.height) * 100, 0, 100),
+        w: clampPercent((r.width / pageRect.width) * 100, 0.35, 100),
+        h: clampPercent(((r.height + padY * 2) / pageRect.height) * 100, 0.4, 100),
+      };
+    });
 
-    const first = clientRects[0];
+    const rects = mergeHighlightRects(rawRects);
+    const selLeft = Math.min(...clientRects.map((r) => r.left));
+    const selRight = Math.max(...clientRects.map((r) => r.right));
+    const selTop = Math.min(...clientRects.map((r) => r.top));
+    const selBottom = Math.max(...clientRects.map((r) => r.bottom));
+    const centerX = Math.max(120, Math.min(window.innerWidth - 120, (selLeft + selRight) / 2));
+    const viewerTop = scrollAreaRef.current?.getBoundingClientRect().top ?? 0;
+    const CLEARANCE_PX = 28;
+    const spaceAbove = selTop - viewerTop;
+    const placement: 'above' | 'below' = spaceAbove >= 64 ? 'above' : 'below';
+
     setPendingSelection({
       page: pageNum,
       rects,
       text: text.slice(0, 320),
-      x: first.left + first.width / 2,
-      y: Math.max(16, first.top - 10),
+      x: centerX,
+      y: placement === 'above' ? selTop - CLEARANCE_PX : selBottom + CLEARANCE_PX,
+      placement,
     });
   };
 
@@ -905,11 +1652,16 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
     setPendingSelection(null);
   };
 
-  const handleCreateDragHighlight = (page: number, rect: PdfHighlightRect) => {
+  const handleCreateTextHighlight = (
+    page: number,
+    rects: PdfHighlightRect[],
+    selectedText?: string
+  ) => {
     addPdfHighlight(doc.id, {
       page,
       color: activeColor,
-      rects: [rect],
+      rects,
+      ...(selectedText ? { selectedText } : {}),
     });
   };
 
@@ -935,6 +1687,9 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
     if (noteId) {
       setSelectedHighlightId(null);
       setOpenNoteId(noteId);
+      setEditingNoteId(null);
+    } else {
+      setOpenNoteId(null);
       setEditingNoteId(null);
     }
   };
@@ -988,9 +1743,17 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
                 setToolMode('highlight');
                 setPendingSelection(null);
               }}
+              style={
+                toolMode === 'highlight'
+                  ? {
+                      backgroundColor: COLOR_STYLES[activeColor].pinBg,
+                      color: COLOR_STYLES[activeColor].pinText,
+                    }
+                  : undefined
+              }
               className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[12px] font-semibold cursor-pointer transition-colors ${
                 toolMode === 'highlight'
-                  ? 'bg-[#fef08a] text-[#713f12] shadow-2xs'
+                  ? 'shadow-2xs'
                   : 'text-[#55605c] hover:text-[#141414]'
               }`}
               title="Trascina sul documento per evidenziare a mano"
@@ -1067,14 +1830,16 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
             <button
               type="button"
               onClick={() => setAnnotationsMenuOpen((v) => !v)}
-              className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-full border text-[12px] font-semibold cursor-pointer ${
-                annotationsMenuOpen || totalAnnotations > 0
+              className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-full border text-[12px] font-semibold cursor-pointer transition-colors ${
+                annotationsMenuOpen
                   ? 'bg-[#edf5f1] border-[#cde2d8] text-[#0f6b52]'
-                  : 'bg-white border-[#dbe2df] text-[#55605c]'
+                  : 'bg-white border-[#dbe2df] text-[#55605c] hover:bg-[#f2f5f4]'
               }`}
               title="Elenco evidenziazioni e note"
+              aria-label="Elenco evidenziazioni e note"
+              aria-expanded={annotationsMenuOpen}
             >
-              <BookOpen className="w-3.5 h-3.5" />
+              <Bookmark className="w-3.5 h-3.5" />
               <span>{totalAnnotations}</span>
             </button>
 
@@ -1174,21 +1939,33 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
         </div>
       </div>
 
-      {/* Contextual Mode Hint Strip */}
-      {toolMode !== 'read' && (
-        <div className="sticky top-0 z-20 px-3.5 py-1.5 bg-[#0f6b52] text-white text-[12px] font-medium flex items-center justify-between gap-2 shrink-0">
-          <span>
-            {toolMode === 'highlight'
-              ? 'Trascina con il mouse sopra un passaggio del PDF per evidenziarlo a mano.'
-              : 'Clicca un punto qualsiasi della pagina PDF per apporre una nota sticky.'}
-          </span>
-          <button
-            type="button"
-            onClick={() => setToolMode('read')}
-            className="text-[11.5px] font-semibold underline cursor-pointer shrink-0"
-          >
-            Fine
-          </button>
+      {/* Temporary AI Spotlight Banner */}
+      {spotlight && spotlight.quotes.length > 0 && (
+        <div
+          data-spotlight-banner
+          className="px-3.5 py-1.5 bg-[#f5f3ff] border-b border-[#ddd6fe] text-[#5b21b6] text-[12px] flex items-center justify-between gap-2 shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <LocateFixed className="w-3.5 h-3.5 text-[#7c3aed] shrink-0" />
+            <span className="font-semibold shrink-0">Evidenziazione temporanea</span>
+            <span className="truncate text-[#6d28d9]">
+              {spotlight.quotes.slice(0, 2).map((q) => `«${q}»`).join(' · ')}
+            </span>
+            {totalSpotlightMatches > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-[#ede9fe] text-[#5b21b6] text-[10.5px] font-bold shrink-0">
+                {totalSpotlightMatches} {totalSpotlightMatches === 1 ? 'punto' : 'punti'}
+              </span>
+            )}
+          </div>
+          {onClearSpotlight && (
+            <button
+              type="button"
+              onClick={onClearSpotlight}
+              className="text-[11.5px] font-semibold underline cursor-pointer shrink-0 hover:text-[#4c1d95]"
+            >
+              Chiudi
+            </button>
+          )}
         </div>
       )}
 
@@ -1198,7 +1975,10 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
         onMouseUp={handleMouseUpOnViewer}
         onClick={() => {
           setSelectedHighlightId(null);
+          setOpenNoteId(null);
+          setEditingNoteId(null);
           if (annotationsMenuOpen) setAnnotationsMenuOpen(false);
+          if (spotlight && onClearSpotlight) onClearSpotlight();
         }}
         className="flex-1 min-h-0 overflow-auto prompt-textarea-scroll p-4 space-y-5"
       >
@@ -1265,10 +2045,12 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
               openNoteId={openNoteId}
               editingNoteId={editingNoteId}
               selectedHighlightId={selectedHighlightId}
+              spotlight={spotlight}
+              onSpotlightRects={handleSpotlightRects}
               onSelectNote={setOpenNoteId}
               onStartEditNote={setEditingNoteId}
               onSelectHighlight={setSelectedHighlightId}
-              onCreateDragHighlight={handleCreateDragHighlight}
+              onCreateTextHighlight={handleCreateTextHighlight}
               onCreateStickyNote={handleCreateStickyNote}
               onUpdateStickyNote={(noteId, updates) =>
                 updatePdfStickyNote(doc.id, noteId, updates)
@@ -1281,34 +2063,48 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
         ) : null}
       </div>
 
-      {/* Floating Color Bar after Selecting Text in Leggi Mode */}
-      {pendingSelection && (
-        <div
-          style={{ left: pendingSelection.x, top: pendingSelection.y }}
-          className="fixed z-50 -translate-x-1/2 -translate-y-full bg-[#141414] text-white rounded-full px-2.5 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.28)] flex items-center gap-1.5 animate-modal-in"
-          onMouseDown={(e) => e.preventDefault()}
-        >
-          <span className="text-[11px] font-semibold px-1 text-white/85">Evidenzia</span>
-          {COLOR_ORDER.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => handleSaveTextSelection(c)}
-              style={{ backgroundColor: COLOR_STYLES[c].swatch }}
-              title={`Evidenzia in ${COLOR_STYLES[c].label.toLowerCase()}`}
-              className="w-5 h-5 rounded-full cursor-pointer hover:scale-115 transition-transform border border-white/40"
-            />
-          ))}
-          <button
-            type="button"
-            onClick={() => setPendingSelection(null)}
-            className="w-5 h-5 rounded-full flex items-center justify-center text-white/70 hover:text-white cursor-pointer"
-            aria-label="Chiudi"
+      {/* Floating Color Bar rendered in document.body portal so ancestor transforms never shift fixed coordinates */}
+      {pendingSelection &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            data-selection-color-bar
+            data-placement={pendingSelection.placement}
+            style={{
+              left: pendingSelection.x,
+              top: pendingSelection.y,
+              transform:
+                pendingSelection.placement === 'above'
+                  ? 'translate(-50%, -100%)'
+                  : 'translate(-50%, 0)',
+            }}
+            className="fixed z-50 pointer-events-auto"
+            onMouseDown={(e) => e.preventDefault()}
           >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+            <div className="bg-[#141414] text-white rounded-full px-2.5 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.28)] flex items-center gap-1.5 animate-modal-in">
+              <span className="text-[11px] font-semibold px-1 text-white/85">Evidenzia</span>
+              {COLOR_ORDER.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => handleSaveTextSelection(c)}
+                  style={{ backgroundColor: COLOR_STYLES[c].swatch }}
+                  title={`Evidenzia in ${COLOR_STYLES[c].label.toLowerCase()}`}
+                  className="w-5 h-5 rounded-full cursor-pointer hover:scale-115 transition-transform border border-white/40"
+                />
+              ))}
+              <button
+                type="button"
+                onClick={() => setPendingSelection(null)}
+                className="w-5 h-5 rounded-full flex items-center justify-center text-white/70 hover:text-white cursor-pointer"
+                aria-label="Chiudi"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

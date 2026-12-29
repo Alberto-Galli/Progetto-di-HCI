@@ -309,7 +309,7 @@
   --min-font-size-inv: calc(1 / var(--min-font-size));
 }
 
-.pdf-text-layer :is(span, br) {
+.pdf-text-layer span {
   color: transparent;
   position: absolute;
   white-space: pre;
@@ -318,6 +318,16 @@
   -webkit-user-select: text;
   -moz-user-select: text;
   user-select: text;
+}
+
+/* PDF.js emits <br role="presentation"> elements stacked along left: 0;
+   hide them completely so Chromium never paints teal strips along the left edge */
+.pdf-text-layer br {
+  display: none !important;
+  pointer-events: none !important;
+  -webkit-user-select: none !important;
+  -moz-user-select: none !important;
+  user-select: none !important;
 }
 
 .pdf-text-layer > :not(.markedContent),

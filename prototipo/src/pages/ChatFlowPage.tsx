@@ -26,14 +26,18 @@ import {
   BookOpen,
   PanelLeftOpen,
   PanelLeftClose,
-  FilePenLine,
+  FolderOpen,
+  LocateFixed,
+  Upload,
+  Search,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
 import { PromptBar } from '../components/PromptBar';
 import { HomeUploadModal } from '../components/HomeUploadModal';
 import { ChatDocumentDiffPanel, DocumentDiffCard } from '../components/ChatDocumentDiffPanel';
-import { PdfReaderEditor, isPdfDocument } from '../components/PdfReaderEditor';
+import { PdfReaderEditor, isPdfDocument, type PdfSpotlightTarget } from '../components/PdfReaderEditor';
+import { extractSpotlightQuotes } from '../agent/textAgent';
 import { DEMO_CHAT_MESSAGES, DEMO_CHAT_SOURCES } from '../data/mockData';
 import {
   formatItalianLongDate,
@@ -112,6 +116,10 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
     cancelCalendarProposal,
     revertDocumentDiff,
     toggleChatSource,
+    setAllChatSourcesActive,
+    addSourcesToChat,
+    addTransientSourceToChat,
+    prepareTransientPcAttachment,
     saveChatSourceToArchive,
     recoverChatDeletedDocuments,
     openDocumentModal,
@@ -131,12 +139,17 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
   const [isEditingHeaderTitle, setIsEditingHeaderTitle] = useState<boolean>(false);
   const [headerTitleDraft, setHeaderTitleDraft] = useState<string>('');
   const [isSourcesDrawerOpen, setIsSourcesDrawerOpen] = useState<boolean>(false);
+  const [isSourceAddOpen, setIsSourceAddOpen] = useState<boolean>(false);
+  const [sourceArchiveSearch, setSourceArchiveSearch] = useState<string>('');
+  const [isUploadingSourceFromPc, setIsUploadingSourceFromPc] = useState<boolean>(false);
+  const sourcePcInputRef = useRef<HTMLInputElement | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingMessageDraft, setEditingMessageDraft] = useState<string>('');
   const [leftPaneDocId, setLeftPaneDocId] = useState<string | null>(null);
   const [leftPaneTab, setLeftPaneTab] = useState<'reader' | 'details'>('reader');
   const [leftPaneFocusPage, setLeftPaneFocusPage] = useState<number | undefined>(undefined);
   const [leftPaneDiff, setLeftPaneDiff] = useState<DocumentEditDiff | null>(null);
+  const [tempSpotlight, setTempSpotlight] = useState<{ docId: string; target: PdfSpotlightTarget } | null>(null);
   const dismissedAtMsgCountRef = useRef<number | null>(null);
 
   const activeDoc = !demoMode && docId ? documents.find((d) => d.id === docId) ?? null : null;
@@ -258,7 +271,12 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
 
   const openDocumentInSplitView = (
     targetDocId: string,
-    options?: { page?: number; tab?: 'reader' | 'details'; diff?: DocumentEditDiff | null }
+    options?: {
+      page?: number;
+      tab?: 'reader' | 'details';
+      diff?: DocumentEditDiff | null;
+      spotlightQuotes?: string[];
+    }
   ) => {
     const target = resolveDocById(targetDocId);
     if (!target) {
@@ -274,12 +292,25 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
     }
     setLeftPaneFocusPage(options?.page);
     setLeftPaneDiff(options?.diff ?? null);
+    if (options?.spotlightQuotes && options.spotlightQuotes.length > 0) {
+      setTempSpotlight({
+        docId: target.id,
+        target: {
+          page: options.page,
+          quotes: options.spotlightQuotes,
+          nonce: Date.now(),
+        },
+      });
+    } else {
+      setTempSpotlight(null);
+    }
   };
 
   const closeSplitView = () => {
     dismissedAtMsgCountRef.current = messages.length;
     setLeftPaneDocId(null);
     setLeftPaneDiff(null);
+    setTempSpotlight(null);
   };
 
   // Close lateral Fonti drawer on Escape
@@ -394,6 +425,91 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
       docId,
     });
   };
+
+  const handleUploadSourcesFromPc = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (fileList.length === 0) return;
+    setIsUploadingSourceFromPc(true);
+    try {
+      let addedCount = 0;
+      for (const file of fileList) {
+        const prepared = await prepareTransientPcAttachment(file);
+        if (!prepared) continue;
+        if (demoMode) {
+          setDemoSources((prev) => [
+            ...prev,
+            {
+              id: prepared.id,
+              name: prepared.name,
+              size: prepared.size,
+              format: prepared.format,
+              isInArchive: false,
+              docId: prepared.id,
+              isActive: true,
+              transientDoc: prepared,
+            },
+          ]);
+        } else {
+          addTransientSourceToChat(prepared, {
+            flowId: docId ? undefined : flowId,
+            docId,
+          });
+        }
+        addedCount++;
+      }
+      if (addedCount > 0) {
+        showToast(
+          addedCount === 1
+            ? 'Fonte aggiunta alla chat'
+            : `${addedCount} fonti aggiunte alla chat`,
+          'success'
+        );
+        setIsSourceAddOpen(false);
+      }
+    } finally {
+      setIsUploadingSourceFromPc(false);
+    }
+  };
+
+  const handleAddArchiveDocToSources = (archiveDoc: DocumentItem) => {
+    const alreadyAdded = currentSources.some(
+      (s) => s.docId === archiveDoc.id || s.id === archiveDoc.id
+    );
+    if (alreadyAdded) return;
+    if (demoMode) {
+      setDemoSources((prev) => [
+        ...prev,
+        {
+          id: archiveDoc.id,
+          name: archiveDoc.name,
+          size: archiveDoc.size,
+          format: archiveDoc.format,
+          isInArchive: true,
+          docId: archiveDoc.id,
+          isActive: true,
+        },
+      ]);
+    } else {
+      addSourcesToChat([archiveDoc.id], {
+        flowId: docId ? undefined : flowId,
+        docId,
+      });
+    }
+    showToast(`«${archiveDoc.name}» aggiunto alle fonti`, 'success');
+  };
+
+  const filteredArchiveDocsForSources = useMemo(() => {
+    const q = sourceArchiveSearch.trim().toLowerCase();
+    return documents.filter((d) => {
+      if (!q) return true;
+      return (
+        d.name.toLowerCase().includes(q) ||
+        (d.category ?? '').toLowerCase().includes(q) ||
+        d.property.toLowerCase().includes(q)
+      );
+    });
+  }, [documents, sourceArchiveSearch]);
 
   const handleConfirmSaveSourceToArchive = (targetFolderId: string | null) => {
     if (!sourcePendingArchive) return;
@@ -570,10 +686,12 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
         {leftPaneDoc && (
           <section
             aria-label="Editor documento affiancato"
-            className="w-full lg:w-1/2 lg:min-w-[380px] h-full min-h-0 flex flex-col border-r border-[#e1e7e4] bg-[#f4f7f5] absolute inset-0 z-20 lg:static lg:z-auto shrink-0"
+            className={`w-full ${
+              isSourcesDrawerOpen ? 'lg:w-[44%]' : 'lg:w-1/2'
+            } lg:min-w-[360px] h-full min-h-0 flex flex-col border-r border-[#e1e7e4] bg-[#f4f7f5] absolute inset-0 z-20 lg:static lg:z-auto shrink-0`}
           >
-            {/* Left Pane Mini-Header: Doc selector + Lettore PDF / Dati & Modifiche switch */}
-            <div className="px-3.5 py-2 bg-[#fafcfb] border-b border-[#e4eae7] flex flex-wrap items-center justify-between gap-2 shrink-0">
+            {/* Left Pane Mini-Header: clean doc selector + close (and back-to-PDF when inspecting a diff) */}
+            <div className="px-3.5 py-2 bg-[#fafcfb] border-b border-[#e4eae7] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <FileText className="w-4 h-4 text-[#d13b3b] shrink-0" />
                 {pdfSourcesInChat.length > 1 && isPdfDocument(leftPaneDoc) ? (
@@ -582,7 +700,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                     onChange={(e) =>
                       openDocumentInSplitView(e.target.value, { tab: 'reader' })
                     }
-                    className="h-7 max-w-[210px] rounded-lg border border-[#d6dedb] bg-white px-2 text-[12.5px] font-semibold text-[#141414] focus:outline-none focus:border-[#0f6b52] truncate"
+                    className="h-7 max-w-[260px] rounded-lg border border-[#d6dedb] bg-white px-2 text-[12.5px] font-semibold text-[#141414] focus:outline-none focus:border-[#0f6b52] truncate"
                     aria-label="Cambia documento PDF"
                   >
                     {pdfSourcesInChat.map((p) => (
@@ -599,32 +717,16 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <div className="inline-flex items-center bg-[#edf1ef] p-0.5 rounded-full">
+                {leftPaneTab === 'details' && (
                   <button
                     type="button"
                     onClick={() => setLeftPaneTab('reader')}
-                    className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors ${
-                      leftPaneTab === 'reader'
-                        ? 'bg-white text-[#0f6b52] shadow-2xs'
-                        : 'text-[#5c6663] hover:text-[#141414]'
-                    }`}
+                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full bg-white hover:bg-[#edf5f1] border border-[#d6e0dc] text-[#0f6b52] text-[11.5px] font-semibold cursor-pointer transition-colors"
                   >
-                    <BookOpen className="w-3 h-3" />
-                    <span>Lettore PDF</span>
+                    <ArrowLeft className="w-3 h-3" />
+                    <span>Torna al PDF</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setLeftPaneTab('details')}
-                    className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[11.5px] font-semibold cursor-pointer transition-colors ${
-                      leftPaneTab === 'details'
-                        ? 'bg-white text-[#0f6b52] shadow-2xs'
-                        : 'text-[#5c6663] hover:text-[#141414]'
-                    }`}
-                  >
-                    <FilePenLine className="w-3 h-3" />
-                    <span>Dati & Modifiche</span>
-                  </button>
-                </div>
+                )}
 
                 <button
                   type="button"
@@ -643,6 +745,8 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                 <PdfReaderEditor
                   doc={leftPaneDoc}
                   focusPage={leftPaneFocusPage}
+                  spotlight={tempSpotlight?.docId === leftPaneDoc.id ? tempSpotlight.target : null}
+                  onClearSpotlight={() => setTempSpotlight(null)}
                   className="flex-1"
                 />
               ) : (
@@ -658,7 +762,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
         )}
 
         {/* RIGHT HALF (or 100% when closed): Conversation Column + Scoped Bottom PromptBar */}
-        <div className="flex-1 min-w-0 h-full flex flex-col relative bg-white overflow-hidden">
+        <div className="flex-1 min-w-[320px] h-full flex flex-col relative bg-white overflow-hidden">
           <div
             ref={scrollRef}
             className="flex-1 min-h-0 overflow-y-auto prompt-textarea-scroll px-5 sm:px-6 pb-32 pt-5"
@@ -700,7 +804,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
               </div>
             )}
 
-            {messages.map((msg) => (
+            {messages.map((msg, msgIdx) => (
               <div key={msg.id} className="space-y-3">
                 {msg.role === 'user' ? (
                   <div className="flex flex-col items-end gap-2">
@@ -895,24 +999,53 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                       </div>
                     )}
 
-                    {/* Inline Calendar Event Proposal Card (Problema 8: Confirm / Cancel before saving) */}
+                    {/* Inline Calendar Event Proposal Card (Problema 8: Confirm / Cancel before saving; older proposals greyed-out) */}
                     {msg.pendingCalendarProposal && !msg.isStreaming && (() => {
                       const prop = msg.pendingCalendarProposal;
                       const ev = prop.eventInput;
+                      const hasNewerProposal = messages
+                        .slice(msgIdx + 1)
+                        .some((later) => Boolean(later.pendingCalendarProposal));
+                      const isSuperseded =
+                        prop.status === 'superseded' ||
+                        (prop.status === 'pending' && hasNewerProposal);
+
                       return (
-                        <div className="rounded-[20px] border border-[#cde3d8] bg-[#f7faf8] p-4 space-y-3 max-w-[540px]">
+                        <div
+                          data-calendar-proposal-id={prop.id}
+                          data-proposal-status={isSuperseded ? 'superseded' : prop.status}
+                          className={`rounded-[20px] border p-4 space-y-3 max-w-[540px] transition-colors ${
+                            isSuperseded
+                              ? 'border-[#e1e4e3] bg-[#f4f5f5] opacity-75'
+                              : 'border-[#cde3d8] bg-[#f7faf8]'
+                          }`}
+                        >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
-                              <span className="w-8 h-8 rounded-xl bg-[#def0e5] text-[#0f6b52] flex items-center justify-center shrink-0">
+                              <span
+                                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                                  isSuperseded
+                                    ? 'bg-[#e3e6e5] text-[#848d8a]'
+                                    : 'bg-[#def0e5] text-[#0f6b52]'
+                                }`}
+                              >
                                 <CalendarIcon className="w-4 h-4" />
                               </span>
                               <div className="min-w-0">
-                                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0f6b52]">
+                                <p
+                                  className={`text-[11px] font-semibold uppercase tracking-wider ${
+                                    isSuperseded ? 'text-[#848d8a]' : 'text-[#0f6b52]'
+                                  }`}
+                                >
                                   {prop.mode === 'update'
                                     ? 'Modifica evento proposta'
                                     : 'Nuovo evento proposto'}
                                 </p>
-                                <p className="text-[15px] font-semibold text-[#141414] truncate">
+                                <p
+                                  className={`text-[15px] font-semibold truncate ${
+                                    isSuperseded ? 'text-[#6c7572]' : 'text-[#141414]'
+                                  }`}
+                                >
                                   {ev.title}
                                 </p>
                               </div>
@@ -928,9 +1061,18 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                                 Annullato
                               </span>
                             )}
+                            {isSuperseded && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#e3e6e5] text-[#6b7270] text-[12px] font-semibold shrink-0">
+                                Sostituita
+                              </span>
+                            )}
                           </div>
 
-                          <div className="text-[13px] text-[#3a4240] space-y-1 pl-1">
+                          <div
+                            className={`text-[13px] space-y-1 pl-1 ${
+                              isSuperseded ? 'text-[#7b8481]' : 'text-[#3a4240]'
+                            }`}
+                          >
                             <p>
                               <strong>Data:</strong> {formatItalianLongDate(ev.date)}
                             </p>
@@ -942,7 +1084,11 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                             </p>
                             {ev.recurrence && ev.recurrence.frequency !== 'none' && (
                               <p className="flex items-center gap-1.5">
-                                <Repeat className="w-3.5 h-3.5 text-[#0f6b52]" />
+                                <Repeat
+                                  className={`w-3.5 h-3.5 ${
+                                    isSuperseded ? 'text-[#8c9491]' : 'text-[#0f6b52]'
+                                  }`}
+                                />
                                 <span>{formatRecurrenceLabel(ev.recurrence)}</span>
                               </p>
                             )}
@@ -953,7 +1099,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                             )}
                           </div>
 
-                          {prop.status === 'pending' && (
+                          {prop.status === 'pending' && !isSuperseded && (
                             <div className="flex items-center gap-2 pt-1">
                               <button
                                 type="button"
@@ -977,6 +1123,27 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                                   })
                                 }
                                 className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-white hover:bg-[#f2f4f3] border border-[#d6dedb] text-[#4a5451] text-[13px] font-semibold cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                Annulla
+                              </button>
+                            </div>
+                          )}
+
+                          {isSuperseded && (
+                            <div className="flex items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                disabled
+                                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#dfe3e2] text-[#8c9491] text-[13px] font-semibold cursor-not-allowed select-none"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                Conferma
+                              </button>
+                              <button
+                                type="button"
+                                disabled
+                                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#eceeed] border border-[#d9dddd] text-[#98a09d] text-[13px] font-semibold cursor-not-allowed select-none"
                               >
                                 <X className="w-3.5 h-3.5" />
                                 Annulla
@@ -1008,35 +1175,106 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                       </div>
                     )}
 
-                    {/* Clickable Document Citations (Problemi 1 & 5: opens directly in left 50% PDF reader) */}
-                    {msg.citations && msg.citations.length > 0 && !msg.isStreaming && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        <span className="text-[11.5px] font-semibold text-[#6b7270] mr-0.5">
-                          Fonti citate:
-                        </span>
-                        {msg.citations.map((cit, cIdx) => (
-                          <button
-                            key={`${msg.id}-cit-${cit.docId}-${cIdx}`}
-                            type="button"
-                            onClick={() =>
-                              openDocumentInSplitView(cit.docId, {
-                                page: cit.page,
-                                tab: 'reader',
-                              })
-                            }
-                            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-[#edf5f1] hover:bg-[#d9ece3] border border-[#cde3d8] text-[12px] font-medium text-[#0f6b52] transition-colors cursor-pointer"
-                            title={`Apri ${cit.docName} a sinistra`}
-                          >
-                            <FileText className="w-3 h-3 shrink-0" />
-                            <span className="truncate max-w-[220px]">
-                              {cit.docName}
-                              {cit.page ? ` · Pag. ${cit.page}` : ''}
-                              {cit.section ? ` · ${cit.section}` : ''}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    {/* Clickable Document Citations (ONLY shown when a concrete new value/snippet is matched — avoids button clutter!) */}
+                    {msg.citations && msg.citations.length > 0 && !msg.isStreaming && (() => {
+                      // Check if the user asked a pure conceptual explanation without asking to locate it
+                      const prevUserMsg = [...messages.slice(0, msgIdx)]
+                        .reverse()
+                        .find((m) => m.role === 'user');
+                      const prevUserText = (prevUserMsg?.content ?? '').toLowerCase();
+                      const userExplicitlyAskedLocation =
+                        /\b(dove|pagina|pag\.|evidenzia|mostra|trova|riportat|indica)\b/i.test(
+                          prevUserText
+                        );
+
+                      // Collect quotes already surfaced by the immediately preceding assistant message
+                      const prevAssistantMsg = [...messages.slice(0, msgIdx)]
+                        .reverse()
+                        .find((m) => m.role === 'assistant');
+                      const prevQuoteKeys = new Set<string>();
+                      if (prevAssistantMsg?.citations) {
+                        for (const pc of prevAssistantMsg.citations) {
+                          const pQuotes =
+                            pc.quotes && pc.quotes.length > 0
+                              ? pc.quotes
+                              : (() => {
+                                  const pDoc = resolveDocById(pc.docId);
+                                  return extractSpotlightQuotes(
+                                    prevAssistantMsg.content,
+                                    pDoc?.extractedText || pDoc?.excerptBody || '',
+                                    pDoc?.name ?? pc.docName,
+                                    undefined,
+                                    pc.page
+                                  ).quotes;
+                                })();
+                          if (pQuotes[0]) {
+                            prevQuoteKeys.add(`${pc.docId}::${pQuotes[0].toLowerCase()}`);
+                          }
+                        }
+                      }
+
+                      const resolvedCitations = msg.citations
+                        .map((cit) => {
+                          // Prefer exact AI-emitted semantic spotlight quotes when present!
+                          if (cit.quotes && cit.quotes.length > 0) {
+                            return {
+                              cit,
+                              quotes: cit.quotes,
+                              page: cit.page,
+                            };
+                          }
+                          const citedDoc = resolveDocById(cit.docId);
+                          const extracted = extractSpotlightQuotes(
+                            msg.content,
+                            citedDoc?.extractedText || citedDoc?.excerptBody || '',
+                            citedDoc?.name ?? cit.docName,
+                            prevUserMsg?.content,
+                            cit.page
+                          );
+                          return {
+                            cit,
+                            quotes: extracted.quotes,
+                            page: extracted.bestPage ?? cit.page,
+                          };
+                        })
+                        .filter((item) => {
+                          if (item.quotes.length === 0) return false;
+                          // Suppress redundant identical button on conceptual follow-ups
+                          const primaryKey = `${item.cit.docId}::${item.quotes[0].toLowerCase()}`;
+                          if (!userExplicitlyAskedLocation && prevQuoteKeys.has(primaryKey)) {
+                            return false;
+                          }
+                          return true;
+                        });
+
+                      if (resolvedCitations.length === 0) return null;
+
+                      return (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {resolvedCitations.map(({ cit, quotes, page }, cIdx) => (
+                            <button
+                              key={`${msg.id}-cit-${cit.docId}-${cIdx}`}
+                              type="button"
+                              onClick={() =>
+                                openDocumentInSplitView(cit.docId, {
+                                  page,
+                                  tab: 'reader',
+                                  spotlightQuotes: quotes,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-[#f5f3ff] hover:bg-[#ede9fe] border border-[#ddd6fe] text-[12px] font-medium text-[#5b21b6] transition-colors cursor-pointer"
+                              title={`Vai a «${quotes[0]}» in ${cit.docName}${page ? ` (Pag. ${page})` : ''}`}
+                            >
+                              <LocateFixed className="w-3 h-3 shrink-0" />
+                              <span className="truncate max-w-[260px]">
+                                Vai a «{quotes[0]}»
+                                {page ? ` · Pag. ${page}` : ''}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })()}
 
                     {/* User-friendly Error Retry Button (Problema 6) */}
                     {msg.isError && !msg.isStreaming && (
@@ -1265,34 +1503,186 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
           </div>
         </div>
 
-        {/* Collapsible Lateral Fonti Slide-Over Drawer */}
-        {isSourcesDrawerOpen && (
-          <>
-            <div
-              className="absolute inset-0 bg-black/15 backdrop-blur-[1px] z-30 animate-backdrop-in"
-              onClick={() => setIsSourcesDrawerOpen(false)}
-              aria-hidden="true"
-            />
+        {/* Docked Lateral Fonti Side Panel (shares space with chat & reader, no dimmed backdrop) */}
+        {isSourcesDrawerOpen && (() => {
+          const allSourcesActive =
+            currentSources.length > 0 && activeSourcesCount === currentSources.length;
+
+          const handleToggleAllSources = () => {
+            const nextActive = !allSourcesActive;
+            if (demoMode) {
+              setDemoSources((prev) => prev.map((s) => ({ ...s, isActive: nextActive })));
+            } else {
+              setAllChatSourcesActive(flowId, nextActive, docId);
+            }
+          };
+
+          return (
             <aside
               aria-label="Fonti della chat"
-              className="absolute top-0 right-0 bottom-0 z-40 w-[310px] sm:w-[340px] bg-white border-l border-[#e2e8e5] shadow-[-12px_0_36px_rgba(0,0,0,0.09)] flex flex-col animate-drawer-in"
+              className="w-full lg:w-[280px] xl:w-[310px] h-full min-h-0 bg-white border-l border-[#e2e8e5] flex flex-col shrink-0 absolute inset-0 z-20 lg:static lg:z-auto animate-drawer-in"
             >
-              <div className="px-4 py-3.5 border-b border-[#edf1ef] flex items-center justify-between gap-2 shrink-0 bg-[#fafcfb]">
+              <input
+                ref={sourcePcInputRef}
+                type="file"
+                multiple
+                accept=".pdf,.png,.jpg,.jpeg,.webp,.txt"
+                onChange={(e) => void handleUploadSourcesFromPc(e)}
+                className="hidden"
+              />
+
+              <div className="px-4 py-3 border-b border-[#edf1ef] flex items-center justify-between gap-2 shrink-0 bg-[#fafcfb]">
                 <div className="flex items-center gap-2 min-w-0">
                   <BookOpen className="w-4 h-4 text-[#0f6b52] shrink-0" />
-                  <h2 className="text-[14.5px] font-semibold text-[#141414] truncate">
+                  <h2 className="text-[14px] font-semibold text-[#141414] truncate">
                     Fonti della chat ({activeSourcesCount}/{currentSources.length})
                   </h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => setIsSourcesDrawerOpen(false)}
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#5c6663] hover:bg-[#eaf0ed] cursor-pointer"
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-[#5c6663] hover:bg-[#eaf0ed] cursor-pointer shrink-0"
+                  title="Chiudi pannello Fonti"
                   aria-label="Chiudi pannello Fonti"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
+
+              <div className="px-3.5 py-2.5 border-b border-[#edf1ef] bg-white space-y-2 shrink-0">
+                {currentSources.length > 0 && (
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={
+                        allSourcesActive
+                          ? true
+                          : activeSourcesCount > 0
+                            ? 'mixed'
+                            : false
+                      }
+                      onClick={handleToggleAllSources}
+                      className="inline-flex items-center gap-2 h-8 px-2.5 -ml-1 rounded-full hover:bg-[#edf5f1] text-[12.5px] font-semibold text-[#141414] transition-colors cursor-pointer"
+                    >
+                      {allSourcesActive ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#28b28d] shrink-0" />
+                      ) : (
+                        <Circle className="w-4 h-4 text-[#8c9491] shrink-0" />
+                      )}
+                      <span>
+                        {allSourcesActive ? 'Deseleziona tutte' : 'Seleziona tutte'}
+                      </span>
+                    </button>
+                    <span className="text-[11.5px] text-[#6b7270] font-medium shrink-0">
+                      {activeSourcesCount === 0
+                        ? 'Nessuna attiva'
+                        : `${activeSourcesCount} ${activeSourcesCount === 1 ? 'attiva' : 'attive'}`}
+                    </span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setIsSourceAddOpen((v) => !v)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13px] font-semibold shadow-2xs transition-colors cursor-pointer"
+                  title="Aggiungi fonti dall’Archivio o dal PC"
+                  aria-label="Aggiungi fonte"
+                  aria-expanded={isSourceAddOpen}
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>Aggiungi fonte</span>
+                </button>
+              </div>
+
+              {/* Inline Add Sources Drawer (Da PC / Da Archivio) */}
+              {isSourceAddOpen && (
+                <div className="px-3.5 py-3 border-b border-[#dce7e2] bg-[#f6faf8] space-y-2.5 shrink-0">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isUploadingSourceFromPc}
+                      onClick={() => sourcePcInputRef.current?.click()}
+                      className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] disabled:opacity-60 text-white text-[12px] font-semibold cursor-pointer transition-colors"
+                    >
+                      {isUploadingSourceFromPc ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>{isUploadingSourceFromPc ? 'Analisi…' : 'Dal PC'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsSourceAddOpen(false);
+                        setSourceArchiveSearch('');
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-full bg-white hover:bg-[#eef2f0] border border-[#d6e0dc] text-[#3a4240] text-[12px] font-semibold cursor-pointer transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5 shrink-0" />
+                      <span>Chiudi</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#52605b]">
+                      <FolderOpen className="w-3.5 h-3.5 text-[#0f6b52]" />
+                      <span>Aggiungi dall’Archivio</span>
+                    </div>
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-[#7c8582] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={sourceArchiveSearch}
+                        onChange={(e) => setSourceArchiveSearch(e.target.value)}
+                        placeholder="Cerca documento…"
+                        aria-label="Cerca documento in Archivio"
+                        className="w-full h-8 pl-8 pr-2.5 rounded-full bg-white border border-[#d6e0dc] text-[12.5px] text-[#141414] placeholder:text-[#8a9390] focus:outline-none focus:border-[#0f6b52]"
+                      />
+                    </div>
+                    <div className="max-h-[180px] overflow-y-auto prompt-textarea-scroll space-y-1 pr-0.5">
+                      {filteredArchiveDocsForSources.length === 0 ? (
+                        <p className="text-[12px] text-[#6b7270] text-center py-3">
+                          Nessun documento trovato.
+                        </p>
+                      ) : (
+                        filteredArchiveDocsForSources.map((archDoc) => {
+                          const alreadyIn = currentSources.some(
+                            (s) => s.docId === archDoc.id || s.id === archDoc.id
+                          );
+                          return (
+                            <button
+                              key={archDoc.id}
+                              type="button"
+                              disabled={alreadyIn}
+                              onClick={() => handleAddArchiveDocToSources(archDoc)}
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[10px] border text-left transition-colors ${
+                                alreadyIn
+                                  ? 'bg-[#edf5f1]/70 border-[#d6e6de] text-[#6b7270] cursor-default'
+                                  : 'bg-white hover:bg-[#edf5f1] border-[#e2e8e5] hover:border-[#cde2d8] text-[#141414] cursor-pointer'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                <FileText className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />
+                                <span className="text-[12.5px] font-medium truncate">
+                                  {archDoc.name}
+                                </span>
+                              </div>
+                              {alreadyIn ? (
+                                <Check className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />
+                              ) : (
+                                <Plus className="w-3.5 h-3.5 text-[#0f6b52] shrink-0" />
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="flex-1 min-h-0 overflow-y-auto prompt-textarea-scroll p-3.5 space-y-2">
                 {currentSources.length === 0 ? (
@@ -1304,7 +1694,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                       Nessuna fonte allegata
                     </p>
                     <p className="text-[12.5px] text-[#6b7270] leading-relaxed">
-                      Allega un documento dalla barra in basso o dall’Archivio per discuterne a schermo diviso con House.
+                      Usa il pulsante «Aggiungi fonte» qui sopra per allegare un documento dall’Archivio o dal tuo PC.
                     </p>
                   </div>
                 ) : (
@@ -1332,7 +1722,9 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                           type="button"
                           onClick={() => {
                             openDocumentInSplitView(targetDocId);
-                            setIsSourcesDrawerOpen(false);
+                            if (window.innerWidth < 1024) {
+                              setIsSourcesDrawerOpen(false);
+                            }
                           }}
                           className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                           title={`Apri ${source.name} nell’editor a sinistra`}
@@ -1426,8 +1818,8 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                 )}
               </div>
             </aside>
-          </>
-        )}
+          );
+        })()}
       </div>
 
       {/* Save PC Source to Archive Modal (reuses exact same destination folder modal as Home upload) */}

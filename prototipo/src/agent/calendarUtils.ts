@@ -244,6 +244,17 @@ export function minutesToTime(totalMinutes: number): string {
 }
 
 /**
+ * Default end time: exactly 1 hour after startTime (clamped to 23:59 so endTime > startTime always holds).
+ */
+export function getDefaultEndTime(startTime: string): string {
+  const startMin = timeToMinutes(startTime);
+  const endMin = Math.min(23 * 60 + 59, startMin + 60);
+  const h = Math.floor(endMin / 60);
+  const m = endMin % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/**
  * 48 half-hour time slots in 24-hour Italian format ("00:00" .. "23:30").
  */
 export const TIME_SLOTS_24H: Array<{ value: string; label: string }> = Array.from(
