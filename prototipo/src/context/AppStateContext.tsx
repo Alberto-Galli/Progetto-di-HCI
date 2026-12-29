@@ -351,7 +351,7 @@ const ROUTE_META: Record<string, { title: string; icon: AppTab['icon'] }> = {
   '/voce-live': { title: 'House · Voce', icon: 'voice' },
 };
 
-const SHARED_STATE_STORAGE_KEY = 'homedoc_shared_state_v2';
+const SHARED_STATE_STORAGE_KEY = 'homedoc_shared_state_v3';
 const CHAT_STATE_STORAGE_KEY = 'homedoc_chat_state_v1';
 const PDF_ANNOTATIONS_STORAGE_KEY = 'homedoc_pdf_annotations_v1';
 
