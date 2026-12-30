@@ -1672,21 +1672,55 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
     };
   }, [applyZoomDelta, isPdf]);
 
-  // Dismiss open popovers, sticky notes, selection bar and AI spotlight with Escape
+  // Dismiss open popovers with Escape + Google Drive PDF viewer shortcuts (+, -, 0, 1/2/3)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (pendingSelection) {
+      if (e.key === 'Escape') {
+        if (pendingSelection) {
+          setPendingSelection(null);
+        } else if (annotationsMenuOpen) {
+          setAnnotationsMenuOpen(false);
+        } else if (openNoteId || editingNoteId) {
+          setOpenNoteId(null);
+          setEditingNoteId(null);
+        } else if (selectedHighlightId) {
+          setSelectedHighlightId(null);
+        } else if (spotlight && onClearSpotlight) {
+          onClearSpotlight();
+        }
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const isEditing = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+      if (isEditing || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        applyZoomDelta(0.15);
+      } else if (e.key === '-') {
+        e.preventDefault();
+        applyZoomDelta(-0.15);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        applyZoomDelta(1.05 - scale);
+      } else if (e.key === '1') {
+        e.preventDefault();
+        setToolMode('read');
+      } else if (e.key === '2') {
+        e.preventDefault();
+        setToolMode('highlight');
         setPendingSelection(null);
-      } else if (annotationsMenuOpen) {
-        setAnnotationsMenuOpen(false);
-      } else if (openNoteId || editingNoteId) {
-        setOpenNoteId(null);
-        setEditingNoteId(null);
-      } else if (selectedHighlightId) {
-        setSelectedHighlightId(null);
-      } else if (spotlight && onClearSpotlight) {
-        onClearSpotlight();
+      } else if (e.key === '3') {
+        e.preventDefault();
+        setToolMode('sticky');
+        setPendingSelection(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1699,6 +1733,8 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
     selectedHighlightId,
     spotlight,
     onClearSpotlight,
+    applyZoomDelta,
+    scale,
   ]);
 
   // Capture native text selection in Leggi mode
@@ -1857,7 +1893,7 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
                   ? 'bg-white text-[#0f6b52] shadow-2xs'
                   : 'text-[#55605c] hover:text-[#141414]'
               }`}
-              title="Leggi e seleziona testo"
+              title="Leggi e seleziona testo (1)"
               aria-pressed={toolMode === 'read'}
             >
               <MousePointer className="w-3.5 h-3.5" />
@@ -1883,7 +1919,7 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
                   ? 'shadow-2xs'
                   : 'text-[#55605c] hover:text-[#141414]'
               }`}
-              title="Trascina sul documento per evidenziare a mano"
+              title="Trascina sul documento per evidenziare a mano (2)"
               aria-pressed={toolMode === 'highlight'}
             >
               <Highlighter className="w-3.5 h-3.5" />
@@ -1901,7 +1937,7 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
                   ? 'bg-[#0f6b52] text-white shadow-2xs'
                   : 'text-[#55605c] hover:text-[#141414]'
               }`}
-              title="Clicca un punto qualsiasi del PDF per inserire una nota sticky"
+              title="Clicca un punto qualsiasi del PDF per inserire una nota sticky (3)"
               aria-pressed={toolMode === 'sticky'}
             >
               <StickyNote className="w-3.5 h-3.5" />
@@ -1937,19 +1973,22 @@ export const PdfReaderEditor: React.FC<PdfReaderEditorProps> = ({
               type="button"
               onClick={() => applyZoomDelta(-0.15)}
               className="w-6 h-6 rounded-full flex items-center justify-center text-[#4a524f] hover:bg-white cursor-pointer"
-              title="Riduci zoom (Ctrl / Win + rotella)"
+              title="Riduci zoom (-)"
               aria-label="Riduci zoom"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <span className="text-[11.5px] font-semibold text-[#141414] px-1.5 min-w-[40px] text-center">
+            <span
+              title="Ripristina zoom predefinito (0)"
+              className="text-[11.5px] font-semibold text-[#141414] px-1.5 min-w-[40px] text-center"
+            >
               {Math.round(scale * 100)}%
             </span>
             <button
               type="button"
               onClick={() => applyZoomDelta(0.15)}
               className="w-6 h-6 rounded-full flex items-center justify-center text-[#4a524f] hover:bg-white cursor-pointer"
-              title="Aumenta zoom (Ctrl / Win + rotella)"
+              title="Aumenta zoom (+)"
               aria-label="Aumenta zoom"
             >
               <ZoomIn className="w-3.5 h-3.5" />

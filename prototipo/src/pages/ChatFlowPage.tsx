@@ -339,6 +339,48 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
     setTempSpotlight(null);
   };
 
+  // Chat keyboard shortcuts:
+  // Ctrl+Shift+O (new chat), Ctrl+Shift+H (chat history), Ctrl+Shift+F (toggle Fonti), / (focus prompt)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditing = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'o') {
+          e.preventDefault();
+          handleStartFreshChat();
+          return;
+        }
+        if (key === 'h') {
+          e.preventDefault();
+          handleOpenChatHistory();
+          return;
+        }
+        if (key === 'f') {
+          e.preventDefault();
+          setIsSourcesDrawerOpen((v) => !v);
+          return;
+        }
+      }
+      if (!isEditing && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '/') {
+        e.preventDefault();
+        const ta = document.querySelector<HTMLTextAreaElement>(
+          'textarea[aria-label="Chiedi qualcosa ad House"]'
+        );
+        ta?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   // Close lateral Fonti drawer on Escape
   useEffect(() => {
     if (!isSourcesDrawerOpen) return;
@@ -618,7 +660,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
             type="button"
             onClick={goBack}
             className="w-8 h-7 rounded-full border border-[#616161]/70 flex items-center justify-center text-[#4a524f] hover:bg-[#f2f5f4] transition-colors cursor-pointer shrink-0"
-            title="Indietro"
+            title="Indietro (Alt+←)"
             aria-label="Torna indietro"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -720,7 +762,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                 ? 'bg-[#0f6b52] border-[#0f6b52] text-white'
                 : 'bg-[#f5f7f6] hover:bg-[#e8eeeb] border-[#e2e8e5] text-[#0f6b52]'
             }`}
-            title="Apri pannello Fonti"
+            title="Apri pannello Fonti (Ctrl+Shift+F)"
             aria-label="Apri pannello Fonti"
             aria-expanded={isSourcesDrawerOpen}
           >
@@ -743,7 +785,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
             type="button"
             onClick={handleStartFreshChat}
             className="w-9 h-9 rounded-full bg-[#f5f7f6] hover:bg-[#e8eeeb] border border-[#e4e9e7] flex items-center justify-center text-[#0f6b52] cursor-pointer transition-colors"
-            title="Nuova chat"
+            title="Nuova chat (Ctrl+Shift+O)"
             aria-label="Nuova chat"
           >
             <SquarePen className="w-[17px] h-[17px]" />
@@ -753,7 +795,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
             type="button"
             onClick={handleOpenChatHistory}
             className="w-9 h-9 rounded-full bg-[#f5f7f6] hover:bg-[#e8eeeb] border border-[#e4e9e7] flex items-center justify-center text-[#0f6b52] cursor-pointer transition-colors"
-            title="Cronologia chat"
+            title="Cronologia chat (Ctrl+Shift+H)"
             aria-label="Cronologia chat"
           >
             <History className="w-[17px] h-[17px]" />

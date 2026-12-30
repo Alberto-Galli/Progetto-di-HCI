@@ -166,6 +166,22 @@ export const FloatingHousePrompt: React.FC<FloatingHousePromptProps> = ({ mode }
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [result, handleUndo]);
 
+  // Ctrl+J / Cmd+J toggles the in-place House command bar
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.key.toLowerCase() !== 'j') return;
+      e.preventDefault();
+      if (isExpanded) {
+        handleClose();
+      } else {
+        setIsExpanded(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isExpanded, handleClose]);
+
   // Cleanup pending abort on unmount
   useEffect(() => {
     return () => {
@@ -329,7 +345,7 @@ export const FloatingHousePrompt: React.FC<FloatingHousePromptProps> = ({ mode }
           type="button"
           onClick={() => setIsExpanded(true)}
           className="pointer-events-auto h-10 px-6 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer transition-all duration-200 animate-modal-in bg-[#f1f3f2]/95 hover:bg-[#e3e9e6] border-[#d9dedc] hover:border-[#c4d3cc] shadow-[0_6px_20px_rgba(0,0,0,0.08)]"
-          title={`Modifica ${scopeLabel} in loco con House`}
+          title={`Modifica ${scopeLabel} in loco con House (Ctrl+J)`}
           aria-label={`Apri barra comandi House per ${scopeLabel}`}
         >
           <span className="font-pacifico text-[20px] text-[#0f6b52] leading-none select-none">

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CalendarDays, FolderOpen, History, Upload } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
@@ -44,6 +44,37 @@ export const HomePage: React.FC = () => {
     });
   };
 
+  // Home shortcuts: Shift+U (upload), Ctrl+Shift+H (chat history), / (focus prompt bar)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditing = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        navigateTo('/chat/cronologia', 'Cronologia chat', 'history');
+        return;
+      }
+      if (isEditing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (pendingUploadFiles.length > 0 || document.querySelector('[role="dialog"]')) return;
+      if (e.shiftKey && e.key.toLowerCase() === 'u') {
+        e.preventDefault();
+        quickUploadInputRef.current?.click();
+      } else if (e.key === '/') {
+        e.preventDefault();
+        const ta = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chiedi qualcosa ad House"]');
+        ta?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [navigateTo, pendingUploadFiles.length]);
+
   const handleActivateLiveVoice = () => {
     navigateTo('/voce-live', 'House · Voce', 'voice');
     void startVoiceSession();
@@ -85,6 +116,7 @@ export const HomePage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateTo('/calendar', 'Calendario', 'calendar')}
+            title="Apri il Calendario (Alt+C)"
             className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-white/82 backdrop-blur-xs hover:bg-[#edf5f1] border border-[#e3e8e6] hover:border-[#28b28d]/45 text-[#1c1c1c] shadow-[0_2px_8px_rgba(15,107,82,0.04)] cursor-pointer"
           >
             <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">
@@ -96,6 +128,7 @@ export const HomePage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateTo('/archive', 'Archivio', 'library')}
+            title="Apri l’Archivio documenti (Alt+A)"
             className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-white/82 backdrop-blur-xs hover:bg-[#edf5f1] border border-[#e3e8e6] hover:border-[#28b28d]/45 text-[#1c1c1c] shadow-[0_2px_8px_rgba(15,107,82,0.04)] cursor-pointer"
           >
             <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">
@@ -107,6 +140,7 @@ export const HomePage: React.FC = () => {
           <button
             type="button"
             onClick={() => quickUploadInputRef.current?.click()}
+            title="Carica documenti dal dispositivo (Shift+U)"
             className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-white/82 backdrop-blur-xs hover:bg-[#edf5f1] border border-[#e3e8e6] hover:border-[#28b28d]/45 text-[#1c1c1c] shadow-[0_2px_8px_rgba(15,107,82,0.04)] cursor-pointer"
           >
             <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">
@@ -118,6 +152,7 @@ export const HomePage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigateTo('/chat/cronologia', 'Cronologia chat', 'history')}
+            title="Apri Cronologia chat (Ctrl+Shift+H)"
             className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-white/82 backdrop-blur-xs hover:bg-[#edf5f1] border border-[#e3e8e6] hover:border-[#28b28d]/45 text-[#1c1c1c] shadow-[0_2px_8px_rgba(15,107,82,0.04)] cursor-pointer"
           >
             <span className="w-7 h-7 rounded-xl bg-white border border-[#e7eae9] flex items-center justify-center text-[#0f6b52] group-hover:scale-105 transition-transform">

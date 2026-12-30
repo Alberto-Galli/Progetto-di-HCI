@@ -79,6 +79,7 @@ export const ChromeTabBar: React.FC = () => {
     artisticBackgroundEnabled,
     toggleArtisticBackground,
     navigateTo,
+    goBack,
     switchTab,
     openNewTab,
     closeTab,
@@ -126,10 +127,12 @@ export const ChromeTabBar: React.FC = () => {
     window.location.reload();
   };
 
-  // Keyboard shortcuts: Alt+T (new tab), Alt+W (close active tab)
+  // Global Chrome / Google-style navigation shortcuts:
+  // Alt+T (new tab), Alt+W (close tab), Alt+H (Home), Alt+C (Calendar), Alt+A (Archive),
+  // Alt+ArrowLeft (Back), Alt+1..9 (switch to tab 1..9)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const key = e.key.toLowerCase();
       if (key === 't') {
         e.preventDefault();
@@ -137,11 +140,30 @@ export const ChromeTabBar: React.FC = () => {
       } else if (key === 'w') {
         e.preventDefault();
         closeTab();
+      } else if (key === 'h') {
+        e.preventDefault();
+        navigateTo('/', 'Home', 'home');
+      } else if (key === 'c') {
+        e.preventDefault();
+        navigateTo('/calendar', 'Calendario', 'calendar');
+      } else if (key === 'a') {
+        e.preventDefault();
+        navigateTo('/archive', 'Archivio', 'library');
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goBack();
+      } else if (/^[1-9]$/.test(key)) {
+        const idx = parseInt(key, 10) - 1;
+        const targetTab = tabs[idx];
+        if (targetTab) {
+          e.preventDefault();
+          switchTab(targetTab.id);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [closeTab, openNewTab]);
+  }, [closeTab, goBack, navigateTo, openNewTab, switchTab, tabs]);
 
   const isCrowded = tabs.length >= 6;
 
@@ -152,7 +174,7 @@ export const ChromeTabBar: React.FC = () => {
         type="button"
         onClick={() => navigateTo('/', 'Home', 'home')}
         className="w-10 h-10 mb-1 rounded-[16px] flex items-center justify-center hover:bg-white/75 cursor-pointer shrink-0"
-        title="Torna alla Home"
+        title="Torna alla Home (Alt+H)"
         aria-label="Torna alla Home"
       >
         <span
@@ -335,7 +357,7 @@ export const ChromeTabBar: React.FC = () => {
               ? 'bg-[#def0e5] text-[#0f6b52]'
               : 'bg-[#f2f4f3] text-[#3d4441] hover:bg-[#e6ece9]'
           }`}
-          title="Calendario"
+          title="Calendario (Alt+C)"
           aria-label="Calendario"
         >
           <CalendarDays className="w-[18px] h-[18px]" strokeWidth={2} />
@@ -349,7 +371,7 @@ export const ChromeTabBar: React.FC = () => {
               ? 'bg-[#def0e5] text-[#0f6b52]'
               : 'bg-[#f2f4f3] text-[#3d4441] hover:bg-[#e6ece9]'
           }`}
-          title="Archivio documenti"
+          title="Archivio documenti (Alt+A)"
           aria-label="Archivio documenti"
         >
           <FolderOpen className="w-[18px] h-[18px]" strokeWidth={2} />

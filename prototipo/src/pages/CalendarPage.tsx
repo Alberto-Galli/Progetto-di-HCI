@@ -514,6 +514,70 @@ export const CalendarPage: React.FC = () => {
 
   const [agendaSearch, setAgendaSearch] = useState('');
   const [showPastAgenda, setShowPastAgenda] = useState(false);
+  const agendaSearchRef = useRef<HTMLInputElement | null>(null);
+
+  // Google Calendar-style keyboard shortcuts:
+  // C (new event), T (today), W (week view), M (month view), P/K (prev), N/J (next), / or Ctrl+K (filter)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditing = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        agendaSearchRef.current?.focus();
+        agendaSearchRef.current?.select();
+        return;
+      }
+      if (isEditing || e.ctrlKey || e.metaKey || e.altKey) return;
+      // Skip if any modal dialog is open
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+
+      const key = e.key.toLowerCase();
+      if (key === '/') {
+        e.preventDefault();
+        agendaSearchRef.current?.focus();
+      } else if (key === 'c') {
+        e.preventDefault();
+        openEventModal('appuntamento', selectedCalendarDay ?? todayIso, {
+          date: selectedCalendarDay ?? todayIso,
+          startTime: '09:00',
+          endTime: '10:00',
+          isAllDay: false,
+        });
+      } else if (key === 't') {
+        e.preventDefault();
+        goToTodayMonth();
+      } else if (key === 'w') {
+        e.preventDefault();
+        setCalendarView('week');
+      } else if (key === 'm') {
+        e.preventDefault();
+        setCalendarView('month');
+      } else if (key === 'p' || key === 'k') {
+        e.preventDefault();
+        goToPreviousPeriod();
+      } else if (key === 'n' || key === 'j') {
+        e.preventDefault();
+        goToNextPeriod();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    goToNextPeriod,
+    goToPreviousPeriod,
+    goToTodayMonth,
+    openEventModal,
+    selectedCalendarDay,
+    setCalendarView,
+    todayIso,
+  ]);
 
   // Upcoming (or past) events filtered by optional search query
   const upcomingEvents = useMemo(() => {
@@ -567,7 +631,7 @@ export const CalendarPage: React.FC = () => {
             type="button"
             onClick={goBack}
             className="w-8 h-8 rounded-full border border-[#dce2df] flex items-center justify-center text-[#4a524f] hover:bg-[#f4f6f5] transition-colors cursor-pointer shrink-0"
-            title="Indietro"
+            title="Indietro (Alt+←)"
             aria-label="Torna indietro"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -592,7 +656,11 @@ export const CalendarPage: React.FC = () => {
                 type="button"
                 onClick={goToPreviousPeriod}
                 className="w-8 h-8 rounded-full hover:bg-[#f3f3f3] flex items-center justify-center text-[#141414] cursor-pointer"
-                title={calendarView === 'week' ? 'Settimana precedente' : 'Mese precedente'}
+                title={
+                  calendarView === 'week'
+                    ? 'Settimana precedente (P)'
+                    : 'Mese precedente (P)'
+                }
                 aria-label="Indietro"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -601,7 +669,11 @@ export const CalendarPage: React.FC = () => {
                 type="button"
                 onClick={goToNextPeriod}
                 className="w-8 h-8 rounded-full hover:bg-[#f3f3f3] flex items-center justify-center text-[#141414] cursor-pointer"
-                title={calendarView === 'week' ? 'Settimana successiva' : 'Mese successivo'}
+                title={
+                  calendarView === 'week'
+                    ? 'Settimana successiva (N)'
+                    : 'Mese successivo (N)'
+                }
                 aria-label="Avanti"
               >
                 <ChevronRight className="w-4 h-4" />
@@ -618,6 +690,7 @@ export const CalendarPage: React.FC = () => {
             <button
               type="button"
               onClick={goToTodayMonth}
+              title="Vai a oggi (T)"
               className="h-9 px-4 rounded-full bg-white border border-[#dcdcdc] hover:bg-[#f5f5f5] text-[13.5px] font-semibold text-[#141414] transition-colors cursor-pointer"
             >
               Oggi
@@ -626,6 +699,7 @@ export const CalendarPage: React.FC = () => {
             <select
               value={calendarView}
               onChange={(e) => setCalendarView(e.target.value as CalendarViewMode)}
+              title="Cambia vista: Settimana (W) · Mese (M)"
               aria-label="Seleziona vista calendario"
               className="h-9 px-3.5 rounded-full bg-white border border-[#dcdcdc] hover:bg-[#f5f5f5] text-[13.5px] font-semibold text-[#141414] outline-none cursor-pointer"
             >
@@ -643,6 +717,7 @@ export const CalendarPage: React.FC = () => {
                   isAllDay: false,
                 })
               }
+              title="Nuovo evento (C)"
               className="inline-flex items-center gap-1.5 h-9 px-5 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-[14px] font-semibold text-white shadow-sm transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -677,10 +752,12 @@ export const CalendarPage: React.FC = () => {
           </div>
 
           <input
+            ref={agendaSearchRef}
             type="search"
             value={agendaSearch}
             onChange={(e) => setAgendaSearch(e.target.value)}
             placeholder="Filtra eventi..."
+            title="Filtra eventi (/)"
             aria-label="Filtra eventi in programma"
             className="w-full h-8 px-3 mb-2.5 rounded-full bg-white border border-[#dce3e0] text-[12.5px] text-[#141414] placeholder:text-[#6e7773] shrink-0"
           />

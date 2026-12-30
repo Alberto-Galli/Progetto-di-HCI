@@ -530,6 +530,7 @@ export const LibraryPage: React.FC = () => {
   const activeDragPayloadRef = useRef<DragPayload | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -872,6 +873,92 @@ export const LibraryPage: React.FC = () => {
     selectedDocumentIds.forEach((docId) => triggerPrintDocument(docId));
   };
 
+  // Google Drive-style keyboard shortcuts:
+  // / or Ctrl+K (search), Shift+F (new folder), Shift+U (upload), S (favorites filter),
+  // Ctrl+A (select all visible docs), Ctrl+P (print selected), Backspace (parent folder), Esc (clear selection)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditing = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      if (isEditing) return;
+      if (folderModal || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === 'a') {
+        if (visibleDocs.length > 0) {
+          e.preventDefault();
+          const allSelected = visibleDocs.every((d) => selectedDocumentIds.includes(d.id));
+          if (allSelected) {
+            clearSelectedDocuments();
+          } else {
+            visibleDocs.forEach((d) => {
+              if (!selectedDocumentIds.includes(d.id)) toggleSelectDocument(d.id);
+            });
+          }
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === 'p') {
+        if (selectedDocumentIds.length > 0) {
+          e.preventDefault();
+          selectedDocumentIds.forEach((docId) => triggerPrintDocument(docId));
+        }
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.shiftKey && key === 'f') {
+        e.preventDefault();
+        setFolderModal({ kind: 'create', parentId: activeFolderId });
+      } else if (e.shiftKey && key === 'u') {
+        e.preventDefault();
+        uploadInputRef.current?.click();
+      } else if (!e.shiftKey && key === 's') {
+        e.preventDefault();
+        setShowFavoritesOnly((v) => !v);
+      } else if (e.key === 'Backspace' && activeFolderId) {
+        e.preventDefault();
+        const currentFolder = folders.find((f) => f.id === activeFolderId);
+        setActiveFolderId(currentFolder?.parentId ?? null);
+      } else if (e.key === 'Escape' && selectedDocumentIds.length > 0) {
+        e.preventDefault();
+        clearSelectedDocuments();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeFolderId,
+    clearSelectedDocuments,
+    folderModal,
+    folders,
+    selectedDocumentIds,
+    setActiveFolderId,
+    setShowFavoritesOnly,
+    toggleSelectDocument,
+    triggerPrintDocument,
+    visibleDocs,
+  ]);
+
   return (
     <div className="flex-1 h-full min-h-0 flex flex-col relative overflow-hidden bg-transparent">
       <h1 className="sr-only">Archivio documenti</h1>
@@ -893,7 +980,7 @@ export const LibraryPage: React.FC = () => {
             type="button"
             onClick={handleBackNavigation}
             className="w-10 h-10 rounded-full bg-white/85 backdrop-blur-xs border border-[#d6e0dc] flex items-center justify-center text-[#4a524f] hover:bg-white transition-colors cursor-pointer shrink-0 shadow-2xs"
-            title={activeFolderId ? 'Torna alla cartella precedente' : 'Indietro'}
+            title={activeFolderId ? 'Torna alla cartella precedente (Backspace)' : 'Indietro (Alt+←)'}
             aria-label={activeFolderId ? 'Torna alla cartella precedente' : 'Torna indietro'}
           >
             <ArrowLeft className="w-4 h-4" />
@@ -942,8 +1029,8 @@ export const LibraryPage: React.FC = () => {
             }`}
             title={
               showFavoritesOnly
-                ? 'Mostra tutti i documenti e le cartelle in questo percorso'
-                : 'Filtra solo i documenti preferiti in questo percorso'
+                ? 'Mostra tutti i documenti e le cartelle in questo percorso (S)'
+                : 'Filtra solo i documenti preferiti in questo percorso (S)'
             }
           >
             <Star
@@ -964,9 +1051,13 @@ export const LibraryPage: React.FC = () => {
           </button>
 
           {/* 2. Global Archive Search Bar (flex-1 on the exact same row) */}
-          <div className="flex-1 min-w-[180px] flex items-center gap-2.5 h-10 rounded-full bg-white/85 backdrop-blur-xs border border-[#d8e2de] shadow-2xs focus-within:bg-white focus-within:border-[#28b28d]/60 focus-within:shadow-[0_4px_16px_rgba(15,107,82,0.08)] px-4 transition-all">
+          <div
+            title="Cerca in tutto l’archivio (/)"
+            className="flex-1 min-w-[180px] flex items-center gap-2.5 h-10 rounded-full bg-white/85 backdrop-blur-xs border border-[#d8e2de] shadow-2xs focus-within:bg-white focus-within:border-[#28b28d]/60 focus-within:shadow-[0_4px_16px_rgba(15,107,82,0.08)] px-4 transition-all"
+          >
             <Search className="w-4 h-4 text-[#737b78] shrink-0" />
             <input
+              ref={searchInputRef}
               type="text"
               value={librarySearchQuery}
               onChange={(e) => setLibrarySearchQuery(e.target.value)}
@@ -990,6 +1081,7 @@ export const LibraryPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setFolderModal({ kind: 'create', parentId: activeFolderId })}
+            title="Nuova cartella (Shift+F)"
             className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-[#edf5f1] hover:bg-[#def0e5] border border-[#cde3d8] text-[#0f6b52] text-[13.5px] font-semibold cursor-pointer shrink-0 whitespace-nowrap"
           >
             <FolderPlus className="w-4 h-4 shrink-0" />
@@ -1001,6 +1093,7 @@ export const LibraryPage: React.FC = () => {
             type="button"
             onClick={() => uploadInputRef.current?.click()}
             disabled={isUploading}
+            title="Carica documenti (Shift+U)"
             className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13.5px] font-semibold shadow-xs cursor-pointer disabled:opacity-60 shrink-0 whitespace-nowrap"
           >
             {isUploading ? (
@@ -1307,6 +1400,7 @@ export const LibraryPage: React.FC = () => {
             <button
               type="button"
               onClick={handlePrintSelected}
+              title="Stampa selezionati (Ctrl+P)"
               className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full hover:bg-[#edf5f1] text-[13px] font-semibold text-[#1c1c1c] hover:text-[#0f6b52] cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5 text-[#0f6b52]" />
@@ -1346,7 +1440,7 @@ export const LibraryPage: React.FC = () => {
               type="button"
               onClick={clearSelectedDocuments}
               className="w-8 h-8 rounded-full hover:bg-[#f1f3f2] flex items-center justify-center text-[#6b7270] hover:text-[#141414] cursor-pointer ml-0.5"
-              title="Deseleziona tutto"
+              title="Deseleziona tutto (Esc)"
               aria-label="Deseleziona tutto"
             >
               <X className="w-4 h-4" />

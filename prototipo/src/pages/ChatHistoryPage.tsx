@@ -42,6 +42,7 @@ export const ChatHistoryPage: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const editInputRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (editingId && editInputRef.current) {
@@ -184,17 +185,54 @@ export const ChatHistoryPage: React.FC = () => {
 
   const isSelectionMode = activeSelectedIds.length > 0;
 
-  // Exit multi-select mode with Escape (unless currently renaming an entry)
+  // Keyboard shortcuts: / or Ctrl+K (search), Ctrl+Shift+O (new chat), Ctrl+A (select all), Esc (clear selection)
   useEffect(() => {
-    if (!isSelectionMode || editingId) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      const target = e.target as HTMLElement | null;
+      const isEditing = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        handleCreateNewChat();
+        return;
+      }
+
+      if (isEditing || editingId) return;
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+        if (filteredHistory.length > 0) {
+          e.preventDefault();
+          handleToggleSelectAll();
+        }
+        return;
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+
+      if (e.key === 'Escape' && isSelectionMode) {
         setSelectedIds([]);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isSelectionMode, editingId]);
+  });
 
   const allVisibleSelected =
     filteredHistory.length > 0 && activeSelectedIds.length === filteredHistory.length;
@@ -246,7 +284,7 @@ export const ChatHistoryPage: React.FC = () => {
               type="button"
               onClick={handleBackToChat}
               className="w-8 h-7 rounded-full border border-[#616161] flex items-center justify-center text-[#616161] hover:bg-[#f5f5f5] transition-colors cursor-pointer"
-              title="Indietro"
+              title="Indietro (Alt+←)"
               aria-label="Torna indietro"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -271,7 +309,7 @@ export const ChatHistoryPage: React.FC = () => {
               type="button"
               onClick={handleCreateNewChat}
               className="inline-flex items-center gap-1.5 h-9 px-3.5 sm:px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13px] font-semibold shadow-2xs transition-colors cursor-pointer shrink-0"
-              title="Inizia una nuova chat vuota"
+              title="Inizia una nuova chat vuota (Ctrl+Shift+O)"
               aria-label="Nuova chat"
             >
               <SquarePen className="w-3.5 h-3.5" />
@@ -347,6 +385,7 @@ export const ChatHistoryPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleToggleSelectAll}
+                    title={allVisibleSelected ? 'Deseleziona tutte (Ctrl+A)' : 'Seleziona tutte (Ctrl+A)'}
                     className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[#0f6b52] hover:text-[#0b5641] cursor-pointer"
                   >
                     <span
@@ -374,9 +413,11 @@ export const ChatHistoryPage: React.FC = () => {
                   aria-hidden="true"
                 />
                 <input
+                  ref={searchInputRef}
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
+                  title="Cerca nella cronologia chat (/)"
                   placeholder={
                     activeSection === 'archived'
                       ? 'Cerca nelle chat archiviate…'
