@@ -696,6 +696,9 @@ export const ChatDocumentDiffPanel: React.FC<ChatDocumentDiffPanelProps> = ({
               <p className="text-[13.5px] leading-relaxed text-[#222b28] whitespace-pre-wrap">
                 {summaryText || 'Nessun riepilogo disponibile.'}
               </p>
+              <p className="pt-1.5 border-t border-[#e2ebe6] text-[11px] text-[#737c79]">
+                House è un’AI e può commettere errori: verifica sempre i dati sul documento originale.
+              </p>
             </section>
 
             {/* Passaggio evidenziato */}

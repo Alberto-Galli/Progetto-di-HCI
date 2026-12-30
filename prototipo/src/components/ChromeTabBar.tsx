@@ -15,6 +15,7 @@ import {
   MapPin,
   RotateCcw,
   Sparkles,
+  Snowflake,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import type { AppTabIcon } from '../types/app';
@@ -78,6 +79,8 @@ export const ChromeTabBar: React.FC = () => {
     activeTabId,
     artisticBackgroundEnabled,
     toggleArtisticBackground,
+    christmasModeEnabled,
+    toggleChristmasMode,
     navigateTo,
     goBack,
     switchTab,
@@ -173,7 +176,7 @@ export const ChromeTabBar: React.FC = () => {
       <button
         type="button"
         onClick={() => navigateTo('/', 'Home', 'home')}
-        className="w-10 h-10 mb-1 rounded-[16px] flex items-center justify-center hover:bg-white/75 cursor-pointer shrink-0"
+        className="relative w-10 h-10 mb-1 rounded-[16px] flex items-center justify-center hover:bg-white/75 cursor-pointer shrink-0"
         title="Torna alla Home (Alt+H)"
         aria-label="Torna alla Home"
       >
@@ -183,6 +186,17 @@ export const ChromeTabBar: React.FC = () => {
         >
           H
         </span>
+        {christmasModeEnabled && (
+          <svg
+            viewBox="0 0 24 18"
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-0.5 left-1.5 w-[17px] h-[13px] -rotate-12 drop-shadow-[0_1px_1px_rgba(0,0,0,0.2)]"
+          >
+            <path d="M3 13 C5 4, 13 1, 20 6 C17 6, 15 9, 16 13 Z" fill="#c92a2a" />
+            <circle cx="20.5" cy="7" r="2.3" fill="#ffffff" />
+            <rect x="2" y="11.5" width="15" height="3.8" rx="1.9" fill="#ffffff" stroke="#e4eae8" strokeWidth="0.6" />
+          </svg>
+        )}
       </button>
 
       {/* Elastic Chrome Tab Strip + Pinned "+" Button */}
@@ -481,6 +495,51 @@ export const ChromeTabBar: React.FC = () => {
                     <span
                       className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-200 ${
                         artisticBackgroundEnabled ? 'translate-x-[22px]' : 'translate-x-[3px]'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Modalità natalizia toggle */}
+                <div
+                  className={`mt-2 flex items-center justify-between gap-3 rounded-[12px] border px-3 py-2.5 transition-colors ${
+                    christmasModeEnabled
+                      ? 'bg-[#fdf5f5] border-[#f0d2d2]'
+                      : 'bg-[#f7faf8] border-[#e6ede9]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Snowflake
+                      className={`w-4 h-4 shrink-0 transition-transform duration-300 ${
+                        christmasModeEnabled ? 'text-[#c92a2a] rotate-45' : 'text-[#0f6b52]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-semibold text-[#141414] leading-tight">
+                        Modalità natalizia
+                      </p>
+                      <p className="text-[11.5px] text-[#5e6663] leading-tight mt-0.5">
+                        {christmasModeEnabled ? 'Neve, luci e dettagli festivi' : 'Disattiva'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    data-christmas-toggle="true"
+                    aria-checked={christmasModeEnabled}
+                    aria-label="Attiva o disattiva modalità natalizia"
+                    onClick={toggleChristmasMode}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                      christmasModeEnabled
+                        ? 'bg-[#c92a2a] border-[#c92a2a]'
+                        : 'bg-[#d5ddda] border-[#c4ceca]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                        christmasModeEnabled ? 'translate-x-[22px]' : 'translate-x-[3px]'
                       }`}
                     />
                   </button>

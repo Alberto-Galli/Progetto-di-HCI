@@ -803,21 +803,35 @@ const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         );
 
         const viewport = page.getViewport({ scale });
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const deviceDpr = window.devicePixelRatio || 1;
+        // Supersample canvas backing store for razor-sharp text even on 1x/1.25x displays,
+        // capped at 4096px max edge so high zoom stays fast and memory-safe.
+        const desiredScale = Math.min(Math.max(deviceDpr * 2, 2.5), 4);
+        const maxEdge = Math.max(viewport.width, viewport.height);
+        const maxSafeScale = maxEdge > 0 ? 4096 / maxEdge : desiredScale;
+        const outputScale = Math.max(1, Math.min(desiredScale, maxSafeScale));
 
         const canvas = canvasRef.current;
         if (canvas) {
-          canvas.width = Math.floor(viewport.width * dpr);
-          canvas.height = Math.floor(viewport.height * dpr);
+          canvas.width = Math.floor(viewport.width * outputScale);
+          canvas.height = Math.floor(viewport.height * outputScale);
+          canvas.style.width = `${viewport.width}px`;
+          canvas.style.height = `${viewport.height}px`;
 
-          const ctx = canvas.getContext('2d');
+          const ctx = canvas.getContext('2d', { alpha: false });
           if (ctx) {
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.clearRect(0, 0, viewport.width, viewport.height);
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
             renderTask = page.render({
               canvas,
               canvasContext: ctx,
               viewport,
+              ...(outputScale !== 1
+                ? { transform: [outputScale, 0, 0, outputScale, 0, 0] }
+                : {}),
             });
             await renderTask.promise;
           }

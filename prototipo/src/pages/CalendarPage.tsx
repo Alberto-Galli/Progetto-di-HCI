@@ -30,7 +30,7 @@ import {
   toIsoDate,
   WEEKDAYS_SHORT_IT,
 } from '../agent/calendarUtils';
-import type { CalendarEvent, CalendarViewMode } from '../types/app';
+import type { CalendarEvent } from '../types/app';
 
 function isRecurringEvent(ev: CalendarEvent): boolean {
   return Boolean((ev.recurrence && ev.recurrence.frequency !== 'none') || ev.recurrenceGroupId);
@@ -341,7 +341,25 @@ export const CalendarPage: React.FC = () => {
   const monthScrollRef = useRef<HTMLDivElement | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const [highlightedEventId, setHighlightedEventId] = useState<string | null>(null);
+  const [todayRipples, setTodayRipples] = useState<Array<{ id: number; x: number; y: number }>>([]);
   const todayIso = useMemo(() => getTodayIso(), []);
+
+  const triggerTodayRipple = (e?: React.MouseEvent<HTMLButtonElement>) => {
+    const id = Date.now() + Math.random();
+    let x = 50;
+    let y = 50;
+    if (e && e.currentTarget) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && (e.clientX !== 0 || e.clientY !== 0)) {
+        x = ((e.clientX - rect.left) / rect.width) * 100;
+        y = ((e.clientY - rect.top) / rect.height) * 100;
+      }
+    }
+    setTodayRipples((prev) => [...prev.slice(-3), { id, x, y }]);
+    window.setTimeout(() => {
+      setTodayRipples((prev) => prev.filter((r) => r.id !== id));
+    }, 520);
+  };
 
   // Clear highlight timer on unmount
   useEffect(() => {
@@ -552,6 +570,7 @@ export const CalendarPage: React.FC = () => {
         });
       } else if (key === 't') {
         e.preventDefault();
+        triggerTodayRipple();
         goToTodayMonth();
       } else if (key === 'w') {
         e.preventDefault();
@@ -654,6 +673,7 @@ export const CalendarPage: React.FC = () => {
             <div className="inline-flex items-center rounded-full border border-[#e0e0e0] bg-white p-0.5 shadow-2xs">
               <button
                 type="button"
+                data-ripple="emerald"
                 onClick={goToPreviousPeriod}
                 className="w-8 h-8 rounded-full hover:bg-[#f3f3f3] flex items-center justify-center text-[#141414] cursor-pointer"
                 title={
@@ -667,6 +687,7 @@ export const CalendarPage: React.FC = () => {
               </button>
               <button
                 type="button"
+                data-ripple="emerald"
                 onClick={goToNextPeriod}
                 className="w-8 h-8 rounded-full hover:bg-[#f3f3f3] flex items-center justify-center text-[#141414] cursor-pointer"
                 title={
@@ -689,26 +710,66 @@ export const CalendarPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={goToTodayMonth}
+              onClick={(e) => {
+                triggerTodayRipple(e);
+                goToTodayMonth();
+              }}
               title="Vai a oggi (T)"
-              className="h-9 px-4 rounded-full bg-white border border-[#dcdcdc] hover:bg-[#f5f5f5] text-[13.5px] font-semibold text-[#141414] transition-colors cursor-pointer"
+              className="relative overflow-hidden h-9 px-4 rounded-full bg-white border border-[#dcdcdc] hover:bg-[#f2f7f4] hover:border-[#c3dcd0] active:scale-[0.96] text-[13.5px] font-semibold text-[#141414] transition-all duration-150 cursor-pointer select-none"
             >
-              Oggi
+              {todayRipples.map((ripple) => (
+                <span
+                  key={ripple.id}
+                  aria-hidden="true"
+                  style={{ left: `${ripple.x}%`, top: `${ripple.y}%` }}
+                  className="pointer-events-none absolute w-14 h-14 rounded-full bg-[#0f6b52]/25 animate-google-ripple"
+                />
+              ))}
+              <span className="relative z-10">Oggi</span>
             </button>
 
-            <select
-              value={calendarView}
-              onChange={(e) => setCalendarView(e.target.value as CalendarViewMode)}
-              title="Cambia vista: Settimana (W) · Mese (M)"
+            <div
+              role="group"
               aria-label="Seleziona vista calendario"
-              className="h-9 px-3.5 rounded-full bg-white border border-[#dcdcdc] hover:bg-[#f5f5f5] text-[13.5px] font-semibold text-[#141414] outline-none cursor-pointer"
+              className="relative inline-grid grid-cols-2 items-center h-9 p-0.5 rounded-full bg-[#eef2f0] border border-[#dce4e0]"
             >
-              <option value="week">Settimana</option>
-              <option value="month">Mese</option>
-            </select>
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-full bg-white shadow-xs transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  calendarView === 'month' ? 'translate-x-full' : 'translate-x-0'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => setCalendarView('week')}
+                aria-pressed={calendarView === 'week'}
+                title="Vista Settimana (W)"
+                className={`relative z-10 h-full px-3.5 rounded-full text-[13.5px] font-semibold bg-transparent !shadow-none transition-colors duration-200 cursor-pointer ${
+                  calendarView === 'week'
+                    ? 'text-[#0f6b52]'
+                    : 'text-[#525b58] hover:text-[#141414]'
+                }`}
+              >
+                Settimana
+              </button>
+              <button
+                type="button"
+                onClick={() => setCalendarView('month')}
+                aria-pressed={calendarView === 'month'}
+                title="Vista Mese (M)"
+                className={`relative z-10 h-full px-3.5 rounded-full text-[13.5px] font-semibold bg-transparent !shadow-none transition-colors duration-200 cursor-pointer ${
+                  calendarView === 'month'
+                    ? 'text-[#0f6b52]'
+                    : 'text-[#525b58] hover:text-[#141414]'
+                }`}
+              >
+                Mese
+              </button>
+            </div>
 
             <button
               type="button"
+              data-ripple="light"
               onClick={() =>
                 openEventModal('appuntamento', selectedCalendarDay ?? todayIso, {
                   date: selectedCalendarDay ?? todayIso,

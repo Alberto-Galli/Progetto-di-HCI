@@ -4,10 +4,11 @@ import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
 import { PromptBar } from '../components/PromptBar';
 import { HomeUploadModal } from '../components/HomeUploadModal';
+import { SantaHat } from '../components/ChristmasOverlay';
 import type { DocumentItem, FolderItem } from '../types/app';
 
 export const HomePage: React.FC = () => {
-  const { navigateTo, sendChatMessage } = useAppState();
+  const { navigateTo, sendChatMessage, christmasModeEnabled } = useAppState();
   const { startVoiceSession } = useVoiceAgentContext();
   const quickUploadInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingUploadFiles, setPendingUploadFiles] = useState<File[]>([]);
@@ -96,7 +97,10 @@ export const HomePage: React.FC = () => {
         {/* 1. Central Top Brand Header: "House DOC" with visible space */}
         <header className="flex flex-col items-center text-center select-none shrink-0">
           <h1 className="flex items-baseline justify-center gap-3.5 leading-none">
-            <span className="font-pacifico text-[54px] sm:text-[68px] text-[#0f6b52] tracking-normal">
+            <span className="relative inline-block font-pacifico text-[54px] sm:text-[68px] text-[#0f6b52] tracking-normal">
+              {christmasModeEnabled && (
+                <SantaHat className="absolute -top-[28px] sm:-top-[34px] -left-[16px] sm:-left-[20px] w-[54px] sm:w-[66px] h-[42px] sm:h-[52px] -rotate-[14deg] z-20" />
+              )}
               House
             </span>
             <span className="font-merriweather font-bold text-[42px] sm:text-[52px] text-[#141414] tracking-[0.02em] uppercase">
@@ -105,6 +109,11 @@ export const HomePage: React.FC = () => {
           </h1>
           <p className="font-caveat text-[24px] sm:text-[28px] font-medium text-[#5e6663] mt-2 leading-snug">
             La cura giusta per la tua casa
+            {christmasModeEnabled && (
+              <span className="ml-1.5 text-[#c92a2a]" aria-hidden="true">
+                ❄
+              </span>
+            )}
           </p>
         </header>
 
@@ -115,6 +124,7 @@ export const HomePage: React.FC = () => {
         >
           <button
             type="button"
+            data-ripple="emerald"
             onClick={() => navigateTo('/calendar', 'Calendario', 'calendar')}
             title="Apri il Calendario (Alt+C)"
             className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-white/82 backdrop-blur-xs hover:bg-[#edf5f1] border border-[#e3e8e6] hover:border-[#28b28d]/45 text-[#1c1c1c] shadow-[0_2px_8px_rgba(15,107,82,0.04)] cursor-pointer"
@@ -127,6 +137,7 @@ export const HomePage: React.FC = () => {
 
           <button
             type="button"
+            data-ripple="emerald"
             onClick={() => navigateTo('/archive', 'Archivio', 'library')}
             title="Apri l’Archivio documenti (Alt+A)"
             className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-white/82 backdrop-blur-xs hover:bg-[#edf5f1] border border-[#e3e8e6] hover:border-[#28b28d]/45 text-[#1c1c1c] shadow-[0_2px_8px_rgba(15,107,82,0.04)] cursor-pointer"
@@ -139,6 +150,7 @@ export const HomePage: React.FC = () => {
 
           <button
             type="button"
+            data-ripple="emerald"
             onClick={() => quickUploadInputRef.current?.click()}
             title="Carica documenti dal dispositivo (Shift+U)"
             className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-white/82 backdrop-blur-xs hover:bg-[#edf5f1] border border-[#e3e8e6] hover:border-[#28b28d]/45 text-[#1c1c1c] shadow-[0_2px_8px_rgba(15,107,82,0.04)] cursor-pointer"
@@ -151,6 +163,7 @@ export const HomePage: React.FC = () => {
 
           <button
             type="button"
+            data-ripple="emerald"
             onClick={() => navigateTo('/chat/cronologia', 'Cronologia chat', 'history')}
             title="Apri Cronologia chat (Ctrl+Shift+H)"
             className="group inline-flex items-center gap-2.5 h-11 px-4 sm:px-5 rounded-2xl bg-white/82 backdrop-blur-xs hover:bg-[#edf5f1] border border-[#e3e8e6] hover:border-[#28b28d]/45 text-[#1c1c1c] shadow-[0_2px_8px_rgba(15,107,82,0.04)] cursor-pointer"
@@ -172,6 +185,9 @@ export const HomePage: React.FC = () => {
             onSubmitPrompt={handleHomePromptSubmit}
             onActivateLiveVoice={handleActivateLiveVoice}
           />
+          <p className="mt-2.5 text-center text-[11.5px] text-[#737c79] select-none">
+            House è un’AI e può commettere errori: verifica sempre i dati e le scadenze importanti.
+          </p>
         </section>
       </div>
 

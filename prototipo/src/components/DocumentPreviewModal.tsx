@@ -733,6 +733,10 @@ export const DocumentPreviewModal: React.FC = () => {
                       </ul>
                     </div>
                   )}
+
+                  <p className="pt-3 border-t border-[#e5eeea]/80 text-[11.5px] text-[#737c79]">
+                    House è un’AI e può commettere errori: verifica sempre i dati sul documento originale.
+                  </p>
                 </section>
               )}
             </div>

@@ -16,8 +16,6 @@ import {
   SquarePen,
   History,
   RotateCcw,
-  AlertTriangle,
-  AlertCircle,
   Pencil,
   Trash2,
   Calendar as CalendarIcon,
@@ -32,6 +30,7 @@ import {
   Upload,
   Search,
   ChevronRight,
+  MinusCircle,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
@@ -141,6 +140,8 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
     navigateTo,
     goBack,
     showToast,
+    hasChatUndoSnapshot,
+    undoChatAction,
   } = useAppState();
 
   const { isTtsSpeaking, ttsSourceId, speakText, stopSpeaking, startVoiceSession } =
@@ -157,6 +158,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
   const [sourceArchiveSearch, setSourceArchiveSearch] = useState<string>('');
   const [isSourceFoldersExpanded, setIsSourceFoldersExpanded] = useState<boolean>(false);
   const [isSourceDocsExpanded, setIsSourceDocsExpanded] = useState<boolean>(false);
+  const [expandedSourceFolderIds, setExpandedSourceFolderIds] = useState<string[]>([]);
   const [isUploadingSourceFromPc, setIsUploadingSourceFromPc] = useState<boolean>(false);
   const sourcePcInputRef = useRef<HTMLInputElement | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -433,7 +435,16 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
     setIsEditingHeaderTitle(false);
   };
 
-  const activeSourcesCount = currentSources.filter((s) => s.isActive).length;
+  const docOnlySources = useMemo(
+    () => currentSources.filter((s) => s.kind !== 'folder'),
+    [currentSources]
+  );
+  const totalSourcesCount =
+    docOnlySources.length > 0 ? docOnlySources.length : currentSources.length;
+  const activeSourcesCount =
+    docOnlySources.length > 0
+      ? docOnlySources.filter((s) => s.isActive).length
+      : currentSources.filter((s) => s.isActive).length;
 
   const handleSend = (
     text: string,
@@ -775,8 +786,8 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                   : 'bg-white text-[#0f6b52] border border-[#d6e4dd]'
               }`}
             >
-              {currentSources.length > 0
-                ? `${activeSourcesCount}/${currentSources.length}`
+              {totalSourcesCount > 0
+                ? `${activeSourcesCount}/${totalSourcesCount}`
                 : '0'}
             </span>
           </button>
@@ -1084,8 +1095,8 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                             </button>
                           </div>
                         )}
-                        <div className="bg-[#28b28d]/20 rounded-[19px] px-4 py-2.5 max-w-[580px]">
-                          <p className="text-[15.5px] leading-[1.45] text-[#191919]/85 whitespace-pre-wrap">
+                        <div className="bg-[#28b28d]/30 rounded-[19px] px-4 py-2.5 max-w-[580px]">
+                          <p className="text-[15.5px] leading-[1.45] text-[#141414]/90 whitespace-pre-wrap">
                             {msg.content.split(/(@\[[^\]]+\])/g).map((seg, segIdx) => {
                               const m = seg.match(/^@\[([^\]]+)\]$/);
                               if (!m) return <React.Fragment key={segIdx}>{seg}</React.Fragment>;
@@ -1125,36 +1136,6 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                         />
                       )}
                     </div>
-
-                    {/* Executed Client Tool Actions Pills (honest status: success / warning / error — Problema 3) */}
-                    {msg.executedActions && msg.executedActions.length > 0 && (
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {msg.executedActions.map((act, idx) => {
-                          const status = act.status ?? 'success';
-                          const pillClass =
-                            status === 'error'
-                              ? 'bg-red-50 border-red-200 text-red-800'
-                              : status === 'warning'
-                                ? 'bg-amber-50 border-amber-200 text-amber-800'
-                                : 'bg-[#edf5f1] border-[#cde3d8] text-[#0f6b52]';
-                          return (
-                            <div
-                              key={`${msg.id}-act-${idx}`}
-                              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-[12.5px] font-medium ${pillClass}`}
-                            >
-                              {status === 'error' ? (
-                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                              ) : status === 'warning' ? (
-                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                              ) : (
-                                <Check className="w-3.5 h-3.5 shrink-0" />
-                              )}
-                              <span>{act.summary}</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
 
                     {/* Inline Source Addition Confirmation Card (Confirm before adding non-source Archive docs/folders) */}
                     {msg.pendingSourceProposal && !msg.isStreaming && (() => {
@@ -1312,14 +1293,23 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                       const isSuperseded =
                         prop.status === 'superseded' ||
                         (prop.status === 'pending' && hasNewerProposal);
+                      const isUndone = prop.status === 'undone';
+                      const isMuted = isSuperseded || isUndone;
+                      const isLatestRequestTurn = !messages
+                        .slice(msgIdx + 1)
+                        .some((later) => later.role === 'user');
+                      const canUndoConfirmed =
+                        prop.status === 'confirmed' &&
+                        isLatestRequestTurn &&
+                        hasChatUndoSnapshot(msg.id);
 
                       return (
                         <div
                           data-calendar-proposal-id={prop.id}
                           data-proposal-status={isSuperseded ? 'superseded' : prop.status}
                           className={`rounded-[20px] border p-4 space-y-3 max-w-[540px] transition-colors ${
-                            isSuperseded
-                              ? 'border-[#e1e4e3] bg-[#f4f5f5] opacity-75'
+                            isMuted
+                              ? 'border-[#e1e4e3] bg-[#f4f5f5] opacity-80'
                               : 'border-[#cde3d8] bg-[#f7faf8]'
                           }`}
                         >
@@ -1327,7 +1317,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                             <div className="flex items-center gap-2 min-w-0">
                               <span
                                 className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                                  isSuperseded
+                                  isMuted
                                     ? 'bg-[#e3e6e5] text-[#848d8a]'
                                     : 'bg-[#def0e5] text-[#0f6b52]'
                                 }`}
@@ -1337,16 +1327,22 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                               <div className="min-w-0">
                                 <p
                                   className={`text-[11px] font-semibold uppercase tracking-wider ${
-                                    isSuperseded ? 'text-[#848d8a]' : 'text-[#0f6b52]'
+                                    isMuted ? 'text-[#848d8a]' : 'text-[#0f6b52]'
                                   }`}
                                 >
-                                  {prop.mode === 'update'
-                                    ? 'Modifica evento proposta'
-                                    : 'Nuovo evento proposto'}
+                                  {isUndone
+                                    ? 'Modifica calendario annullata'
+                                    : prop.status === 'confirmed'
+                                      ? prop.mode === 'update'
+                                        ? 'Evento aggiornato'
+                                        : 'Evento aggiunto'
+                                      : prop.mode === 'update'
+                                        ? 'Modifica evento proposta'
+                                        : 'Nuovo evento proposto'}
                                 </p>
                                 <p
                                   className={`text-[15px] font-semibold truncate ${
-                                    isSuperseded ? 'text-[#6c7572]' : 'text-[#141414]'
+                                    isMuted ? 'text-[#6c7572]' : 'text-[#141414]'
                                   }`}
                                 >
                                   {ev.title}
@@ -1359,7 +1355,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                                 Confermato
                               </span>
                             )}
-                            {prop.status === 'cancelled' && (
+                            {(prop.status === 'cancelled' || isUndone) && (
                               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#ecefef] text-[#6b7270] text-[12px] font-semibold shrink-0">
                                 Annullato
                               </span>
@@ -1373,7 +1369,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
 
                           <div
                             className={`text-[13px] space-y-1 pl-1 ${
-                              isSuperseded ? 'text-[#7b8481]' : 'text-[#3a4240]'
+                              isMuted ? 'text-[#7b8481]' : 'text-[#3a4240]'
                             }`}
                           >
                             <p>
@@ -1389,7 +1385,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                               <p className="flex items-center gap-1.5">
                                 <Repeat
                                   className={`w-3.5 h-3.5 ${
-                                    isSuperseded ? 'text-[#8c9491]' : 'text-[#0f6b52]'
+                                    isMuted ? 'text-[#8c9491]' : 'text-[#0f6b52]'
                                   }`}
                                 />
                                 <span>{formatRecurrenceLabel(ev.recurrence)}</span>
@@ -1417,10 +1413,51 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                             )}
                           </div>
 
+                          {prop.status === 'confirmed' && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                data-ripple="light"
+                                onClick={() =>
+                                  openActionLinkInNewTab({
+                                    label: 'Mostra nel Calendario',
+                                    type: 'calendar',
+                                    eventId: prop.createdEventId ?? prop.targetEventId,
+                                    date: ev.date,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13px] font-semibold cursor-pointer"
+                                title="Mostra nel Calendario (apre in una nuova scheda dell’app)"
+                              >
+                                <span>Mostra nel Calendario</span>
+                                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                              </button>
+                              {canUndoConfirmed && (
+                                <button
+                                  type="button"
+                                  data-ripple="emerald"
+                                  data-chat-undo-btn="calendar"
+                                  onClick={() =>
+                                    undoChatAction(msg.id, {
+                                      flowId: docId ? undefined : flowId,
+                                      docId,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white hover:bg-[#f2f4f3] border border-[#d6dedb] text-[#4a5451] text-[13px] font-semibold cursor-pointer"
+                                  title="Annulla l’operazione sul calendario"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Annulla</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+
                           {prop.status === 'pending' && !isSuperseded && (
                             <div className="flex flex-wrap items-center gap-2 pt-1">
                               <button
                                 type="button"
+                                data-ripple="light"
                                 onClick={() =>
                                   confirmCalendarProposal(msg.id, prop.id, {
                                     flowId: docId ? undefined : flowId,
@@ -1438,7 +1475,19 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                                   openEventModal(
                                     ev.type ?? (ev.isAllDay ? 'scadenza' : 'appuntamento'),
                                     ev.date,
-                                    { ...ev }
+                                    {
+                                      ...ev,
+                                      sourceProposal: {
+                                        messageId: msg.id,
+                                        proposalId: prop.id,
+                                        flowId: docId ? undefined : flowId,
+                                        docId,
+                                      },
+                                    },
+                                    {
+                                      openInNewTab: true,
+                                      tabTitle: ev.title ? `Modifica: ${ev.title}` : 'Nuovo evento',
+                                    }
                                   )
                                 }
                                 className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white hover:bg-[#edf5f1] border border-[#cde0d7] text-[#0f6b52] text-[13px] font-semibold cursor-pointer"
@@ -1480,6 +1529,123 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                                 <X className="w-3.5 h-3.5" />
                                 Annulla
                               </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* Unified Archive / Calendar Action Summary Card with Last-Turn Undo */}
+                    {msg.actionSummary && !msg.isStreaming && (() => {
+                      const actSummary = msg.actionSummary;
+                      const isUndone = Boolean(actSummary.undone);
+                      const isLatestRequestTurn = !messages
+                        .slice(msgIdx + 1)
+                        .some((later) => later.role === 'user');
+                      const canUndo =
+                        !isUndone && isLatestRequestTurn && hasChatUndoSnapshot(msg.id);
+                      const isCalendar = actSummary.scope === 'calendar';
+
+                      return (
+                        <div
+                          data-chat-action-summary={actSummary.scope}
+                          data-chat-action-undone={isUndone ? 'true' : 'false'}
+                          className={`rounded-[20px] border p-4 space-y-3 max-w-[540px] transition-colors ${
+                            isUndone
+                              ? 'border-[#e1e4e3] bg-[#f4f5f5] opacity-80'
+                              : 'border-[#cde3d8] bg-[#f7faf8]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                                  isUndone
+                                    ? 'bg-[#e3e6e5] text-[#848d8a]'
+                                    : 'bg-[#def0e5] text-[#0f6b52]'
+                                }`}
+                              >
+                                {isCalendar ? (
+                                  <CalendarIcon className="w-4 h-4" />
+                                ) : (
+                                  <FolderOpen className="w-4 h-4" />
+                                )}
+                              </span>
+                              <div className="min-w-0">
+                                <p
+                                  className={`text-[11px] font-semibold uppercase tracking-wider ${
+                                    isUndone ? 'text-[#848d8a]' : 'text-[#0f6b52]'
+                                  }`}
+                                >
+                                  {isUndone
+                                    ? 'Modifiche annullate'
+                                    : isCalendar
+                                      ? 'Calendario aggiornato'
+                                      : 'Archivio aggiornato'}
+                                </p>
+                                <p
+                                  className={`text-[15px] font-semibold truncate ${
+                                    isUndone ? 'text-[#6c7572]' : 'text-[#141414]'
+                                  }`}
+                                >
+                                  {actSummary.summary}
+                                </p>
+                              </div>
+                            </div>
+                            {isUndone ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#ecefef] text-[#6b7270] text-[12px] font-semibold shrink-0">
+                                Annullato
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#def0e5] text-[#0f6b52] text-[12px] font-semibold shrink-0">
+                                <Check className="w-3.5 h-3.5" />
+                                Applicato
+                              </span>
+                            )}
+                          </div>
+
+                          {actSummary.detail && (
+                            <p
+                              className={`text-[13px] pl-1 ${
+                                isUndone ? 'text-[#7b8481]' : 'text-[#3a4240]'
+                              }`}
+                            >
+                              {actSummary.detail}
+                            </p>
+                          )}
+
+                          {!isUndone && (actSummary.actionLink || canUndo) && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              {actSummary.actionLink && (
+                                <button
+                                  type="button"
+                                  data-ripple="light"
+                                  onClick={() => openActionLinkInNewTab(actSummary.actionLink!)}
+                                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13px] font-semibold cursor-pointer"
+                                  title={`${actSummary.actionLink.label} (apre in una nuova scheda dell’app)`}
+                                >
+                                  <span>{actSummary.actionLink.label || 'Mostra'}</span>
+                                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                                </button>
+                              )}
+                              {canUndo && (
+                                <button
+                                  type="button"
+                                  data-ripple="emerald"
+                                  data-chat-undo-btn={actSummary.scope}
+                                  onClick={() =>
+                                    undoChatAction(msg.id, {
+                                      flowId: docId ? undefined : flowId,
+                                      docId,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white hover:bg-[#f2f4f3] border border-[#d6dedb] text-[#4a5451] text-[13px] font-semibold cursor-pointer"
+                                  title="Annulla le modifiche di questa richiesta"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Annulla</span>
+                                </button>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1628,7 +1794,8 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                     )}
 
                     {/* "Mostra" Buttons + Optional "Recupera documento" Button (valid for current turn + 1 subsequent prompt) */}
-                    {((msg.actionLinks && msg.actionLinks.length > 0) || msg.deletedDocRecovery) &&
+                    {((msg.actionLinks && msg.actionLinks.length > 0) ||
+                      (msg.deletedDocRecovery && !msg.actionSummary)) &&
                       !msg.isStreaming && (
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           {msg.actionLinks?.map((link, idx) => (
@@ -1644,7 +1811,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                             </button>
                           ))}
 
-                          {msg.deletedDocRecovery && (() => {
+                          {msg.deletedDocRecovery && !msg.actionSummary && (() => {
                             const rec = msg.deletedDocRecovery;
                             const isPlural = rec.documentCount > 1;
                             const isExpired =
@@ -1824,7 +1991,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
           </div>
 
           {/* Flex-flow Bottom PromptBar (never covers messages when expanded!) */}
-          <div className="shrink-0 px-4 sm:px-6 pt-2 pb-4 bg-transparent z-10">
+          <div className="shrink-0 px-4 sm:px-6 pt-2 pb-3 bg-transparent z-10">
             <div className={`${leftPaneDoc ? 'max-w-[660px]' : 'max-w-[740px]'} mx-auto`}>
               <PromptBar
                 maxLines={5}
@@ -1832,6 +1999,9 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                 onActivateLiveVoice={handleActivateLiveVoice}
                 mentionableSources={currentSources}
               />
+              <p className="mt-2 text-center text-[11.5px] text-[#737c79] select-none">
+                House è un’AI e può commettere errori: verifica sempre i dati e le scadenze importanti.
+              </p>
             </div>
           </div>
         </div>
@@ -1839,7 +2009,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
         {/* Docked Lateral Fonti Side Panel (overlay below xl to prevent squeezing Split-View) */}
         {isSourcesDrawerOpen && (() => {
           const allSourcesActive =
-            currentSources.length > 0 && activeSourcesCount === currentSources.length;
+            totalSourcesCount > 0 && activeSourcesCount === totalSourcesCount;
 
           const handleToggleAllSources = () => {
             const nextActive = !allSourcesActive;
@@ -1868,7 +2038,7 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                 <div className="flex items-center gap-2 min-w-0">
                   <BookOpen className="w-4 h-4 text-[#0f6b52] shrink-0" />
                   <h2 className="text-[14px] font-semibold text-[#141414] truncate">
-                    Fonti della chat ({activeSourcesCount}/{currentSources.length})
+                    Fonti della chat ({activeSourcesCount}/{totalSourcesCount})
                   </h2>
                 </div>
                 <button
@@ -2143,176 +2313,341 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                     </p>
                   </div>
                 ) : (
-                  currentSources.map((source) => {
-                    const isFolderSource = source.kind === 'folder' && Boolean(source.folderId);
-                    const folderDocCount =
-                      isFolderSource && source.folderId
-                        ? getFolderDescendantDocIds(source.folderId, folders, documents).length
-                        : 0;
-                    const targetDocId = source.docId ?? source.id;
-                    const isInArchive =
-                      isFolderSource ||
-                      source.isInArchive ||
-                      documents.some((d) => d.id === targetDocId);
-                    const justArchived = recentlyArchivedIds.includes(targetDocId);
-                    const matchedSourceDoc = !isFolderSource
-                      ? documents.find((d) => d.id === targetDocId) ?? source.transientDoc
-                      : undefined;
-                    const isUnreadable =
-                      matchedSourceDoc?.readStatus === 'unreadable' ||
-                      matchedSourceDoc?.readStatus === 'too_large';
+                  (() => {
+                    const folderSources = currentSources.filter(
+                      (s) => s.kind === 'folder' && Boolean(s.folderId)
+                    );
+                    const folderChildMap = new Map<string, ChatSourceItem[]>();
+                    const nestedDocIdSet = new Set<string>();
 
-                    return (
-                      <div
-                        key={source.id}
-                        data-source-kind={isFolderSource ? 'folder' : 'document'}
-                        className={`rounded-[13px] px-3 py-2.5 border flex items-center justify-between gap-2 transition-all ${
-                          source.isActive
-                            ? 'bg-[#f6faf8] border-[#dce7e2] hover:bg-[#edf5f1]'
-                            : 'bg-[#f4f5f5] border-[#e7e9e8] opacity-65'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (isFolderSource && source.folderId) {
-                              openActionLinkInNewTab({
-                                label: source.name,
-                                type: 'archive',
-                                folderId: source.folderId,
-                              });
-                            } else {
+                    for (const fSrc of folderSources) {
+                      const descIds = getFolderDescendantDocIds(fSrc.folderId!, folders, documents);
+                      const descSet = new Set(descIds);
+                      const childItems: ChatSourceItem[] = [];
+                      for (const docIdKey of descIds) {
+                        nestedDocIdSet.add(docIdKey);
+                        const existingChild = currentSources.find(
+                          (s) => s.kind !== 'folder' && (s.docId ?? s.id) === docIdKey
+                        );
+                        if (existingChild) {
+                          childItems.push(existingChild);
+                        }
+                      }
+                      for (const s of currentSources) {
+                        if (
+                          s.kind !== 'folder' &&
+                          descSet.has(s.docId ?? s.id) &&
+                          !childItems.some((c) => c.id === s.id)
+                        ) {
+                          childItems.push(s);
+                        }
+                      }
+                      folderChildMap.set(fSrc.id, childItems);
+                    }
+
+                    const standaloneDocSources = currentSources.filter(
+                      (s) => s.kind !== 'folder' && !nestedDocIdSet.has(s.docId ?? s.id)
+                    );
+
+                    const renderDocSourceRow = (source: ChatSourceItem, nested = false) => {
+                      const targetDocId = source.docId ?? source.id;
+                      const isInArchive =
+                        source.isInArchive || documents.some((d) => d.id === targetDocId);
+                      const justArchived = recentlyArchivedIds.includes(targetDocId);
+                      const matchedSourceDoc =
+                        documents.find((d) => d.id === targetDocId) ?? source.transientDoc;
+                      const isUnreadable =
+                        matchedSourceDoc?.readStatus === 'unreadable' ||
+                        matchedSourceDoc?.readStatus === 'too_large';
+
+                      return (
+                        <div
+                          key={source.id}
+                          data-source-kind="document"
+                          data-source-nested={nested ? 'true' : 'false'}
+                          data-source-active={source.isActive ? 'true' : 'false'}
+                          className={`rounded-[12px] ${
+                            nested ? 'px-2.5 py-2' : 'px-3 py-2.5'
+                          } border flex items-center justify-between gap-2 transition-all ${
+                            source.isActive
+                              ? 'bg-[#f6faf8] border-[#dce7e2] hover:bg-[#edf5f1]'
+                              : 'bg-[#f4f5f5] border-[#e7e9e8] opacity-65'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
                               openDocumentInSplitView(targetDocId);
                               if (window.innerWidth < 1024) {
                                 setIsSourcesDrawerOpen(false);
                               }
-                            }
-                          }}
-                          className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
-                          title={
-                            isFolderSource
-                              ? `Apri cartella ${source.name} in Archivio`
-                              : `Apri ${source.name} nell’editor a sinistra`
-                          }
-                        >
-                          {isFolderSource ? (
-                            <FolderOpen
-                              className="w-4 h-4 shrink-0"
-                              style={{ color: source.folderColor || '#0f6b52' }}
-                            />
-                          ) : (
+                            }}
+                            className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                            title={`Apri ${source.name} nell’editor a sinistra`}
+                          >
                             <FileText
-                              className={`w-4 h-4 shrink-0 ${
+                              className={`w-3.5 h-3.5 shrink-0 ${
                                 isUnreadable ? 'text-red-600' : 'text-[#d13b3b]'
                               }`}
                             />
-                          )}
-                          <div className="min-w-0">
-                            <span className="block text-[13px] font-medium text-[#141414] truncate">
-                              {source.name}
-                            </span>
-                            {isFolderSource ? (
-                              <span className="block text-[11px] text-[#5e6663]">
-                                {!source.isActive
-                                  ? 'Esclusa dalla chat'
-                                  : `Cartella · ${folderDocCount} ${
-                                      folderDocCount === 1 ? 'documento' : 'documenti'
-                                    }`}
+                            <div className="min-w-0">
+                              <span
+                                className={`block ${
+                                  nested ? 'text-[12.5px]' : 'text-[13px]'
+                                } font-medium text-[#141414] truncate`}
+                              >
+                                {source.name}
                               </span>
-                            ) : isUnreadable ? (
-                              <span className="block text-[10.5px] text-red-700 font-semibold">
-                                {matchedSourceDoc?.readStatus === 'too_large'
-                                  ? 'Troppo grande'
-                                  : 'Illeggibile'}
-                              </span>
-                            ) : !source.isActive ? (
-                              <span className="block text-[10.5px] text-[#6b7270] font-semibold">
-                                Escluso dalla chat
-                              </span>
-                            ) : !isInArchive ? (
-                              <span className="block text-[10.5px] text-[#6b7270]">
-                                Allegato da PC · {source.size}
-                              </span>
-                            ) : (
-                              <span className="block text-[10.5px] text-[#6b7270]">
-                                {source.format} · {source.size}
-                              </span>
-                            )}
-                          </div>
-                        </button>
+                              {isUnreadable ? (
+                                <span className="block text-[10.5px] text-red-700 font-semibold">
+                                  {matchedSourceDoc?.readStatus === 'too_large'
+                                    ? 'Troppo grande'
+                                    : 'Illeggibile'}
+                                </span>
+                              ) : !source.isActive ? (
+                                <span className="block text-[10.5px] text-[#6b7270] font-semibold">
+                                  Escluso dalla chat
+                                </span>
+                              ) : !isInArchive ? (
+                                <span className="block text-[10.5px] text-[#6b7270]">
+                                  Allegato da PC · {source.size}
+                                </span>
+                              ) : (
+                                <span className="block text-[10.5px] text-[#6b7270]">
+                                  {source.format} · {source.size}
+                                </span>
+                              )}
+                            </div>
+                          </button>
 
-                        <div className="flex items-center gap-1 shrink-0">
-                          {!isInArchive ? (
+                          <div className="flex items-center gap-1 shrink-0">
+                            {!isInArchive ? (
+                              <button
+                                type="button"
+                                onClick={() => setSourcePendingArchive(source)}
+                                className="inline-flex items-center gap-1 h-7 px-2 rounded-full bg-white hover:bg-[#0f6b52] text-[#0f6b52] hover:text-white border border-[#cde0d7] text-[11px] font-semibold transition-colors cursor-pointer"
+                                title="Salva in Archivio"
+                                aria-label={`Salva ${source.name} in Archivio`}
+                              >
+                                <FolderPlus className="w-3 h-3" />
+                                <span>Archivia</span>
+                              </button>
+                            ) : justArchived ? (
+                              <span
+                                className="w-7 h-7 rounded-full bg-[#def0e5] text-[#0f6b52] flex items-center justify-center"
+                                title="Salvato in Archivio"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </span>
+                            ) : null}
+
                             <button
                               type="button"
-                              onClick={() => setSourcePendingArchive(source)}
-                              className="inline-flex items-center gap-1 h-7 px-2 rounded-full bg-white hover:bg-[#0f6b52] text-[#0f6b52] hover:text-white border border-[#cde0d7] text-[11px] font-semibold transition-colors cursor-pointer"
-                              title="Salva in Archivio"
-                              aria-label={`Salva ${source.name} in Archivio`}
+                              data-toggle-doc-source={targetDocId}
+                              onClick={() => {
+                                if (demoMode) {
+                                  setDemoSources((prev) =>
+                                    prev.map((s) =>
+                                      s.id === source.id ? { ...s, isActive: !s.isActive } : s
+                                    )
+                                  );
+                                } else {
+                                  toggleChatSource(flowId, source.id, docId);
+                                }
+                              }}
+                              className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
+                              title={
+                                source.isActive
+                                  ? 'Escludi fonte dalla chat'
+                                  : 'Includi fonte nella chat'
+                              }
+                              aria-label={
+                                source.isActive
+                                  ? `Escludi ${source.name} dalla chat`
+                                  : `Includi ${source.name} nella chat`
+                              }
                             >
-                              <FolderPlus className="w-3 h-3" />
-                              <span>Archivia</span>
+                              {source.isActive ? (
+                                <CheckCircle2 className="w-4 h-4 text-[#0f6b52]" />
+                              ) : (
+                                <Circle className="w-4 h-4 text-[#7d8683]" />
+                              )}
                             </button>
-                          ) : justArchived ? (
-                            <span
-                              className="w-7 h-7 rounded-full bg-[#def0e5] text-[#0f6b52] flex items-center justify-center"
-                              title="Salvato in Archivio"
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (demoMode) {
+                                  setDemoSources((prev) => prev.filter((s) => s.id !== source.id));
+                                } else {
+                                  removeChatSource(flowId, source.id, docId);
+                                }
+                              }}
+                              className="w-7 h-7 rounded-full flex items-center justify-center text-[#5e6663] hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                              title="Rimuovi fonte dalla chat"
+                              aria-label={`Rimuovi ${source.name} dalla chat`}
                             >
-                              <Check className="w-3.5 h-3.5" />
-                            </span>
-                          ) : null}
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (demoMode) {
-                                setDemoSources((prev) =>
-                                  prev.map((s) =>
-                                    s.id === source.id ? { ...s, isActive: !s.isActive } : s
-                                  )
-                                );
-                              } else {
-                                toggleChatSource(flowId, source.id, docId);
-                              }
-                            }}
-                            className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
-                            title={
-                              source.isActive
-                                ? 'Escludi fonte dalla chat'
-                                : 'Includi fonte nella chat'
-                            }
-                            aria-label={
-                              source.isActive
-                                ? 'Escludi fonte dalla chat'
-                                : 'Includi fonte nella chat'
-                            }
-                          >
-                            {source.isActive ? (
-                              <CheckCircle2 className="w-4 h-4 text-[#0f6b52]" />
-                            ) : (
-                              <Circle className="w-4 h-4 text-[#7d8683]" />
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (demoMode) {
-                                setDemoSources((prev) => prev.filter((s) => s.id !== source.id));
-                              } else {
-                                removeChatSource(flowId, source.id, docId);
-                              }
-                            }}
-                            className="w-7 h-7 rounded-full flex items-center justify-center text-[#5e6663] hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
-                            title="Rimuovi fonte dalla chat"
-                            aria-label={`Rimuovi ${source.name} dalla chat`}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
-                      </div>
+                      );
+                    };
+
+                    return (
+                      <>
+                        {folderSources.map((source) => {
+                          const childItems = folderChildMap.get(source.id) ?? [];
+                          const totalChildren = childItems.length;
+                          const activeChildren = childItems.filter((c) => c.isActive).length;
+                          const allChildrenActive =
+                            totalChildren > 0 ? activeChildren === totalChildren : source.isActive;
+                          const someChildrenActive =
+                            totalChildren > 0 &&
+                            activeChildren > 0 &&
+                            activeChildren < totalChildren;
+                          const isExpanded = expandedSourceFolderIds.includes(source.id);
+
+                          const toggleExpand = () => {
+                            setExpandedSourceFolderIds((prev) =>
+                              prev.includes(source.id)
+                                ? prev.filter((id) => id !== source.id)
+                                : [...prev, source.id]
+                            );
+                          };
+
+                          return (
+                            <div
+                              key={source.id}
+                              data-source-kind="folder"
+                              data-folder-source-id={source.folderId}
+                              className="space-y-1.5"
+                            >
+                              <div
+                                className={`rounded-[13px] px-2.5 py-2.5 border flex items-center justify-between gap-1.5 transition-all ${
+                                  allChildrenActive || someChildrenActive
+                                    ? 'bg-[#f6faf8] border-[#dce7e2] hover:bg-[#edf5f1]'
+                                    : 'bg-[#f4f5f5] border-[#e7e9e8] opacity-65'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  data-expand-folder-source={source.folderId}
+                                  onClick={toggleExpand}
+                                  className="w-6 h-6 rounded-full hover:bg-[#e1ece7] flex items-center justify-center text-[#4c5954] shrink-0 cursor-pointer transition-colors"
+                                  title={
+                                    isExpanded
+                                      ? `Comprimi cartella ${source.name}`
+                                      : `Espandi documenti in ${source.name}`
+                                  }
+                                  aria-label={
+                                    isExpanded
+                                      ? `Comprimi cartella ${source.name}`
+                                      : `Espandi documenti in ${source.name}`
+                                  }
+                                  aria-expanded={isExpanded}
+                                >
+                                  <ChevronRight
+                                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                                      isExpanded ? 'rotate-90 text-[#0f6b52]' : ''
+                                    }`}
+                                  />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={toggleExpand}
+                                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                                  title={
+                                    isExpanded
+                                      ? `Comprimi ${source.name}`
+                                      : `Mostra i ${totalChildren} documenti in ${source.name}`
+                                  }
+                                >
+                                  <FolderOpen
+                                    className="w-4 h-4 shrink-0"
+                                    style={{ color: source.folderColor || '#0f6b52' }}
+                                  />
+                                  <div className="min-w-0">
+                                    <span className="block text-[13px] font-semibold text-[#141414] truncate">
+                                      {source.name}
+                                    </span>
+                                    <span className="block text-[11px] text-[#5e6663]">
+                                      {totalChildren === 0
+                                        ? 'Cartella vuota'
+                                        : activeChildren === 0
+                                          ? 'Esclusa dalla chat'
+                                          : someChildrenActive
+                                            ? `${activeChildren}/${totalChildren} documenti attivi`
+                                            : `${totalChildren} ${
+                                                totalChildren === 1 ? 'documento' : 'documenti'
+                                              }`}
+                                    </span>
+                                  </div>
+                                </button>
+
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    data-toggle-folder-source={source.folderId}
+                                    onClick={() => {
+                                      if (!demoMode) {
+                                        toggleChatSource(flowId, source.id, docId);
+                                      }
+                                    }}
+                                    className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
+                                    title={
+                                      allChildrenActive
+                                        ? `Deseleziona cartella ${source.name} e tutti i suoi documenti`
+                                        : `Seleziona cartella ${source.name} e tutti i suoi documenti`
+                                    }
+                                    aria-label={
+                                      allChildrenActive
+                                        ? `Deseleziona cartella ${source.name}`
+                                        : `Seleziona cartella ${source.name}`
+                                    }
+                                  >
+                                    {allChildrenActive ? (
+                                      <CheckCircle2 className="w-4 h-4 text-[#0f6b52]" />
+                                    ) : someChildrenActive ? (
+                                      <MinusCircle className="w-4 h-4 text-[#0f6b52]" />
+                                    ) : (
+                                      <Circle className="w-4 h-4 text-[#7d8683]" />
+                                    )}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (!demoMode) {
+                                        removeChatSource(flowId, source.id, docId);
+                                      }
+                                    }}
+                                    className="w-7 h-7 rounded-full flex items-center justify-center text-[#5e6663] hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
+                                    title={`Rimuovi cartella ${source.name} e i suoi documenti dalle Fonti`}
+                                    aria-label={`Rimuovi ${source.name} dalla chat`}
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {isExpanded && childItems.length > 0 && (
+                                <div
+                                  data-folder-children={source.folderId}
+                                  className="ml-3.5 pl-2.5 border-l-2 border-[#d4e5dd] space-y-1.5"
+                                >
+                                  {childItems.map((child) => renderDocSourceRow(child, true))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {standaloneDocSources.map((source) => renderDocSourceRow(source, false))}
+                      </>
                     );
-                  })
+                  })()
                 )}
               </div>
             </aside>

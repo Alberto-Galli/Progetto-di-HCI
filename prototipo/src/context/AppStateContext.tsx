@@ -267,8 +267,9 @@ export interface AppStateContextValue extends AppStateData {
   confirmCalendarProposal: (
     messageId: string,
     proposalId: string,
-    context: { flowId?: ChatFlowId; docId?: string }
-  ) => void;
+    context: { flowId?: ChatFlowId; docId?: string },
+    overrideInput?: NewEventInput
+  ) => unknown;
   cancelCalendarProposal: (
     messageId: string,
     proposalId: string,
@@ -282,6 +283,11 @@ export interface AppStateContextValue extends AppStateData {
   cancelSourceProposal: (
     messageId: string,
     proposalId: string,
+    context: { flowId?: ChatFlowId; docId?: string }
+  ) => void;
+  hasChatUndoSnapshot: (messageId: string) => boolean;
+  undoChatAction: (
+    messageId: string,
     context: { flowId?: ChatFlowId; docId?: string }
   ) => void;
   revertDocumentDiff: (
@@ -340,7 +346,8 @@ export interface AppStateContextValue extends AppStateData {
   openEventModal: (
     type?: CalendarEventType,
     prefillDate?: string,
-    extraPrefill?: Omit<EventModalPrefill, 'eventId'>
+    extraPrefill?: Omit<EventModalPrefill, 'eventId'>,
+    options?: { openInNewTab?: boolean; tabTitle?: string }
   ) => void;
   openEditEventModal: (eventId: string) => void;
   openViewEventModal: (eventId: string) => void;
@@ -378,6 +385,10 @@ export interface AppStateContextValue extends AppStateData {
   artisticBackgroundEnabled: boolean;
   setArtisticBackgroundEnabled: (enabled: boolean) => void;
   toggleArtisticBackground: () => void;
+
+  christmasModeEnabled: boolean;
+  setChristmasModeEnabled: (enabled: boolean) => void;
+  toggleChristmasMode: () => void;
 
   // Global Toast & Undo Notifications
   showToast: (
@@ -755,6 +766,35 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   }, []);
 
+  const [christmasModeEnabled, setChristmasModeEnabledState] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('homedoc_christmas_mode_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const setChristmasModeEnabled = useCallback((enabled: boolean) => {
+    setChristmasModeEnabledState(enabled);
+    try {
+      window.localStorage.setItem('homedoc_christmas_mode_v1', enabled ? 'true' : 'false');
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
+  const toggleChristmasMode = useCallback(() => {
+    setChristmasModeEnabledState((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('homedoc_christmas_mode_v1', next ? 'true' : 'false');
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
   const [highlightedArchiveDocIds, setHighlightedArchiveDocIdsState] = useState<string[]>([]);
   const [highlightedArchiveFolderIds, setHighlightedArchiveFolderIdsState] = useState<string[]>([]);
   const [highlightedArchiveBadge, setHighlightedArchiveBadgeState] = useState<string>('Nuovo');
@@ -807,6 +847,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const chatAbortControllerRef = useRef<AbortController | null>(null);
   const chatStreamIntervalRef = useRef<number | null>(null);
   const activeStreamFinalizeRef = useRef<(() => void) | null>(null);
+  const chatUndoSnapshotsRef = useRef<Map<string, InPlaceSnapshot>>(new Map());
+  const captureInPlaceSnapshotRef = useRef<((scope: InPlaceScope) => InPlaceSnapshot) | null>(null);
+  const restoreInPlaceSnapshotRef = useRef<
+    ((snapshot: InPlaceSnapshot, options?: { silent?: boolean }) => void) | null
+  >(null);
   const confirmCalendarProposalRef = useRef<
     | ((
         messageId: string,
@@ -818,6 +863,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         title: string;
         timeLabel: string;
         mode: 'create' | 'update';
+        undoSnapshot?: InPlaceSnapshot;
       } | null)
     | null
   >(null);
@@ -2620,6 +2666,20 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
+  // Adding a folder always adds BOTH the folder item AND every individual descendant document source
+  const buildFolderAndChildSources = useCallback(
+    (folder: FolderItem, allFolders: FolderItem[], allDocs: DocumentItem[]): ChatSourceItem[] => {
+      const folderSource = buildChatSourceFromFolder(folder, allFolders, allDocs);
+      const childDocIds = getFolderDescendantDocIds(folder.id, allFolders, allDocs);
+      const childSources = childDocIds
+        .map((id) => allDocs.find((d) => d.id === id))
+        .filter((d): d is DocumentItem => Boolean(d))
+        .map((d) => buildChatSourceFromDoc(d, allDocs));
+      return [folderSource, ...childSources];
+    },
+    [buildChatSourceFromDoc, buildChatSourceFromFolder]
+  );
+
   const mergeChatSources = useCallback(
     (existing: ChatSourceItem[], incoming: ChatSourceItem[]): ChatSourceItem[] => {
       if (incoming.length === 0) return existing;
@@ -2786,8 +2846,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const incomingDocSources = passedDocs.map((d) =>
         buildChatSourceFromDoc(d, stateRef.current.documents)
       );
-      const incomingFolderSources = passedFolders.map((f) =>
-        buildChatSourceFromFolder(f, stateRef.current.folders, stateRef.current.documents)
+      const incomingFolderSources = passedFolders.flatMap((f) =>
+        buildFolderAndChildSources(f, stateRef.current.folders, stateRef.current.documents)
       );
       let nextSources = mergeChatSources(baseSources, [
         ...incomingFolderSources,
@@ -2936,31 +2996,30 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           if (confirmed) {
             const actionWord = confirmed.mode === 'update' ? 'aggiornato' : 'aggiunto';
             const dateLong = formatItalianLongDate(confirmed.date);
+            const replyMsgId = `msg-a-${Date.now()}`;
+            if (confirmed.undoSnapshot) {
+              chatUndoSnapshotsRef.current.delete(pendingMatch.messageId);
+              chatUndoSnapshotsRef.current.set(replyMsgId, confirmed.undoSnapshot);
+            }
             const replyMsg: ChatMessage = {
-              id: `msg-a-${Date.now()}`,
+              id: replyMsgId,
               role: 'assistant',
               content: `Fatto! Ho ${actionWord} l’evento **${confirmed.title}** nel tuo calendario per il **${dateLong}** (${confirmed.timeLabel}).`,
               timestamp: now,
               modality: 'text',
               sourceBadge: 'House · Conferma diretta',
-              executedActions: [
-                {
-                  summary:
-                    confirmed.mode === 'update'
-                      ? `Evento aggiornato: "${confirmed.title}"`
-                      : `Evento aggiunto: "${confirmed.title}"`,
-                  ctaType: 'calendar',
-                  status: 'success',
-                },
-              ],
-              actionLinks: [
-                {
+              actionSummary: {
+                scope: 'calendar',
+                summary:
+                  confirmed.mode === 'update' ? '1 evento aggiornato' : '1 evento aggiunto',
+                detail: `${confirmed.title} · ${dateLong} (${confirmed.timeLabel})`,
+                actionLink: {
                   label: 'Mostra nel Calendario',
                   type: 'calendar',
                   eventId: confirmed.eventId,
                   date: confirmed.date,
                 },
-              ],
+              },
             };
             setChatThreads((prev) => {
               const updatedList = [...(prev[flowId] ?? nextMessagesAfterUser), replyMsg];
@@ -2989,6 +3048,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
       setIsChatProcessing(true);
 
+      const preArchiveSnap = captureInPlaceSnapshotRef.current?.('archive');
+      const preCalendarSnap = captureInPlaceSnapshotRef.current?.('calendar');
+
       void runTextAgent({
         prompt: trimmed,
         history: historyBefore,
@@ -3009,6 +3071,13 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           chatAbortControllerRef.current = null;
 
           const msgId = `msg-a-${Date.now()}`;
+          if (reply.actionSummary) {
+            const snapToSave =
+              reply.actionSummary.scope === 'archive' ? preArchiveSnap : preCalendarSnap;
+            if (snapToSave) {
+              chatUndoSnapshotsRef.current.set(msgId, snapToSave);
+            }
+          }
           const timestamp = new Date().toLocaleTimeString('it-IT', {
             hour: '2-digit',
             minute: '2-digit',
@@ -3051,6 +3120,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ...(reply.pendingSourceProposal
               ? { pendingSourceProposal: reply.pendingSourceProposal }
               : {}),
+            ...(reply.actionSummary ? { actionSummary: reply.actionSummary } : {}),
             ...(reply.documentDiffs && reply.documentDiffs.length > 0
               ? { documentDiffs: reply.documentDiffs }
               : {}),
@@ -3247,8 +3317,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const incomingExtraSources = (extraAttachedDocs ?? []).map((d) =>
         buildChatSourceFromDoc(d, stateRef.current.documents)
       );
-      const incomingFolderSources = passedFolders.map((f) =>
-        buildChatSourceFromFolder(f, stateRef.current.folders, stateRef.current.documents)
+      const incomingFolderSources = passedFolders.flatMap((f) =>
+        buildFolderAndChildSources(f, stateRef.current.folders, stateRef.current.documents)
       );
       let nextDocSources = mergeChatSources(initialPrimarySource, [
         ...incomingFolderSources,
@@ -3386,31 +3456,30 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           if (confirmed) {
             const actionWord = confirmed.mode === 'update' ? 'aggiornato' : 'aggiunto';
             const dateLong = formatItalianLongDate(confirmed.date);
+            const replyMsgId = `msg-da-${Date.now()}`;
+            if (confirmed.undoSnapshot) {
+              chatUndoSnapshotsRef.current.delete(pendingMatch.messageId);
+              chatUndoSnapshotsRef.current.set(replyMsgId, confirmed.undoSnapshot);
+            }
             const replyMsg: ChatMessage = {
-              id: `msg-da-${Date.now()}`,
+              id: replyMsgId,
               role: 'assistant',
               content: `Fatto! Ho ${actionWord} l’evento **${confirmed.title}** nel tuo calendario per il **${dateLong}** (${confirmed.timeLabel}).`,
               timestamp: now,
               modality: 'text',
               sourceBadge: 'House · Conferma diretta',
-              executedActions: [
-                {
-                  summary:
-                    confirmed.mode === 'update'
-                      ? `Evento aggiornato: "${confirmed.title}"`
-                      : `Evento aggiunto: "${confirmed.title}"`,
-                  ctaType: 'calendar',
-                  status: 'success',
-                },
-              ],
-              actionLinks: [
-                {
+              actionSummary: {
+                scope: 'calendar',
+                summary:
+                  confirmed.mode === 'update' ? '1 evento aggiornato' : '1 evento aggiunto',
+                detail: `${confirmed.title} · ${dateLong} (${confirmed.timeLabel})`,
+                actionLink: {
                   label: 'Mostra nel Calendario',
                   type: 'calendar',
                   eventId: confirmed.eventId,
                   date: confirmed.date,
                 },
-              ],
+              },
             };
             setDocumentChatThreads((prev) => {
               const updatedList = [...(prev[docId] ?? nextDocMessagesAfterUser), replyMsg];
@@ -3443,6 +3512,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
       setIsChatProcessing(true);
 
+      const preDocArchiveSnap = captureInPlaceSnapshotRef.current?.('archive');
+      const preDocCalendarSnap = captureInPlaceSnapshotRef.current?.('calendar');
+
       void runTextAgent({
         prompt: trimmed,
         history: historyBefore,
@@ -3463,6 +3535,13 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           chatAbortControllerRef.current = null;
 
           const msgId = `msg-da-${Date.now()}`;
+          if (reply.actionSummary) {
+            const snapToSave =
+              reply.actionSummary.scope === 'archive' ? preDocArchiveSnap : preDocCalendarSnap;
+            if (snapToSave) {
+              chatUndoSnapshotsRef.current.set(msgId, snapToSave);
+            }
+          }
           const timestamp = new Date().toLocaleTimeString('it-IT', {
             hour: '2-digit',
             minute: '2-digit',
@@ -3557,6 +3636,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                             ...(reply.pendingSourceProposal
                               ? { pendingSourceProposal: reply.pendingSourceProposal }
                               : {}),
+                            ...(reply.actionSummary ? { actionSummary: reply.actionSummary } : {}),
                             ...(reply.documentDiffs && reply.documentDiffs.length > 0
                               ? { documentDiffs: reply.documentDiffs }
                               : {}),
@@ -3600,6 +3680,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 ...(reply.pendingCalendarProposal
                   ? { pendingCalendarProposal: reply.pendingCalendarProposal }
                   : {}),
+                ...(reply.pendingSourceProposal
+                  ? { pendingSourceProposal: reply.pendingSourceProposal }
+                  : {}),
+                ...(reply.actionSummary ? { actionSummary: reply.actionSummary } : {}),
                 ...(reply.documentDiffs && reply.documentDiffs.length > 0
                   ? { documentDiffs: reply.documentDiffs }
                   : {}),
@@ -4123,24 +4207,75 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const toggleChatSource = useCallback(
     (flowId: ChatFlowId, sourceId: string, docId?: string) => {
+      const applyToggle = (list: ChatSourceItem[]): ChatSourceItem[] => {
+        const liveFolders = stateRef.current.folders;
+        const liveDocs = stateRef.current.documents;
+        const target = list.find((s) => s.id === sourceId);
+        if (!target) return list;
+
+        // 1. Toggling a FOLDER source -> automatically selects or deselects ALL its child documents!
+        if (target.kind === 'folder' && target.folderId) {
+          const descendantIds = new Set(
+            getFolderDescendantDocIds(target.folderId, liveFolders, liveDocs)
+          );
+          const childItems = list.filter(
+            (s) => s.kind !== 'folder' && descendantIds.has(s.docId ?? s.id)
+          );
+          const allChildrenCurrentlyActive =
+            childItems.length > 0 ? childItems.every((c) => c.isActive) : target.isActive;
+          const nextActive = !allChildrenCurrentlyActive;
+
+          return list.map((s) => {
+            if (s.id === sourceId) return { ...s, isActive: nextActive };
+            if (s.kind !== 'folder' && descendantIds.has(s.docId ?? s.id)) {
+              return { ...s, isActive: nextActive };
+            }
+            return s;
+          });
+        }
+
+        // 2. Toggling a single DOCUMENT source -> flips that doc and syncs any parent folder source
+        const toggledDocId = target.docId ?? target.id;
+        const afterDocToggle = list.map((s) =>
+          s.id === sourceId ? { ...s, isActive: !s.isActive } : s
+        );
+
+        return afterDocToggle.map((s) => {
+          if (s.kind === 'folder' && s.folderId) {
+            const descIds = new Set(getFolderDescendantDocIds(s.folderId, liveFolders, liveDocs));
+            if (descIds.has(toggledDocId)) {
+              const children = afterDocToggle.filter(
+                (item) => item.kind !== 'folder' && descIds.has(item.docId ?? item.id)
+              );
+              const anyChildActive = children.some((c) => c.isActive);
+              return { ...s, isActive: anyChildActive };
+            }
+          }
+          return s;
+        });
+      };
+
       if (docId) {
         setDocumentChatSources((prev) => {
-          const list = prev[docId] ?? [];
+          const updated = applyToggle(prev[docId] ?? []);
+          stateRef.current = {
+            ...stateRef.current,
+            documentChatSources: { ...stateRef.current.documentChatSources, [docId]: updated },
+          };
           return {
             ...prev,
-            [docId]: list.map((s) =>
-              s.id === sourceId ? { ...s, isActive: !s.isActive } : s
-            ),
+            [docId]: updated,
           };
         });
         return;
       }
 
       setChatSources((prev) => {
-        const list = prev[flowId] ?? [];
-        const updated = list.map((s) =>
-          s.id === sourceId ? { ...s, isActive: !s.isActive } : s
-        );
+        const updated = applyToggle(prev[flowId] ?? []);
+        stateRef.current = {
+          ...stateRef.current,
+          chatSources: { ...stateRef.current.chatSources, [flowId]: updated },
+        };
         setSourceDocIds((prevIds) => ({
           ...prevIds,
           [flowId]: resolveActiveSourceDocIds(
@@ -4193,14 +4328,58 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const removeChatSource = useCallback(
     (flowId: ChatFlowId, sourceId: string, docId?: string) => {
+      const applyRemove = (list: ChatSourceItem[]): ChatSourceItem[] => {
+        const liveFolders = stateRef.current.folders;
+        const liveDocs = stateRef.current.documents;
+        const target = list.find((s) => s.id === sourceId);
+        if (!target) return list;
+
+        if (target.kind === 'folder' && target.folderId) {
+          const descendantIds = new Set(
+            getFolderDescendantDocIds(target.folderId, liveFolders, liveDocs)
+          );
+          return list.filter(
+            (s) =>
+              s.id !== sourceId &&
+              !(s.kind !== 'folder' && descendantIds.has(s.docId ?? s.id))
+          );
+        }
+
+        const removedDocId = target.docId ?? target.id;
+        const remaining = list.filter((s) => s.id !== sourceId);
+        // If removing this doc leaves a parent folder source with 0 remaining children in Fonti, drop the empty folder source
+        return remaining.filter((s) => {
+          if (s.kind === 'folder' && s.folderId) {
+            const descIds = new Set(getFolderDescendantDocIds(s.folderId, liveFolders, liveDocs));
+            if (descIds.has(removedDocId)) {
+              return remaining.some(
+                (item) => item.kind !== 'folder' && descIds.has(item.docId ?? item.id)
+              );
+            }
+          }
+          return true;
+        });
+      };
+
       if (docId) {
-        setDocumentChatSources((prev) => ({
-          ...prev,
-          [docId]: (prev[docId] ?? []).filter((s) => s.id !== sourceId),
-        }));
+        setDocumentChatSources((prev) => {
+          const updated = applyRemove(prev[docId] ?? []);
+          stateRef.current = {
+            ...stateRef.current,
+            documentChatSources: { ...stateRef.current.documentChatSources, [docId]: updated },
+          };
+          return {
+            ...prev,
+            [docId]: updated,
+          };
+        });
       } else {
         setChatSources((prev) => {
-          const updated = (prev[flowId] ?? []).filter((s) => s.id !== sourceId);
+          const updated = applyRemove(prev[flowId] ?? []);
+          stateRef.current = {
+            ...stateRef.current,
+            chatSources: { ...stateRef.current.chatSources, [flowId]: updated },
+          };
           setSourceDocIds((prevIds) => ({
             ...prevIds,
             [flowId]: resolveActiveSourceDocIds(
@@ -4362,8 +4541,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         .filter((f): f is FolderItem => Boolean(f));
       if (matchedFolders.length === 0) return [];
 
-      const incomingSources = matchedFolders.map((f) =>
-        buildChatSourceFromFolder(f, liveFolders, liveDocs)
+      const incomingSources = matchedFolders.flatMap((f) =>
+        buildFolderAndChildSources(f, liveFolders, liveDocs)
       );
 
       const route = stateRef.current.currentRoute;
@@ -4398,9 +4577,17 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               : [];
         const newlyAdded = matchedFolders.filter((f) => !isAlreadyActiveFolder(baseList, f));
         if (newlyAdded.length === 0) return [];
+        const allowedFolderIds = new Set(newlyAdded.map((f) => f.id));
+        const allowedChildDocIds = new Set(
+          newlyAdded.flatMap((f) => getFolderDescendantDocIds(f.id, liveFolders, liveDocs))
+        );
         const merged = mergeChatSources(
           baseList,
-          incomingSources.filter((s) => newlyAdded.some((f) => f.id === s.folderId))
+          incomingSources.filter(
+            (s) =>
+              (s.kind === 'folder' && s.folderId && allowedFolderIds.has(s.folderId)) ||
+              (s.kind !== 'folder' && allowedChildDocIds.has(s.docId ?? s.id))
+          )
         );
         setDocumentChatSources((prev) => ({ ...prev, [dId]: merged }));
         stateRef.current = {
@@ -4422,9 +4609,17 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const newlyAdded = matchedFolders.filter((f) => !isAlreadyActiveFolder(existingFlowSources, f));
       if (newlyAdded.length === 0) return [];
 
+      const allowedFolderIds = new Set(newlyAdded.map((f) => f.id));
+      const allowedChildDocIds = new Set(
+        newlyAdded.flatMap((f) => getFolderDescendantDocIds(f.id, liveFolders, liveDocs))
+      );
       const merged = mergeChatSources(
         existingFlowSources,
-        incomingSources.filter((s) => newlyAdded.some((f) => f.id === s.folderId))
+        incomingSources.filter(
+          (s) =>
+            (s.kind === 'folder' && s.folderId && allowedFolderIds.has(s.folderId)) ||
+            (s.kind !== 'folder' && allowedChildDocIds.has(s.docId ?? s.id))
+        )
       );
       setChatSources((prev) => ({ ...prev, [fId]: merged }));
       stateRef.current = {
@@ -4934,27 +5129,64 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (
       type: CalendarEventType = 'appuntamento',
       prefillDate?: string,
-      extraPrefill?: Omit<EventModalPrefill, 'eventId'>
+      extraPrefill?: Omit<EventModalPrefill, 'eventId'>,
+      options?: { openInNewTab?: boolean; tabTitle?: string }
     ) => {
-      setEditingEventId(null);
-      setEventModalMode('create');
-      setEventModalType(type);
       const targetDate = prefillDate || extraPrefill?.date || selectedCalendarDay || getTodayIso();
-      if (prefillDate || extraPrefill?.date) {
-        setSelectedCalendarDay(targetDate);
-      }
-      setEventModalPrefill({
+      const fullPrefill: EventModalPrefill = {
+        ...extraPrefill,
         date: targetDate,
         type,
-        startTime: extraPrefill?.startTime,
-        endTime: extraPrefill?.endTime,
-        isAllDay: extraPrefill?.isAllDay,
-      });
-      setIsEventModalOpen(true);
-
+      };
       const newEventRoute = targetDate
         ? `/calendar/new?date=${encodeURIComponent(targetDate)}`
         : '/calendar/new';
+
+      if (options?.openInNewTab) {
+        saveTabViewState(stateRef.current.activeTabId);
+        const hasValidDate = /^\d{4}-\d{2}-\d{2}$/.test(targetDate);
+        const targetDt = hasValidDate ? parseIsoDate(targetDate) : null;
+        const rawTitle = options.tabTitle || (extraPrefill?.title ? `Modifica: ${extraPrefill.title}` : 'Nuovo evento');
+        const tabTitle = rawTitle.length > 26 ? `${rawTitle.slice(0, 26)}…` : rawTitle;
+        const newTab: AppTab = {
+          id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: tabTitle,
+          route: newEventRoute,
+          icon: 'calendar',
+        };
+        const cleanState = createCleanTabViewState({
+          ...(hasValidDate && targetDt
+            ? {
+                calendarCursorDate: targetDate,
+                calendarYear: targetDt.getFullYear(),
+                calendarMonth: targetDt.getMonth(),
+                selectedCalendarDay: targetDate,
+              }
+            : {}),
+          isEventModalOpen: true,
+          editingEventId: null,
+          eventModalMode: 'create',
+          eventModalType: type,
+          eventModalPrefill: fullPrefill,
+        });
+        tabViewStateRef.current[newTab.id] = cleanState;
+        applyTabViewState(cleanState);
+        stateRef.current = { ...stateRef.current, activeTabId: newTab.id };
+        setTabs((prev) => [...prev, newTab]);
+        setActiveTabId(newTab.id);
+        navigate(newEventRoute);
+        return;
+      }
+
+      setEditingEventId(null);
+      setEventModalMode('create');
+      setEventModalType(type);
+      if (prefillDate || extraPrefill?.date) {
+        setSelectedCalendarDay(targetDate);
+      }
+      setEventModalPrefill(fullPrefill);
+      setIsEventModalOpen(true);
+
       if (`${location.pathname}${location.search}` !== newEventRoute) {
         setTabs((prev) =>
           prev.map((t) =>
@@ -4964,7 +5196,16 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         navigate(newEventRoute);
       }
     },
-    [activeTabId, location.pathname, location.search, navigate, selectedCalendarDay]
+    [
+      activeTabId,
+      applyTabViewState,
+      createCleanTabViewState,
+      location.pathname,
+      location.search,
+      navigate,
+      saveTabViewState,
+      selectedCalendarDay,
+    ]
   );
 
   const openEditEventModal = useCallback(
@@ -5175,7 +5416,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (
       messageId: string,
       proposalId: string,
-      context: { flowId?: ChatFlowId; docId?: string }
+      context: { flowId?: ChatFlowId; docId?: string },
+      overrideInput?: NewEventInput
     ) => {
       const current = context.docId
         ? (stateRef.current.documentChatThreads[context.docId] ?? [])
@@ -5197,12 +5439,19 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return null;
       }
 
+      const effectiveInput: NewEventInput = overrideInput ?? proposal.eventInput;
+      const preConfirmSnap = captureInPlaceSnapshotRef.current?.('calendar');
+
       let targetEventId = proposal.targetEventId;
       if (proposal.mode === 'update' && proposal.targetEventId) {
-        updateCalendarEvent(proposal.targetEventId, proposal.eventInput);
+        updateCalendarEvent(proposal.targetEventId, effectiveInput);
       } else {
-        const created = addCalendarEvent(proposal.eventInput);
+        const created = addCalendarEvent(effectiveInput);
         targetEventId = created.id;
+      }
+
+      if (preConfirmSnap) {
+        chatUndoSnapshotsRef.current.set(messageId, preConfirmSnap);
       }
 
       updateMessagesInContext(context, (msgs) =>
@@ -5212,24 +5461,17 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 ...m,
                 pendingCalendarProposal: {
                   ...proposal,
+                  eventInput: effectiveInput,
                   status: 'confirmed',
                   createdEventId: targetEventId,
                 },
-                actionLinks: [
-                  ...(m.actionLinks ?? []).filter((l) => l.type !== 'calendar'),
-                  {
-                    label: 'Mostra nel Calendario',
-                    type: 'calendar',
-                    eventId: targetEventId,
-                    date: proposal.eventInput.date,
-                  },
-                ],
+                actionLinks: (m.actionLinks ?? []).filter((l) => l.type !== 'calendar'),
               }
             : m
         )
       );
 
-      const ev = proposal.eventInput;
+      const ev = effectiveInput;
       const resolvedEnd = !ev.isAllDay && ev.startTime ? ev.endTime || getDefaultEndTime(ev.startTime) : undefined;
       return {
         eventId: targetEventId,
@@ -5237,6 +5479,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         title: ev.title,
         timeLabel: ev.isAllDay ? 'Tutto il giorno' : formatTimeRange24(ev.startTime, resolvedEnd, false),
         mode: proposal.mode,
+        undoSnapshot: preConfirmSnap,
       };
     },
     [addCalendarEvent, updateCalendarEvent, updateMessagesInContext]
@@ -5265,6 +5508,51 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       showToast('Operazione sul calendario annullata', 'info');
     },
     [showToast, updateMessagesInContext]
+  );
+
+  const hasChatUndoSnapshot = useCallback((messageId: string) => {
+    return chatUndoSnapshotsRef.current.has(messageId);
+  }, []);
+
+  const undoChatAction = useCallback(
+    (messageId: string, context: { flowId?: ChatFlowId; docId?: string }) => {
+      const current = context.docId
+        ? (stateRef.current.documentChatThreads[context.docId] ?? [])
+        : context.flowId
+          ? (stateRef.current.chatThreads[context.flowId] ?? [])
+          : [];
+      const msgIdx = current.findIndex((m) => m.id === messageId);
+      if (msgIdx < 0) return;
+      const hasNewerUserMsg = current.slice(msgIdx + 1).some((later) => later.role === 'user');
+      if (hasNewerUserMsg) return;
+
+      const snap = chatUndoSnapshotsRef.current.get(messageId);
+      if (!snap) return;
+
+      restoreInPlaceSnapshotRef.current?.(snap);
+      chatUndoSnapshotsRef.current.delete(messageId);
+
+      updateMessagesInContext(context, (msgs) =>
+        msgs.map((m) => {
+          if (m.id !== messageId) return m;
+          return {
+            ...m,
+            ...(m.actionSummary
+              ? { actionSummary: { ...m.actionSummary, undone: true } }
+              : {}),
+            ...(m.pendingCalendarProposal && m.pendingCalendarProposal.status === 'confirmed'
+              ? {
+                  pendingCalendarProposal: {
+                    ...m.pendingCalendarProposal,
+                    status: 'undone',
+                  },
+                }
+              : {}),
+          };
+        })
+      );
+    },
+    [updateMessagesInContext]
   );
 
   const confirmSourceProposal = useCallback(
@@ -5325,8 +5613,35 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         'success'
       );
 
+      const rawOrig = proposal.originalPrompt.trim();
+      // If the user's original prompt was purely a request to add sources (no further question to answer),
+      // confirm cleanly in chat instead of re-running "aggiungi ..." which could trigger duplicate proposals!
+      const isPureAddSourcesRequest =
+        rawOrig.length > 0 &&
+        /^(?:puoi\s+|per\s+favore\s+)?(?:aggiungi|metti|inserisci|allega|includi|carica)\b/i.test(
+          rawOrig
+        ) &&
+        !/\b(dimmi|spiega|riassumi|confronta|controlla|verifica|trova|quanto|quando|qual[ei]?|perch[eé]|crea|sposta|elimina|event[oi]|calendario)\b|\?/i.test(
+          rawOrig
+        );
+
+      if (isPureAddSourcesRequest) {
+        const confirmReply: ChatMessage = {
+          id: `ai-src-added-${Date.now()}`,
+          role: 'assistant',
+          content: `Fatto! Ho aggiunto alle **Fonti** della chat: ${addedLabels.join(', ')}. Ora puoi chiedermi qualsiasi informazione su questi documenti.`,
+          timestamp: new Date().toLocaleTimeString('it-IT', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          sourceBadge: 'House · Fonti aggiornate',
+        };
+        updateMessagesInContext(context, (msgs) => [...msgs, confirmReply]);
+        return true;
+      }
+
       const followUpPrompt =
-        proposal.originalPrompt.trim() ||
+        rawOrig ||
         `Ora che hai accesso alle fonti richieste (${addedLabels.join(', ')}), rispondi alla mia domanda.`;
 
       window.setTimeout(() => {
@@ -5351,6 +5666,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       artisticBackgroundEnabled,
       setArtisticBackgroundEnabled,
       toggleArtisticBackground,
+      christmasModeEnabled,
+      setChristmasModeEnabled,
+      toggleChristmasMode,
       showToast,
       updateMessagesInContext,
     ]
@@ -6017,10 +6335,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setEditingEventId(null);
       setEventModalMode('create');
-      setEventModalType('appuntamento');
       setEventModalPrefill((prev) => ({
-        date: targetDate,
-        type: 'appuntamento',
+        ...prev,
+        date: prev?.date ?? targetDate,
+        type: prev?.type ?? 'appuntamento',
         startTime: prev?.startTime ?? '09:00',
         endTime: prev?.endTime ?? '10:00',
         isAllDay: prev?.isAllDay ?? false,
@@ -6032,7 +6350,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ? {
                 ...t,
                 route: `${pathname}${location.search}`,
-                title: 'Calendario',
+                title: t.title && t.title !== 'Nuova scheda' ? t.title : 'Calendario',
                 icon: 'calendar',
               }
             : t
@@ -6499,6 +6817,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       calendarMonth: st.calendarMonth,
     };
   }, []);
+  captureInPlaceSnapshotRef.current = captureInPlaceSnapshot;
 
   const restoreInPlaceSnapshot = useCallback(
     (snapshot: InPlaceSnapshot, options?: { silent?: boolean }) => {
@@ -6558,9 +6877,13 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       artisticBackgroundEnabled,
       setArtisticBackgroundEnabled,
       toggleArtisticBackground,
+      christmasModeEnabled,
+      setChristmasModeEnabled,
+      toggleChristmasMode,
       showToast,
     ]
   );
+  restoreInPlaceSnapshotRef.current = restoreInPlaceSnapshot;
 
   const runInPlaceCommand = useCallback(
     async (
@@ -6909,6 +7232,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       cancelCalendarProposal,
       confirmSourceProposal,
       cancelSourceProposal,
+      hasChatUndoSnapshot,
+      undoChatAction,
       revertDocumentDiff,
       toggleChatSource,
       setAllChatSourcesActive,
@@ -6961,6 +7286,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       artisticBackgroundEnabled,
       setArtisticBackgroundEnabled,
       toggleArtisticBackground,
+      christmasModeEnabled,
+      setChristmasModeEnabled,
+      toggleChristmasMode,
       showToast,
       dismissToast,
       undoToast,
@@ -7066,6 +7394,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       cancelCalendarProposal,
       confirmSourceProposal,
       cancelSourceProposal,
+      hasChatUndoSnapshot,
+      undoChatAction,
       revertDocumentDiff,
       toggleChatSource,
       setAllChatSourcesActive,
@@ -7112,6 +7442,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       artisticBackgroundEnabled,
       setArtisticBackgroundEnabled,
       toggleArtisticBackground,
+      christmasModeEnabled,
+      setChristmasModeEnabled,
+      toggleChristmasMode,
       showToast,
       dismissToast,
       undoToast,

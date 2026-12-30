@@ -329,12 +329,17 @@ export const VoiceLivePage: React.FC = () => {
           </div>
 
           {/* Subtle Footer Hint cleanly separated below the card */}
-          <p
-            data-voice-footer-hint
-            className="text-center text-[12.5px] text-[#5e6663] pb-1 shrink-0"
-          >
-            Puoi dire «House» in qualsiasi momento per interrompere la risposta vocale.
-          </p>
+          <div className="text-center space-y-1 pb-1 shrink-0">
+            <p
+              data-voice-footer-hint
+              className="text-[12.5px] text-[#5e6663]"
+            >
+              Puoi dire «House» in qualsiasi momento per interrompere la risposta vocale.
+            </p>
+            <p className="text-[11.5px] text-[#7a8380] select-none">
+              House è un’AI e può commettere errori: verifica sempre i dati e le scadenze importanti.
+            </p>
+          </div>
         </div>
       </div>
     </div>

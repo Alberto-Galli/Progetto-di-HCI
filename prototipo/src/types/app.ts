@@ -160,6 +160,19 @@ export interface EventModalPrefill {
   endTime?: string;
   isAllDay?: boolean;
   type?: CalendarEventType;
+  title?: string;
+  description?: string;
+  location?: string;
+  color?: string;
+  reminder?: string;
+  recurrence?: CalendarRecurrenceRule;
+  attachments?: CalendarAttachment[];
+  sourceProposal?: {
+    messageId: string;
+    proposalId: string;
+    flowId?: ChatFlowId;
+    docId?: string;
+  };
 }
 
 export interface NewEventInput {
@@ -265,8 +278,16 @@ export interface PendingCalendarProposal {
   mode: 'create' | 'update';
   targetEventId?: string;
   eventInput: NewEventInput;
-  status: 'pending' | 'confirmed' | 'cancelled' | 'superseded';
+  status: 'pending' | 'confirmed' | 'cancelled' | 'superseded' | 'undone';
   createdEventId?: string;
+}
+
+export interface ChatActionSummary {
+  scope: 'archive' | 'calendar';
+  summary: string;
+  detail?: string;
+  actionLink?: ActionLink;
+  undone?: boolean;
 }
 
 export interface PendingSourceProposal {
@@ -315,6 +336,7 @@ export interface ChatMessage {
   retryPrompt?: string;
   pendingCalendarProposal?: PendingCalendarProposal;
   pendingSourceProposal?: PendingSourceProposal;
+  actionSummary?: ChatActionSummary;
   documentDiffs?: DocumentEditDiff[];
 }
 

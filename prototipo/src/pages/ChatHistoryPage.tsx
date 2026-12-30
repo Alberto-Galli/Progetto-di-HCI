@@ -307,6 +307,7 @@ export const ChatHistoryPage: React.FC = () => {
           <div className="flex items-center justify-end">
             <button
               type="button"
+              data-ripple="light"
               onClick={handleCreateNewChat}
               className="inline-flex items-center gap-1.5 h-9 px-3.5 sm:px-4 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13px] font-semibold shadow-2xs transition-colors cursor-pointer shrink-0"
               title="Inizia una nuova chat vuota (Ctrl+Shift+O)"
@@ -327,25 +328,31 @@ export const ChatHistoryPage: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-2">
               {/* Section Switcher: Cronologia vs Archivio */}
               <div
-                className="inline-flex items-center gap-1 bg-[#eef2f0] p-1 rounded-full"
+                className="relative inline-grid grid-cols-2 items-center bg-[#eef2f0] p-1 rounded-full"
                 role="tablist"
                 aria-label="Sezioni cronologia chat"
               >
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-white shadow-2xs transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    activeSection === 'archived' ? 'translate-x-full' : 'translate-x-0'
+                  }`}
+                />
                 <button
                   type="button"
                   role="tab"
                   aria-selected={activeSection === 'active'}
                   onClick={() => handleSwitchSection('active')}
-                  className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                  className={`relative z-10 inline-flex items-center justify-center gap-1.5 h-7 px-3 rounded-full text-[12.5px] font-semibold bg-transparent !shadow-none transition-colors duration-200 cursor-pointer ${
                     activeSection === 'active'
-                      ? 'bg-white text-[#0f6b52] shadow-2xs'
+                      ? 'text-[#0f6b52]'
                       : 'text-[#5b6561] hover:text-[#141414]'
                   }`}
                 >
                   <History className="w-3.5 h-3.5" />
                   <span>Cronologia</span>
                   <span
-                    className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-bold ${
+                    className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-bold transition-colors ${
                       activeSection === 'active'
                         ? 'bg-[#e3f3ec] text-[#0f6b52]'
                         : 'bg-[#dfe5e3] text-[#555e5b]'
@@ -360,16 +367,16 @@ export const ChatHistoryPage: React.FC = () => {
                   role="tab"
                   aria-selected={activeSection === 'archived'}
                   onClick={() => handleSwitchSection('archived')}
-                  className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                  className={`relative z-10 inline-flex items-center justify-center gap-1.5 h-7 px-3 rounded-full text-[12.5px] font-semibold bg-transparent !shadow-none transition-colors duration-200 cursor-pointer ${
                     activeSection === 'archived'
-                      ? 'bg-white text-[#0f6b52] shadow-2xs'
+                      ? 'text-[#0f6b52]'
                       : 'text-[#5b6561] hover:text-[#141414]'
                   }`}
                 >
                   <Archive className="w-3.5 h-3.5" />
                   <span>Archivio</span>
                   <span
-                    className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-bold ${
+                    className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-bold transition-colors ${
                       activeSection === 'archived'
                         ? 'bg-[#e3f3ec] text-[#0f6b52]'
                         : 'bg-[#dfe5e3] text-[#555e5b]'

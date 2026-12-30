@@ -5,7 +5,9 @@ import React from 'react';
  * Uses vibrant yet calming watercolor washes, organic corner shapes, architectural
  * contour curves, and subtle fine-paper grain while keeping text contrast crisp.
  */
-export const AbstractArtBackdrop: React.FC = () => {
+export const AbstractArtBackdrop: React.FC<{ christmasMode?: boolean }> = ({
+  christmasMode = false,
+}) => {
   return (
     <div
       aria-hidden="true"
@@ -13,15 +15,23 @@ export const AbstractArtBackdrop: React.FC = () => {
     >
       {/* 1. Richer Painterly Watercolor Ambient Washes */}
       <div
-        className="absolute inset-0"
+        className="absolute inset-0 transition-all duration-500"
         style={{
-          background: [
-            'radial-gradient(ellipse 58% 52% at 6% 4%, rgba(15, 107, 82, 0.165) 0%, rgba(40, 178, 141, 0.085) 45%, transparent 74%)',
-            'radial-gradient(ellipse 55% 50% at 94% 96%, rgba(224, 148, 72, 0.19) 0%, rgba(234, 179, 8, 0.095) 46%, transparent 74%)',
-            'radial-gradient(ellipse 48% 44% at 92% 8%, rgba(40, 178, 141, 0.135) 0%, rgba(15, 107, 82, 0.045) 48%, transparent 72%)',
-            'radial-gradient(ellipse 46% 42% at 8% 92%, rgba(92, 156, 134, 0.13) 0%, transparent 72%)',
-            'linear-gradient(155deg, #fbfaf6 0%, #f7faf8 52%, #faf6ef 100%)',
-          ].join(', '),
+          background: christmasMode
+            ? [
+                'radial-gradient(ellipse 58% 52% at 6% 4%, rgba(14, 102, 70, 0.22) 0%, rgba(26, 138, 96, 0.10) 45%, transparent 74%)',
+                'radial-gradient(ellipse 56% 50% at 94% 6%, rgba(198, 40, 40, 0.19) 0%, rgba(220, 68, 68, 0.09) 46%, transparent 74%)',
+                'radial-gradient(ellipse 56% 50% at 94% 96%, rgba(218, 160, 32, 0.23) 0%, rgba(235, 185, 50, 0.11) 46%, transparent 74%)',
+                'radial-gradient(ellipse 48% 44% at 8% 92%, rgba(185, 38, 48, 0.15) 0%, rgba(125, 180, 210, 0.08) 48%, transparent 74%)',
+                'linear-gradient(155deg, #fdfaf7 0%, #f9f6f3 52%, #fbf5ec 100%)',
+              ].join(', ')
+            : [
+                'radial-gradient(ellipse 58% 52% at 6% 4%, rgba(15, 107, 82, 0.165) 0%, rgba(40, 178, 141, 0.085) 45%, transparent 74%)',
+                'radial-gradient(ellipse 55% 50% at 94% 96%, rgba(224, 148, 72, 0.19) 0%, rgba(234, 179, 8, 0.095) 46%, transparent 74%)',
+                'radial-gradient(ellipse 48% 44% at 92% 8%, rgba(40, 178, 141, 0.135) 0%, rgba(15, 107, 82, 0.045) 48%, transparent 72%)',
+                'radial-gradient(ellipse 46% 42% at 8% 92%, rgba(92, 156, 134, 0.13) 0%, transparent 72%)',
+                'linear-gradient(155deg, #fbfaf6 0%, #f7faf8 52%, #faf6ef 100%)',
+              ].join(', '),
         }}
       />
 
@@ -35,20 +45,52 @@ export const AbstractArtBackdrop: React.FC = () => {
       >
         <defs>
           <linearGradient id="hd-sage-wash" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#0f6b52" stopOpacity="0.19" />
-            <stop offset="100%" stopColor="#28b28d" stopOpacity="0.045" />
+            <stop
+              offset="0%"
+              stopColor={christmasMode ? '#0e6646' : '#0f6b52'}
+              stopOpacity={christmasMode ? '0.24' : '0.19'}
+            />
+            <stop
+              offset="100%"
+              stopColor={christmasMode ? '#1b8a66' : '#28b28d'}
+              stopOpacity={christmasMode ? '0.06' : '0.045'}
+            />
           </linearGradient>
           <linearGradient id="hd-sand-wash" x1="100%" y1="100%" x2="0%" y2="0%">
-            <stop offset="0%" stopColor="#d98245" stopOpacity="0.21" />
-            <stop offset="100%" stopColor="#eab308" stopOpacity="0.05" />
+            <stop
+              offset="0%"
+              stopColor={christmasMode ? '#d49a24' : '#d98245'}
+              stopOpacity={christmasMode ? '0.25' : '0.21'}
+            />
+            <stop
+              offset="100%"
+              stopColor={christmasMode ? '#c92a2a' : '#eab308'}
+              stopOpacity={christmasMode ? '0.08' : '0.05'}
+            />
           </linearGradient>
           <linearGradient id="hd-mint-arch" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#28b28d" stopOpacity="0.15" />
-            <stop offset="100%" stopColor="#0f6b52" stopOpacity="0.03" />
+            <stop
+              offset="0%"
+              stopColor={christmasMode ? '#c92a2a' : '#28b28d'}
+              stopOpacity={christmasMode ? '0.20' : '0.15'}
+            />
+            <stop
+              offset="100%"
+              stopColor={christmasMode ? '#d49a24' : '#0f6b52'}
+              stopOpacity={christmasMode ? '0.05' : '0.03'}
+            />
           </linearGradient>
           <linearGradient id="hd-bl-pebble" x1="0%" y1="100%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#28b28d" stopOpacity="0.13" />
-            <stop offset="100%" stopColor="#e09f56" stopOpacity="0.03" />
+            <stop
+              offset="0%"
+              stopColor={christmasMode ? '#b92630' : '#28b28d'}
+              stopOpacity={christmasMode ? '0.17' : '0.13'}
+            />
+            <stop
+              offset="100%"
+              stopColor={christmasMode ? '#d49a24' : '#e09f56'}
+              stopOpacity={christmasMode ? '0.05' : '0.03'}
+            />
           </linearGradient>
           <filter id="hd-paper-grain" x="0%" y="0%" width="100%" height="100%">
             <feTurbulence
@@ -97,16 +139,16 @@ export const AbstractArtBackdrop: React.FC = () => {
           cx="1340"
           cy="115"
           r="102"
-          stroke="#0f6b52"
-          strokeOpacity="0.13"
+          stroke={christmasMode ? '#c92a2a' : '#0f6b52'}
+          strokeOpacity={christmasMode ? '0.17' : '0.13'}
           strokeWidth="1.3"
         />
         <circle
           cx="1365"
           cy="95"
           r="58"
-          stroke="#c98648"
-          strokeOpacity="0.16"
+          stroke={christmasMode ? '#d49a24' : '#c98648'}
+          strokeOpacity={christmasMode ? '0.22' : '0.16'}
           strokeWidth="1.2"
         />
 

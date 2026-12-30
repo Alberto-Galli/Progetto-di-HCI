@@ -56,6 +56,7 @@ export const NewEventModal: React.FC = () => {
     setEventModalMode,
     addCalendarEvent,
     updateCalendarEvent,
+    confirmCalendarProposal,
     deleteCalendarEvent,
     openDocumentModal,
   } = useAppState();
@@ -216,42 +217,55 @@ export const NewEventModal: React.FC = () => {
         eventModalPrefill?.type ?? (preAllDay ? 'scadenza' : 'appuntamento');
       const preStart = eventModalPrefill?.startTime || '09:00';
       const preEnd = eventModalPrefill?.endTime || getDefaultEndTime(preStart);
-      const defaultColor = CALENDAR_COLOR_PALETTE[0].hex;
-      const defaultReminder = '1 giorno prima';
+      const preTitle = eventModalPrefill?.title ?? '';
+      const preDesc = eventModalPrefill?.description ?? '';
+      const preLocation = eventModalPrefill?.location ?? '';
+      const preColor = eventModalPrefill?.color || CALENDAR_COLOR_PALETTE[0].hex;
+      const preReminder = eventModalPrefill?.reminder || '1 giorno prima';
+      const preRecFreq: CalendarRecurrenceFrequency =
+        eventModalPrefill?.recurrence?.frequency ?? 'none';
+      const preRecEndMode: RecurrenceEndMode = eventModalPrefill?.recurrence?.until
+        ? 'until'
+        : eventModalPrefill?.recurrence?.count
+          ? 'count'
+          : 'default';
+      const preRecUntil = eventModalPrefill?.recurrence?.until ?? '';
+      const preRecCount = eventModalPrefill?.recurrence?.count ?? 6;
+      const preAttachments = eventModalPrefill?.attachments ?? [];
 
-      setTitle('');
-      setColor(defaultColor);
-      setDescription('');
+      setTitle(preTitle);
+      setColor(preColor);
+      setDescription(preDesc);
       setDate(preDate);
       setIsAllDay(preAllDay);
       setEventType(preType);
       setStartTime(preStart);
       setEndTime(preEnd);
-      setRecurrenceFrequency('none');
-      setRecurrenceEndMode('default');
-      setRecurrenceUntil('');
-      setRecurrenceCount(6);
+      setRecurrenceFrequency(preRecFreq);
+      setRecurrenceEndMode(preRecEndMode);
+      setRecurrenceUntil(preRecUntil);
+      setRecurrenceCount(preRecCount);
       savedTimePairRef.current = { start: preStart, end: preEnd };
-      setAttachments([]);
+      setAttachments(preAttachments);
       setArchiveSearch('');
-      setLocation('');
-      setReminder(defaultReminder);
+      setLocation(preLocation);
+      setReminder(preReminder);
       initialSnapshotRef.current = {
-        title: '',
-        description: '',
-        location: '',
+        title: preTitle,
+        description: preDesc,
+        location: preLocation,
         eventType: preType,
-        attachmentsSig: '',
+        attachmentsSig: preAttachments.map((a) => a.id).sort().join(','),
         date: preDate,
         isAllDay: preAllDay,
         startTime: preStart,
         endTime: preEnd,
-        color: defaultColor,
-        reminder: defaultReminder,
-        recurrenceFrequency: 'none',
-        recurrenceEndMode: 'default',
-        recurrenceUntil: '',
-        recurrenceCount: 6,
+        color: preColor,
+        reminder: preReminder,
+        recurrenceFrequency: preRecFreq,
+        recurrenceEndMode: preRecEndMode,
+        recurrenceUntil: preRecUntil,
+        recurrenceCount: preRecCount,
       };
     }
   }, [isEventModalOpen, editingEvent, eventModalPrefill, selectedCalendarDay]);
@@ -507,9 +521,20 @@ export const NewEventModal: React.FC = () => {
       recurrence: buildRecurrenceRule(),
     };
 
+    const sourceProposal = eventModalPrefill?.sourceProposal;
     window.setTimeout(() => {
       if (editingEvent) {
         updateCalendarEvent(editingEvent.id, payload);
+      } else if (sourceProposal) {
+        const res = confirmCalendarProposal(
+          sourceProposal.messageId,
+          sourceProposal.proposalId,
+          { flowId: sourceProposal.flowId, docId: sourceProposal.docId },
+          payload
+        );
+        if (!res) {
+          addCalendarEvent(payload);
+        }
       } else {
         addCalendarEvent(payload);
       }

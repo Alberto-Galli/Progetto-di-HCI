@@ -397,6 +397,7 @@ export const FloatingHousePrompt: React.FC<FloatingHousePromptProps> = ({ mode }
                       {result.canUndo && result.snapshot && (
                         <button
                           type="button"
+                          data-ripple="emerald"
                           onClick={handleUndo}
                           data-inplace-undo="true"
                           className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#edf5f1] hover:bg-[#def0e5] border border-[#c2dfd0] text-[#0f6b52] text-[12.5px] font-semibold cursor-pointer transition-colors"
@@ -541,6 +542,7 @@ export const FloatingHousePrompt: React.FC<FloatingHousePromptProps> = ({ mode }
                     </span>
                     <button
                       type="button"
+                      data-ripple="light"
                       onClick={handleContinueInChat}
                       data-inplace-continue-chat="true"
                       className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[12.5px] font-semibold cursor-pointer shrink-0 shadow-xs transition-colors"
@@ -613,6 +615,9 @@ export const FloatingHousePrompt: React.FC<FloatingHousePromptProps> = ({ mode }
               <X className="w-4 h-4" />
             </button>
           </div>
+          <p className="pr-12 text-center text-[11px] text-[#737c79] select-none">
+            House è un’AI e può commettere errori: verifica sempre le modifiche applicate.
+          </p>
         </div>
       )}
     </div>

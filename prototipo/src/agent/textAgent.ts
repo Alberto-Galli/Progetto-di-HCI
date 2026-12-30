@@ -4,6 +4,7 @@ import type {
   ActionLink,
   AgentToolDefinition,
   AppStateData,
+  ChatActionSummary,
   ChatMessage,
   ChatSourceItem,
   DocumentCitation,
@@ -45,16 +46,36 @@ export function resolveActiveSourceDocIds(
 ): string[] {
   const result: string[] = [];
   const seen = new Set<string>();
+  const docSourceById = new Map<string, ChatSourceItem>();
   for (const s of sources) {
-    if (!s.isActive) continue;
+    if (s.kind !== 'folder') {
+      docSourceById.set(s.docId ?? s.id, s);
+    }
+  }
+
+  for (const s of sources) {
     if (s.kind === 'folder' && s.folderId) {
-      for (const docId of getFolderDescendantDocIds(s.folderId, allFolders, allDocs)) {
-        if (!seen.has(docId)) {
-          seen.add(docId);
-          result.push(docId);
+      const descendants = getFolderDescendantDocIds(s.folderId, allFolders, allDocs);
+      const hasExplicitChildren = descendants.some((id) => docSourceById.has(id));
+      if (hasExplicitChildren) {
+        // Individual child document checkboxes govern inclusion (folder toggle syncs all of them)
+        for (const docId of descendants) {
+          const child = docSourceById.get(docId);
+          if (child?.isActive && !seen.has(docId)) {
+            seen.add(docId);
+            result.push(docId);
+          }
+        }
+      } else if (s.isActive) {
+        // Legacy fallback when a persisted folder source has no explicit child items yet
+        for (const docId of descendants) {
+          if (!seen.has(docId)) {
+            seen.add(docId);
+            result.push(docId);
+          }
         }
       }
-    } else {
+    } else if (s.isActive) {
       const id = s.docId ?? s.id;
       if (!seen.has(id)) {
         seen.add(id);
@@ -82,6 +103,7 @@ export interface TextAgentReply {
   isError?: boolean;
   pendingCalendarProposal?: PendingCalendarProposal;
   pendingSourceProposal?: PendingSourceProposal;
+  actionSummary?: ChatActionSummary;
   documentDiffs?: DocumentEditDiff[];
 }
 
@@ -644,6 +666,7 @@ ESECUZIONE SILENZIOSA DEI TOOL (PARITÀ DI AZIONI CON L'UTENTE):
 - **Priorità assoluta ai documenti nelle Fonti e conferma per nuove fonti (\`add_chat_sources\`):**
   * Se i documenti necessari sono già attivi nelle **Fonti** (o in una cartella attiva nelle Fonti, oppure taggati esplicitamente con \`@\`), rispondi subito e direttamente.
   * Se invece l'utente chiede informazioni su documenti o intere cartelle presenti nel **Catalogo Archivio** ma **NON ancora attivi nelle Fonti**, **NON inventare né rispondere con il loro contenuto**: chiama subito \`add_chat_sources(docIds: [...], folderIds: [...], reason: "...")\` per inviare una scheda di conferma all'utente e chiedigli chiaramente se vuole aggiungerli alle Fonti per poter rispondere.
+  * **Cartelle intere = cartella + tutti i documenti singoli:** se l'utente chiede di aggiungere tutti i documenti di una categoria che corrisponde a una cartella esistente (es. *"tutte le bollette"* → cartella \`Bollette\`, *"tutte le polizze"* → \`Assicurazioni\`), passa SOLO \`folderIds: ["..."]\` senza duplicare i singoli \`docIds\` dentro di essa (aggiungere la cartella aggiunge automaticamente anche tutti i suoi documenti singoli come fonti selezionabili).
   * **Non** chiamare mai \`add_chat_sources\` per documenti o cartelle che sono già attivi nelle Fonti.
 - **Niente cambio schermata automatico:** i tool aggiornano lo stato in modo silenzioso mantenendo l'utente in chat. Conferma chiaramente cosa hai fatto: l'interfaccia aggiungerà automaticamente il pulsante "Mostra" per aprire il risultato in una nuova scheda interna dell'app.
 
@@ -826,6 +849,21 @@ export async function runTextAgent(params: {
     const actionLinksMap = new Map<string, ActionLink>();
     const deletedDocumentsList: DocumentItem[] = [];
     const documentDiffs: DocumentEditDiff[] = [];
+    const mutationCounts = {
+      foldersCreated: 0,
+      foldersRenamed: 0,
+      foldersMoved: 0,
+      foldersRecolored: 0,
+      foldersDeleted: 0,
+      filesMoved: 0,
+      filesRenamed: 0,
+      filesUpdated: 0,
+      favoritesUpdated: 0,
+      filesDeleted: 0,
+      eventsCreated: 0,
+      eventsUpdated: 0,
+      eventsDeleted: 0,
+    };
     let pendingCalendarProposal: PendingCalendarProposal | undefined;
     let pendingSourceProposal: PendingSourceProposal | undefined;
     let finalText = '';
@@ -960,6 +998,64 @@ export async function runTextAgent(params: {
           }
 
           if (res.ok) {
+            if (!resData?.pendingCalendarProposal && !resData?.pendingSourceProposal) {
+              switch (call.name) {
+                case 'create_folder':
+                  mutationCounts.foldersCreated += 1;
+                  break;
+                case 'rename_folder':
+                  mutationCounts.foldersRenamed += 1;
+                  break;
+                case 'move_folder':
+                  mutationCounts.foldersMoved += 1;
+                  break;
+                case 'update_folder_color':
+                  mutationCounts.foldersRecolored += 1;
+                  break;
+                case 'delete_folder':
+                  mutationCounts.foldersDeleted += 1;
+                  break;
+                case 'move_documents': {
+                  const ids = Array.isArray(call.args.documentIds)
+                    ? call.args.documentIds.length
+                    : 1;
+                  mutationCounts.filesMoved += Math.max(1, ids);
+                  break;
+                }
+                case 'rename_document':
+                  mutationCounts.filesRenamed += 1;
+                  break;
+                case 'toggle_favorite_document':
+                  mutationCounts.favoritesUpdated += 1;
+                  break;
+                case 'update_document_metadata':
+                case 'update_document_overview':
+                case 'update_document_content':
+                  mutationCounts.filesUpdated += 1;
+                  break;
+                case 'delete_documents': {
+                  const deletedCount =
+                    res.deletedDocuments && res.deletedDocuments.length > 0
+                      ? res.deletedDocuments.length
+                      : Array.isArray(call.args.documentIds)
+                        ? call.args.documentIds.length
+                        : 1;
+                  mutationCounts.filesDeleted += Math.max(1, deletedCount);
+                  break;
+                }
+                case 'create_calendar_event':
+                  mutationCounts.eventsCreated += 1;
+                  break;
+                case 'update_calendar_event':
+                  mutationCounts.eventsUpdated += 1;
+                  break;
+                case 'delete_calendar_event':
+                  mutationCounts.eventsDeleted += 1;
+                  break;
+                default:
+                  break;
+              }
+            }
             if (res.actionLink) {
               const linkKey = `${res.actionLink.type}:${res.actionLink.eventId ?? res.actionLink.docId ?? res.actionLink.folderId ?? 'root'}`;
               if (!actionLinksMap.has(linkKey)) {
@@ -1021,15 +1117,140 @@ export async function runTextAgent(params: {
           ? tagCitations
           : deriveCitationsFromReply(cleanText, allCandidateDocs, params.prompt);
 
+      const rawActionLinks = Array.from(actionLinksMap.values());
+      const archiveParts: string[] = [];
+      if (mutationCounts.foldersCreated > 0) {
+        archiveParts.push(
+          mutationCounts.foldersCreated === 1
+            ? '1 cartella creata'
+            : `${mutationCounts.foldersCreated} cartelle create`
+        );
+      }
+      if (mutationCounts.filesMoved > 0) {
+        archiveParts.push(
+          mutationCounts.filesMoved === 1
+            ? '1 file spostato'
+            : `${mutationCounts.filesMoved} file spostati`
+        );
+      }
+      if (mutationCounts.foldersMoved > 0) {
+        archiveParts.push(
+          mutationCounts.foldersMoved === 1
+            ? '1 cartella spostata'
+            : `${mutationCounts.foldersMoved} cartelle spostate`
+        );
+      }
+      if (mutationCounts.foldersRenamed > 0) {
+        archiveParts.push(
+          mutationCounts.foldersRenamed === 1
+            ? '1 cartella rinominata'
+            : `${mutationCounts.foldersRenamed} cartelle rinominate`
+        );
+      }
+      if (mutationCounts.foldersRecolored > 0) {
+        archiveParts.push(
+          mutationCounts.foldersRecolored === 1
+            ? '1 colore aggiornato'
+            : `${mutationCounts.foldersRecolored} colori aggiornati`
+        );
+      }
+      if (mutationCounts.filesRenamed > 0) {
+        archiveParts.push(
+          mutationCounts.filesRenamed === 1
+            ? '1 file rinominato'
+            : `${mutationCounts.filesRenamed} file rinominati`
+        );
+      }
+      if (mutationCounts.favoritesUpdated > 0) {
+        archiveParts.push(
+          mutationCounts.favoritesUpdated === 1
+            ? '1 preferito aggiornato'
+            : `${mutationCounts.favoritesUpdated} preferiti aggiornati`
+        );
+      }
+      if (mutationCounts.filesDeleted > 0) {
+        archiveParts.push(
+          mutationCounts.filesDeleted === 1
+            ? '1 file eliminato'
+            : `${mutationCounts.filesDeleted} file eliminati`
+        );
+      }
+      if (mutationCounts.foldersDeleted > 0) {
+        archiveParts.push(
+          mutationCounts.foldersDeleted === 1
+            ? '1 cartella eliminata'
+            : `${mutationCounts.foldersDeleted} cartelle eliminate`
+        );
+      }
+      if (mutationCounts.filesUpdated > 0 && documentDiffs.length === 0) {
+        archiveParts.push(
+          mutationCounts.filesUpdated === 1
+            ? '1 file aggiornato'
+            : `${mutationCounts.filesUpdated} file aggiornati`
+        );
+      }
+
+      const calendarParts: string[] = [];
+      if (mutationCounts.eventsCreated > 0) {
+        calendarParts.push(
+          mutationCounts.eventsCreated === 1
+            ? '1 evento aggiunto'
+            : `${mutationCounts.eventsCreated} eventi aggiunti`
+        );
+      }
+      if (mutationCounts.eventsUpdated > 0) {
+        calendarParts.push(
+          mutationCounts.eventsUpdated === 1
+            ? '1 evento aggiornato'
+            : `${mutationCounts.eventsUpdated} eventi aggiornati`
+        );
+      }
+      if (mutationCounts.eventsDeleted > 0) {
+        calendarParts.push(
+          mutationCounts.eventsDeleted === 1
+            ? '1 evento eliminato'
+            : `${mutationCounts.eventsDeleted} eventi eliminati`
+        );
+      }
+
+      let actionSummary: ChatActionSummary | undefined;
+      let filteredActionLinks = rawActionLinks;
+      if (archiveParts.length > 0) {
+        const libLink = rawActionLinks.find((l) => l.type === 'archive') ?? {
+          label: 'Mostra in Archivio',
+          type: 'archive' as const,
+        };
+        actionSummary = {
+          scope: 'archive',
+          summary: archiveParts.join(', '),
+          actionLink: libLink,
+        };
+        filteredActionLinks = rawActionLinks.filter((l) => l.type !== 'archive');
+      } else if (calendarParts.length > 0 && !pendingCalendarProposal) {
+        const calLink = rawActionLinks.find((l) => l.type === 'calendar') ?? {
+          label: 'Mostra nel Calendario',
+          type: 'calendar' as const,
+        };
+        actionSummary = {
+          scope: 'calendar',
+          summary: calendarParts.join(', '),
+          actionLink: calLink,
+        };
+        filteredActionLinks = rawActionLinks.filter((l) => l.type !== 'calendar');
+      } else if (pendingCalendarProposal) {
+        filteredActionLinks = rawActionLinks.filter((l) => l.type !== 'calendar');
+      }
+
       return {
         text: cleanText,
         sourceBadge: `House · ${lastModel}`,
         citations,
         executedActions,
-        actionLinks: Array.from(actionLinksMap.values()),
+        actionLinks: filteredActionLinks,
         ...(deletedDocumentsList.length > 0 ? { deletedDocuments: deletedDocumentsList } : {}),
         ...(pendingCalendarProposal ? { pendingCalendarProposal } : {}),
         ...(pendingSourceProposal ? { pendingSourceProposal } : {}),
+        ...(actionSummary ? { actionSummary } : {}),
         ...(documentDiffs.length > 0 ? { documentDiffs } : {}),
         webCitations: [],
         searchQueries: [],

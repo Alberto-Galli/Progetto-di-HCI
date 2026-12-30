@@ -1140,6 +1140,47 @@ export function createAgentTools(
           return failResult('Nessun documento o cartella validi trovati in Archivio da aggiungere alle Fonti.');
         }
 
+        // Helper: collect all descendant doc IDs inside a folder
+        const getFolderDocIds = (folderId: string): string[] => {
+          const folderSet = new Set<string>();
+          const q = [folderId];
+          while (q.length > 0) {
+            const curr = q.shift()!;
+            if (folderSet.has(curr)) continue;
+            folderSet.add(curr);
+            for (const sub of state.folders) {
+              if (sub.parentId === curr && !folderSet.has(sub.id)) q.push(sub.id);
+            }
+          }
+          return state.documents
+            .filter((d) => d.folderId !== null && folderSet.has(d.folderId))
+            .map((d) => d.id);
+        };
+
+        // If only individual docs were passed and they cover ALL documents of a single non-empty folder,
+        // automatically promote them to that folder (which also adds every individual document cleanly!)
+        let effectiveDocs = [...docs];
+        const effectiveFolders = [...foldersResolved];
+        if (effectiveDocs.length >= 2) {
+          const docIdSet = new Set(effectiveDocs.map((d) => d.id));
+          for (const folder of state.folders) {
+            if (effectiveFolders.some((f) => f.id === folder.id)) continue;
+            const fDocIds = getFolderDocIds(folder.id);
+            if (fDocIds.length >= 2 && fDocIds.every((id) => docIdSet.has(id))) {
+              effectiveFolders.push(folder);
+              for (const id of fDocIds) docIdSet.delete(id);
+            }
+          }
+          effectiveDocs = effectiveDocs.filter((d) => docIdSet.has(d.id));
+        }
+
+        // Remove any individual docs already covered by an included folder (never duplicate folder + its children)
+        const coveredByFolders = new Set<string>();
+        for (const f of effectiveFolders) {
+          for (const id of getFolderDocIds(f.id)) coveredByFolders.add(id);
+        }
+        effectiveDocs = effectiveDocs.filter((d) => !coveredByFolders.has(d.id));
+
         if (args._proposeOnly === true) {
           const activeIds = Array.isArray(args._restrictToActiveSourceIds)
             ? new Set((args._restrictToActiveSourceIds as unknown[]).map(String))
@@ -1148,15 +1189,29 @@ export function createAgentTools(
             ? new Set((args._activeFolderSourceIds as unknown[]).map(String))
             : null;
 
-          const missingDocs = activeIds ? docs.filter((d) => !activeIds.has(d.id)) : docs;
-          const missingFolders = activeFolderIds
-            ? foldersResolved.filter((f) => !activeFolderIds.has(f.id))
-            : foldersResolved;
+          const missingDocs = activeIds
+            ? effectiveDocs.filter((d) => !activeIds.has(d.id))
+            : effectiveDocs;
+          const missingFolders = effectiveFolders.filter((f) => {
+            if (activeFolderIds && activeFolderIds.has(f.id)) return false;
+            // If ALL documents inside this folder are already active in Fonti, don't ask a redundant second confirmation!
+            const fDocIds = getFolderDocIds(f.id);
+            if (activeIds && fDocIds.length > 0 && fDocIds.every((id) => activeIds.has(id))) {
+              return false;
+            }
+            return true;
+          });
 
           if (missingDocs.length === 0 && missingFolders.length === 0) {
             return okResult(
               'Tutte le fonti richieste sono già attive nella chat.',
-              { addedDocIds: [], alreadyPresentNames: [...docs.map((d) => d.name), ...foldersResolved.map((f) => f.name)] }
+              {
+                addedDocIds: [],
+                alreadyPresentNames: [
+                  ...effectiveFolders.map((f) => f.name),
+                  ...effectiveDocs.map((d) => d.name),
+                ],
+              }
             );
           }
 
@@ -1186,10 +1241,11 @@ export function createAgentTools(
           );
         }
 
-        const newlyAddedDocs = docs.length > 0 ? actions.addSourcesToChat(docs.map((d) => d.id)) : [];
+        const newlyAddedDocs =
+          effectiveDocs.length > 0 ? actions.addSourcesToChat(effectiveDocs.map((d) => d.id)) : [];
         const newlyAddedFolders =
-          foldersResolved.length > 0
-            ? actions.addFolderSourcesToChat(foldersResolved.map((f) => f.id))
+          effectiveFolders.length > 0
+            ? actions.addFolderSourcesToChat(effectiveFolders.map((f) => f.id))
             : [];
 
         if (newlyAddedDocs.length === 0 && newlyAddedFolders.length === 0) {

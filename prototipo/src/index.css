@@ -60,8 +60,13 @@
     transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
-  button:not(:disabled):hover,
-  [role="button"]:hover {
+  button:not(:disabled):active,
+  [role="button"]:active {
+    transform: scale(0.975);
+  }
+
+  button:not(:disabled):not([data-no-hover-overlay]):hover,
+  [role="button"]:not([data-no-hover-overlay]):hover {
     background-image: linear-gradient(var(--overlay-hover), var(--overlay-hover));
   }
 
@@ -399,6 +404,114 @@
 
 .pdf-text-layer.selecting .endOfContent {
   top: 0;
+}
+
+@keyframes google-ripple {
+  0% {
+    transform: translate(-50%, -50%) scale(0);
+    opacity: 0.42;
+  }
+  70% {
+    opacity: 0.18;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.8);
+    opacity: 0;
+  }
+}
+
+.animate-google-ripple {
+  animation: google-ripple 480ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+
+[data-ripple] {
+  position: relative;
+  overflow: hidden;
+}
+
+.google-ripple-wave {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  z-index: 0;
+  animation: google-ripple 480ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+
+.google-ripple-wave--emerald {
+  background: rgba(15, 107, 82, 0.22);
+}
+
+.google-ripple-wave--light {
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.google-ripple-wave--amber {
+  background: rgba(217, 138, 0, 0.22);
+}
+
+/* Christmas Mode animations (passive twinkle + active Santa hat bounce & sparkle bursts) */
+@keyframes christmas-twinkle {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: translate(-50%, -50%) scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.14);
+  }
+}
+
+.animate-christmas-twinkle {
+  animation: christmas-twinkle 2.6s ease-in-out infinite;
+}
+
+@keyframes santa-bounce {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  25% {
+    transform: rotate(-16deg) scale(1.16);
+  }
+  55% {
+    transform: rotate(12deg) scale(1.06);
+  }
+  80% {
+    transform: rotate(-5deg) scale(1.03);
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+.animate-santa-bounce {
+  animation: santa-bounce 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes christmas-burst {
+  0% {
+    transform: translate(0, 0) scale(0.5);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--dx, 0px), var(--dy, -24px)) scale(1.05);
+    opacity: 0;
+  }
+}
+
+.animate-christmas-burst {
+  animation: christmas-burst 580ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+.christmas-click-sparkle {
+  position: fixed;
+  pointer-events: none;
+  z-index: 60;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  transform: translate(-50%, -50%);
+  animation: christmas-burst 560ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

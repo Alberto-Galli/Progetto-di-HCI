@@ -1020,6 +1020,7 @@ export const LibraryPage: React.FC = () => {
           {/* 1b. Quick Preferiti Filter Pill */}
           <button
             type="button"
+            data-ripple="amber"
             onClick={() => setShowFavoritesOnly((prev) => !prev)}
             aria-pressed={showFavoritesOnly}
             className={`inline-flex items-center gap-1.5 h-10 px-3.5 rounded-full border text-[13px] font-semibold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
@@ -1080,6 +1081,7 @@ export const LibraryPage: React.FC = () => {
           {/* 3. Nuova cartella */}
           <button
             type="button"
+            data-ripple="emerald"
             onClick={() => setFolderModal({ kind: 'create', parentId: activeFolderId })}
             title="Nuova cartella (Shift+F)"
             className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-[#edf5f1] hover:bg-[#def0e5] border border-[#cde3d8] text-[#0f6b52] text-[13.5px] font-semibold cursor-pointer shrink-0 whitespace-nowrap"
@@ -1091,6 +1093,7 @@ export const LibraryPage: React.FC = () => {
           {/* 4. Carica */}
           <button
             type="button"
+            data-ripple="light"
             onClick={() => uploadInputRef.current?.click()}
             disabled={isUploading}
             title="Carica documenti (Shift+U)"
