@@ -21,6 +21,7 @@ import {
 import { getAgentContext } from '../agent/contextSnapshot';
 import { createAgentTools } from '../agent/tools';
 import { analyzeUploadedFile, isSupportedUploadFile } from '../agent/documentAnalyzer';
+import { extractPdfClientSide } from '../agent/clientDocumentExtractor';
 import {
   copyDocumentBlob,
   deleteDocumentBlob,
@@ -313,7 +314,7 @@ export interface AppStateContextValue extends AppStateData {
   saveChatSourceToArchive: (
     source: ChatSourceItem,
     targetFolderId: string | null,
-    context?: { flowId?: ChatFlowId; docId?: string }
+    context?: { flowId?: ChatFlowId; docId?: string; skipAiOverview?: boolean }
   ) => DocumentItem | null;
   recoverChatDeletedDocuments: (
     messageId: string,
@@ -364,8 +365,14 @@ export interface AppStateContextValue extends AppStateData {
   selectFileForUpload: (file: PendingUploadFile) => void;
   addUploadedDocument: (
     file: File,
-    options?: { openPreview?: boolean; folderId?: string | null; silentToast?: boolean }
+    options?: {
+      openPreview?: boolean;
+      folderId?: string | null;
+      silentToast?: boolean;
+      skipAiOverview?: boolean;
+    }
   ) => Promise<DocumentItem | null>;
+  generateDocumentAiOverview: (docId: string) => Promise<boolean>;
   reattachDocumentFile: (docId: string, file: File) => Promise<void>;
   startUploadWithOcr: () => void;
   uploadWithoutOcr: () => void;
@@ -854,25 +861,25 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   >(null);
   const confirmCalendarProposalRef = useRef<
     | ((
-        messageId: string,
-        proposalId: string,
-        context: { flowId?: ChatFlowId; docId?: string }
-      ) => {
-        eventId?: string;
-        date: string;
-        title: string;
-        timeLabel: string;
-        mode: 'create' | 'update';
-        undoSnapshot?: InPlaceSnapshot;
-      } | null)
+      messageId: string,
+      proposalId: string,
+      context: { flowId?: ChatFlowId; docId?: string }
+    ) => {
+      eventId?: string;
+      date: string;
+      title: string;
+      timeLabel: string;
+      mode: 'create' | 'update';
+      undoSnapshot?: InPlaceSnapshot;
+    } | null)
     | null
   >(null);
   const confirmSourceProposalRef = useRef<
     | ((
-        messageId: string,
-        proposalId: string,
-        context: { flowId?: ChatFlowId; docId?: string }
-      ) => boolean)
+      messageId: string,
+      proposalId: string,
+      context: { flowId?: ChatFlowId; docId?: string }
+    ) => boolean)
     | null
   >(null);
 
@@ -1065,6 +1072,40 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
         return next;
       });
+    } else if (payload.kind === 'chat-sources') {
+      if (payload.docId) {
+        const targetDocId = payload.docId;
+        setDocumentChatSources((prev) => {
+          stateRef.current = {
+            ...stateRef.current,
+            documentChatSources: {
+              ...stateRef.current.documentChatSources,
+              [targetDocId]: payload.previousSources,
+            },
+          };
+          return { ...prev, [targetDocId]: payload.previousSources };
+        });
+      } else {
+        const targetFlowId = payload.flowId;
+        setChatSources((prev) => {
+          stateRef.current = {
+            ...stateRef.current,
+            chatSources: {
+              ...stateRef.current.chatSources,
+              [targetFlowId]: payload.previousSources,
+            },
+          };
+          setSourceDocIds((prevIds) => ({
+            ...prevIds,
+            [targetFlowId]: resolveActiveSourceDocIds(
+              payload.previousSources,
+              stateRef.current.folders,
+              stateRef.current.documents
+            ),
+          }));
+          return { ...prev, [targetFlowId]: payload.previousSources };
+        });
+      }
     } else if (payload.kind === 'chat-turn') {
       if (payload.docId) {
         setDocumentChatThreads((prev) => ({ ...prev, [payload.docId!]: payload.messages }));
@@ -2024,9 +2065,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ...target,
         ...('expirationDate' in updates
           ? {
-              expirationDate: updates.expirationDate ?? null,
-              expiryDate: updates.expirationDate ?? null,
-            }
+            expirationDate: updates.expirationDate ?? null,
+            expiryDate: updates.expirationDate ?? null,
+          }
           : {}),
         ...(updates.category ? { category: updates.category, property: updates.category } : {}),
         ...(updates.iconType ? { iconType: updates.iconType } : {}),
@@ -2891,11 +2932,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const mentionedSourcesMatched =
         mentionedIds.length > 0
           ? nextSources.filter(
-              (s) =>
-                mentionedIds.includes(s.id) ||
-                (s.docId && mentionedIds.includes(s.docId)) ||
-                (s.folderId && mentionedIds.includes(s.folderId))
-            )
+            (s) =>
+              mentionedIds.includes(s.id) ||
+              (s.docId && mentionedIds.includes(s.docId)) ||
+              (s.folderId && mentionedIds.includes(s.folderId))
+          )
           : [];
       const mentionedDocIds = resolveActiveSourceDocIds(
         mentionedSourcesMatched.map((s) => ({ ...s, isActive: true })),
@@ -2915,18 +2956,18 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const attachments =
         passedDocs.length > 0 || passedFolders.length > 0
           ? [
-              ...passedFolders.map((f) => ({
-                id: `folder-src-${f.id}`,
-                name: `Cartella: ${f.name}`,
-                size: `${getFolderDescendantDocIds(f.id, stateRef.current.folders, stateRef.current.documents).length} doc`,
-              })),
-              ...passedDocs.map((d) => ({
-                id: d.id,
-                name: d.name,
-                size: d.size,
-                format: d.format,
-              })),
-            ]
+            ...passedFolders.map((f) => ({
+              id: `folder-src-${f.id}`,
+              name: `Cartella: ${f.name}`,
+              size: `${getFolderDescendantDocIds(f.id, stateRef.current.folders, stateRef.current.documents).length} doc`,
+            })),
+            ...passedDocs.map((d) => ({
+              id: d.id,
+              name: d.name,
+              size: d.size,
+              format: d.format,
+            })),
+          ]
           : undefined;
 
       const userMsg: ChatMessage = {
@@ -3165,14 +3206,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const deletedDocRecovery: DeletedDocumentRecovery | undefined =
             reply.deletedDocuments && reply.deletedDocuments.length > 0
               ? {
-                  id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                  documents: reply.deletedDocuments,
-                  documentCount: reply.deletedDocuments.length,
-                  documentNames: reply.deletedDocuments.map((d) => d.name),
-                  deletedAtUserTurnIndex: userTurnCountAtSend,
-                  recovered: false,
-                  expired: false,
-                }
+                id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                documents: reply.deletedDocuments,
+                documentCount: reply.deletedDocuments.length,
+                documentNames: reply.deletedDocuments.map((d) => d.name),
+                deletedAtUserTurnIndex: userTurnCountAtSend,
+                recovered: false,
+                expired: false,
+              }
               : undefined;
 
           const streamInterval = window.setInterval(() => {
@@ -3184,16 +3225,16 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               const updated = prev[flowId].map((m) =>
                 m.id === msgId
                   ? {
-                      ...m,
-                      content: isDone ? fullText : partialText,
-                      isStreaming: !isDone,
-                      ...(isDone
-                        ? {
-                            ...extraFields,
-                            ...(deletedDocRecovery ? { deletedDocRecovery } : {}),
-                          }
-                        : {}),
-                    }
+                    ...m,
+                    content: isDone ? fullText : partialText,
+                    isStreaming: !isDone,
+                    ...(isDone
+                      ? {
+                        ...extraFields,
+                        ...(deletedDocRecovery ? { deletedDocRecovery } : {}),
+                      }
+                      : {}),
+                  }
                   : m
               );
               return {
@@ -3356,11 +3397,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const mentionedSourcesMatched =
         mentionedIds.length > 0
           ? nextDocSources.filter(
-              (s) =>
-                mentionedIds.includes(s.id) ||
-                (s.docId && mentionedIds.includes(s.docId)) ||
-                (s.folderId && mentionedIds.includes(s.folderId))
-            )
+            (s) =>
+              mentionedIds.includes(s.id) ||
+              (s.docId && mentionedIds.includes(s.docId)) ||
+              (s.folderId && mentionedIds.includes(s.folderId))
+          )
           : [];
       const mentionedDocIds = resolveActiveSourceDocIds(
         mentionedSourcesMatched.map((s) => ({ ...s, isActive: true })),
@@ -3380,18 +3421,18 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const attachments =
         (extraAttachedDocs && extraAttachedDocs.length > 0) || passedFolders.length > 0
           ? [
-              ...passedFolders.map((f) => ({
-                id: `folder-src-${f.id}`,
-                name: `Cartella: ${f.name}`,
-                size: `${getFolderDescendantDocIds(f.id, stateRef.current.folders, stateRef.current.documents).length} doc`,
-              })),
-              ...(extraAttachedDocs ?? []).map((d) => ({
-                id: d.id,
-                name: d.name,
-                size: d.size,
-                format: d.format,
-              })),
-            ]
+            ...passedFolders.map((f) => ({
+              id: `folder-src-${f.id}`,
+              name: `Cartella: ${f.name}`,
+              size: `${getFolderDescendantDocIds(f.id, stateRef.current.folders, stateRef.current.documents).length} doc`,
+            })),
+            ...(extraAttachedDocs ?? []).map((d) => ({
+              id: d.id,
+              name: d.name,
+              size: d.size,
+              format: d.format,
+            })),
+          ]
           : undefined;
 
       const userMsg: ChatMessage = {
@@ -3602,14 +3643,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const docDeletedDocRecovery: DeletedDocumentRecovery | undefined =
             reply.deletedDocuments && reply.deletedDocuments.length > 0
               ? {
-                  id: `rec-doc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                  documents: reply.deletedDocuments,
-                  documentCount: reply.deletedDocuments.length,
-                  documentNames: reply.deletedDocuments.map((d) => d.name),
-                  deletedAtUserTurnIndex: docUserTurnCount,
-                  recovered: false,
-                  expired: false,
-                }
+                id: `rec-doc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                documents: reply.deletedDocuments,
+                documentCount: reply.deletedDocuments.length,
+                documentNames: reply.deletedDocuments.map((d) => d.name),
+                deletedAtUserTurnIndex: docUserTurnCount,
+                recovered: false,
+                expired: false,
+              }
               : undefined;
 
           const streamInterval = window.setInterval(() => {
@@ -3621,38 +3662,38 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               const updated = (prev[docId] ?? []).map((m) =>
                 m.id === msgId
                   ? {
-                      ...m,
-                      content: isDone ? fullText : partialText,
-                      isStreaming: !isDone,
-                      ...(isDone
-                        ? {
-                            citations: reply.citations,
-                            executedActions: reply.executedActions,
-                            actionLinks: reply.actionLinks,
-                            ...(reply.isError ? { isError: true, retryPrompt: trimmed } : {}),
-                            ...(reply.pendingCalendarProposal
-                              ? { pendingCalendarProposal: reply.pendingCalendarProposal }
-                              : {}),
-                            ...(reply.pendingSourceProposal
-                              ? { pendingSourceProposal: reply.pendingSourceProposal }
-                              : {}),
-                            ...(reply.actionSummary ? { actionSummary: reply.actionSummary } : {}),
-                            ...(reply.documentDiffs && reply.documentDiffs.length > 0
-                              ? { documentDiffs: reply.documentDiffs }
-                              : {}),
-                            ...(docDeletedDocRecovery
-                              ? { deletedDocRecovery: docDeletedDocRecovery }
-                              : {}),
-                            webCitations: reply.webCitations,
-                            searchQueries: reply.searchQueries,
-                            highlightDocId: reply.highlightDoc?.id,
-                            highlightTitle: reply.highlightDoc?.excerptTitle,
-                            highlightExcerpt:
-                              reply.highlightDoc?.highlightedClause ||
-                              reply.highlightDoc?.excerptBody,
-                          }
-                        : {}),
-                    }
+                    ...m,
+                    content: isDone ? fullText : partialText,
+                    isStreaming: !isDone,
+                    ...(isDone
+                      ? {
+                        citations: reply.citations,
+                        executedActions: reply.executedActions,
+                        actionLinks: reply.actionLinks,
+                        ...(reply.isError ? { isError: true, retryPrompt: trimmed } : {}),
+                        ...(reply.pendingCalendarProposal
+                          ? { pendingCalendarProposal: reply.pendingCalendarProposal }
+                          : {}),
+                        ...(reply.pendingSourceProposal
+                          ? { pendingSourceProposal: reply.pendingSourceProposal }
+                          : {}),
+                        ...(reply.actionSummary ? { actionSummary: reply.actionSummary } : {}),
+                        ...(reply.documentDiffs && reply.documentDiffs.length > 0
+                          ? { documentDiffs: reply.documentDiffs }
+                          : {}),
+                        ...(docDeletedDocRecovery
+                          ? { deletedDocRecovery: docDeletedDocRecovery }
+                          : {}),
+                        webCitations: reply.webCitations,
+                        searchQueries: reply.searchQueries,
+                        highlightDocId: reply.highlightDoc?.id,
+                        highlightTitle: reply.highlightDoc?.excerptTitle,
+                        highlightExcerpt:
+                          reply.highlightDoc?.highlightedClause ||
+                          reply.highlightDoc?.excerptBody,
+                      }
+                      : {}),
+                  }
                   : m
               );
               return {
@@ -4192,11 +4233,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         msgs.map((m) =>
           m.id === messageId
             ? {
-                ...m,
-                documentDiffs: (m.documentDiffs ?? []).map((d) =>
-                  d.docId === docId ? { ...d, reverted: true } : d
-                ),
-              }
+              ...m,
+              documentDiffs: (m.documentDiffs ?? []).map((d) =>
+                d.docId === docId ? { ...d, reverted: true } : d
+              ),
+            }
             : m
         )
       );
@@ -4361,6 +4402,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
       };
 
+      const previousSources = docId
+        ? [...(stateRef.current.documentChatSources[docId] ?? [])]
+        : [...(stateRef.current.chatSources[flowId] ?? [])];
+      const removedTarget = previousSources.find((s) => s.id === sourceId);
+
       if (docId) {
         setDocumentChatSources((prev) => {
           const updated = applyRemove(prev[docId] ?? []);
@@ -4394,9 +4440,23 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           };
         });
       }
-      showToast('Fonte rimossa dalla chat', 'info');
+
+      if (removedTarget) {
+        const label =
+          removedTarget.kind === 'folder'
+            ? `Cartella «${removedTarget.name}» rimossa dalle fonti`
+            : `Fonte «${removedTarget.name}» rimossa dalla chat`;
+        triggerUndoToast(label, {
+          kind: 'chat-sources',
+          flowId,
+          docId,
+          previousSources,
+        });
+      } else {
+        showToast('Fonte rimossa dalla chat', 'info');
+      }
     },
-    [showToast]
+    [showToast, triggerUndoToast]
   );
 
   const addSourcesToChat = useCallback(
@@ -4462,17 +4522,17 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ? existingList
             : primaryDoc
               ? [
-                  {
-                    id: primaryDoc.id,
-                    kind: 'document' as const,
-                    name: primaryDoc.name,
-                    size: primaryDoc.size,
-                    format: primaryDoc.format,
-                    isInArchive: true,
-                    docId: primaryDoc.id,
-                    isActive: true,
-                  },
-                ]
+                {
+                  id: primaryDoc.id,
+                  kind: 'document' as const,
+                  name: primaryDoc.name,
+                  size: primaryDoc.size,
+                  format: primaryDoc.format,
+                  isInArchive: true,
+                  docId: primaryDoc.id,
+                  isActive: true,
+                },
+              ]
               : [];
         const newlyAdded = matchedDocs.filter((d) => !isAlreadyActive(baseList, d));
         if (newlyAdded.length === 0) return [];
@@ -4752,15 +4812,18 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     (
       source: ChatSourceItem,
       targetFolderId: string | null,
-      context?: { flowId?: ChatFlowId; docId?: string }
+      context?: { flowId?: ChatFlowId; docId?: string; skipAiOverview?: boolean }
     ): DocumentItem | null => {
       const baseDoc = source.transientDoc;
+      const skipAi = Boolean(context?.skipAiOverview);
       const newDocId = `doc-local-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
       const todayFormatted = new Intl.DateTimeFormat('it-IT', {
         day: '2-digit',
         month: 'short',
         year: 'numeric',
       }).format(new Date());
+      const noAiSummary =
+        'Riepilogo AI disattivato all’archiviazione. Il documento è archiviato localmente su questo dispositivo.';
 
       const archivedDoc: DocumentItem = baseDoc
         ? {
@@ -4771,6 +4834,19 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           rawFile: undefined,
           updatedAt: todayFormatted,
           archivedAt: new Date().toISOString().slice(0, 10),
+          ...(skipAi
+            ? {
+              ocrApplied: false,
+              aiOverviewSkipped: true,
+              summary: noAiSummary,
+              scanReport: undefined,
+              expirationDate: null,
+              expirationLabel: undefined,
+              expiryDate: null,
+              highlightedClause: undefined,
+              status: 'ok' as const,
+            }
+            : {}),
         }
         : {
           id: newDocId,
@@ -4785,9 +4861,13 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           tagIds: [],
           isRecent: true,
           isFavorite: false,
-          ocrApplied: true,
+          ocrApplied: !skipAi,
+          ...(skipAi ? { aiOverviewSkipped: true } : {}),
           excerptTitle: source.name.replace(/\.[^.]+$/, ''),
-          excerptBody: `Documento ${source.name} salvato in Archivio dalla chat.`,
+          excerptBody: skipAi
+            ? noAiSummary
+            : `Documento ${source.name} salvato in Archivio dalla chat.`,
+          ...(skipAi ? { summary: noAiSummary } : {}),
           status: 'ok',
           tags: ['caricato', source.format.toLowerCase()],
           isUserUploaded: true,
@@ -4801,7 +4881,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       setDocuments((prev) => [archivedDoc, ...prev]);
       setLastUploadedDocumentId(newDocId);
-      createAutoDeadlineEventForDocument(archivedDoc);
+      if (!skipAi) {
+        createAutoDeadlineEventForDocument(archivedDoc);
+      }
 
       const updateSourceList = (list: ChatSourceItem[]) =>
         list.map((s) =>
@@ -4897,13 +4979,13 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           msgs.map((m) =>
             m.id === messageId && m.deletedDocRecovery
               ? {
-                  ...m,
-                  deletedDocRecovery: {
-                    ...m.deletedDocRecovery,
-                    documents: [],
-                    expired: true,
-                  },
-                }
+                ...m,
+                deletedDocRecovery: {
+                  ...m.deletedDocRecovery,
+                  documents: [],
+                  expired: true,
+                },
+              }
               : m
           );
         if (context.docId) {
@@ -4941,13 +5023,13 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         msgs.map((m) =>
           m.id === messageId && m.deletedDocRecovery
             ? {
-                ...m,
-                deletedDocRecovery: {
-                  ...m.deletedDocRecovery,
-                  documents: [],
-                  recovered: true,
-                },
-              }
+              ...m,
+              deletedDocRecovery: {
+                ...m.deletedDocRecovery,
+                documents: [],
+                recovered: true,
+              },
+            }
             : m
         );
 
@@ -5157,11 +5239,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const cleanState = createCleanTabViewState({
           ...(hasValidDate && targetDt
             ? {
-                calendarCursorDate: targetDate,
-                calendarYear: targetDt.getFullYear(),
-                calendarMonth: targetDt.getMonth(),
-                selectedCalendarDay: targetDate,
-              }
+              calendarCursorDate: targetDate,
+              calendarYear: targetDt.getFullYear(),
+              calendarMonth: targetDt.getMonth(),
+              selectedCalendarDay: targetDate,
+            }
             : {}),
           isEventModalOpen: true,
           editingEventId: null,
@@ -5374,24 +5456,24 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         .map((ev) =>
           ev.id === eventId
             ? {
-                ...ev,
-                title: safeTitle,
-                shortTitle: safeTitle,
-                subtitle,
-                description: input.description,
-                date: input.date,
-                isAllDay,
-                startTime: isAllDay ? undefined : input.startTime,
-                endTime: isAllDay ? undefined : resolvedEndTime,
-                time: formattedTime,
-                color: input.color || ev.color,
-                attachments: input.attachments ?? ev.attachments ?? [],
-                location: input.location,
-                linkedPractice: input.linkedPractice,
-                reminder: input.reminder || 'Nessuno',
-                type,
-                ...(input.recurrence !== undefined ? { recurrence: input.recurrence } : {}),
-              }
+              ...ev,
+              title: safeTitle,
+              shortTitle: safeTitle,
+              subtitle,
+              description: input.description,
+              date: input.date,
+              isAllDay,
+              startTime: isAllDay ? undefined : input.startTime,
+              endTime: isAllDay ? undefined : resolvedEndTime,
+              time: formattedTime,
+              color: input.color || ev.color,
+              attachments: input.attachments ?? ev.attachments ?? [],
+              location: input.location,
+              linkedPractice: input.linkedPractice,
+              reminder: input.reminder || 'Nessuno',
+              type,
+              ...(input.recurrence !== undefined ? { recurrence: input.recurrence } : {}),
+            }
             : ev
         )
         .sort((a, b) => {
@@ -5458,15 +5540,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         msgs.map((m) =>
           m.id === messageId
             ? {
-                ...m,
-                pendingCalendarProposal: {
-                  ...proposal,
-                  eventInput: effectiveInput,
-                  status: 'confirmed',
-                  createdEventId: targetEventId,
-                },
-                actionLinks: (m.actionLinks ?? []).filter((l) => l.type !== 'calendar'),
-              }
+              ...m,
+              pendingCalendarProposal: {
+                ...proposal,
+                eventInput: effectiveInput,
+                status: 'confirmed',
+                createdEventId: targetEventId,
+              },
+              actionLinks: (m.actionLinks ?? []).filter((l) => l.type !== 'calendar'),
+            }
             : m
         )
       );
@@ -5496,12 +5578,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         msgs.map((m) =>
           m.id === messageId && m.pendingCalendarProposal?.id === proposalId
             ? {
-                ...m,
-                pendingCalendarProposal: {
-                  ...m.pendingCalendarProposal,
-                  status: 'cancelled',
-                },
-              }
+              ...m,
+              pendingCalendarProposal: {
+                ...m.pendingCalendarProposal,
+                status: 'cancelled',
+              },
+            }
             : m
         )
       );
@@ -5542,11 +5624,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               : {}),
             ...(m.pendingCalendarProposal && m.pendingCalendarProposal.status === 'confirmed'
               ? {
-                  pendingCalendarProposal: {
-                    ...m.pendingCalendarProposal,
-                    status: 'undone',
-                  },
-                }
+                pendingCalendarProposal: {
+                  ...m.pendingCalendarProposal,
+                  status: 'undone',
+                },
+              }
               : {}),
           };
         })
@@ -5592,12 +5674,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         msgs.map((m) =>
           m.id === messageId
             ? {
-                ...m,
-                pendingSourceProposal: {
-                  ...proposal,
-                  status: 'confirmed',
-                },
-              }
+              ...m,
+              pendingSourceProposal: {
+                ...proposal,
+                status: 'confirmed',
+              },
+            }
             : m
         )
       );
@@ -5685,12 +5767,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         msgs.map((m) =>
           m.id === messageId && m.pendingSourceProposal?.id === proposalId
             ? {
-                ...m,
-                pendingSourceProposal: {
-                  ...m.pendingSourceProposal,
-                  status: 'cancelled',
-                },
-              }
+              ...m,
+              pendingSourceProposal: {
+                ...m.pendingSourceProposal,
+                status: 'cancelled',
+              },
+            }
             : m
         )
       );
@@ -5794,7 +5876,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const addUploadedDocument = useCallback(
     async (
       file: File,
-      options?: { openPreview?: boolean; folderId?: string | null; silentToast?: boolean }
+      options?: {
+        openPreview?: boolean;
+        folderId?: string | null;
+        silentToast?: boolean;
+        skipAiOverview?: boolean;
+      }
     ): Promise<DocumentItem | null> => {
       if (!isSupportedUploadFile(file)) {
         if (!options?.silentToast) {
@@ -5808,11 +5895,15 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       setIsAnalyzingUpload(true);
       if (!options?.silentToast) {
-        showToast(`Analisi documento in corso: ${file.name}...`, 'info');
+        showToast(
+          options?.skipAiOverview
+            ? `Archiviazione locale in corso: ${file.name}...`
+            : `Analisi documento in corso: ${file.name}...`,
+          'info'
+        );
       }
 
       const fileUrl = URL.createObjectURL(file);
-      const analyzed = await analyzeUploadedFile(file);
       const todayFormatted = new Intl.DateTimeFormat('it-IT', {
         day: '2-digit',
         month: 'short',
@@ -5821,6 +5912,86 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const targetFolderId =
         options && 'folderId' in options ? (options.folderId ?? null) : activeFolderId;
+
+      if (options?.skipAiOverview) {
+        const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+        const format: DocumentItem['format'] =
+          file.type === 'application/pdf' || ext === 'pdf'
+            ? 'PDF'
+            : file.type === 'image/png' || ext === 'png'
+              ? 'PNG'
+              : file.type === 'image/webp' || ext === 'webp'
+                ? 'WEBP'
+                : file.type === 'text/plain' || ext === 'txt' || ext === 'md'
+                  ? 'TXT'
+                  : 'JPEG';
+        const sizeLabel =
+          file.size >= 1024 * 1024
+            ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+            : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+        const cleanTitle = file.name.replace(/\.[^.]+$/, '') || file.name;
+
+        let localText = '';
+        let localPageCount = 1;
+        try {
+          if (format === 'PDF') {
+            const localPdf = await extractPdfClientSide(file);
+            localText = localPdf.extractedText || '';
+            localPageCount = localPdf.pageCount || 1;
+          } else if (format === 'TXT') {
+            localText = await file.text();
+          }
+        } catch {
+          // Keep empty extracted text if local parsing fails
+        }
+
+        const localSummary =
+          'Riepilogo AI disattivato al caricamento. Il documento è archiviato localmente su questo dispositivo.';
+        const localDoc: DocumentItem = {
+          id: `doc-local-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          name: file.name,
+          format,
+          size: sizeLabel,
+          folderId: targetFolderId,
+          property: 'Documento locale',
+          updatedAt: todayFormatted,
+          archivedAt: new Date().toISOString().slice(0, 10),
+          expirationDate: null,
+          tagIds: [],
+          isRecent: true,
+          isFavorite: false,
+          ocrApplied: false,
+          aiOverviewSkipped: true,
+          excerptTitle: cleanTitle,
+          excerptBody: localText || localSummary,
+          status: 'ok',
+          tags: ['caricato', format.toLowerCase(), 'locale'],
+          fileUrl,
+          mimeType: file.type || undefined,
+          category: 'Documento locale',
+          expiryDate: null,
+          summary: localSummary,
+          extractedText: localText,
+          pageCount: localPageCount,
+          readStatus: 'ok',
+          isUserUploaded: true,
+        };
+
+        void saveDocumentBlob(localDoc.id, file);
+        setDocuments((prev) => [localDoc, ...prev]);
+        setLastUploadedDocumentId(localDoc.id);
+        setIsAnalyzingUpload(false);
+        setIsFilePickerOpen(false);
+        if (!options?.silentToast) {
+          showToast(`Documento archiviato localmente: ${cleanTitle}`, 'success');
+        }
+        if (options?.openPreview) {
+          setSelectedDocumentId(localDoc.id);
+        }
+        return localDoc;
+      }
+
+      const analyzed = await analyzeUploadedFile(file);
 
       const newDoc: DocumentItem = {
         id: `doc-local-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -5887,6 +6058,106 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [activeFolderId, createAutoDeadlineEventForDocument, showToast]
   );
 
+  const generateDocumentAiOverview = useCallback(
+    async (docId: string): Promise<boolean> => {
+      const targetDoc = stateRef.current.documents.find((d) => d.id === docId);
+      if (!targetDoc) return false;
+
+      setIsAnalyzingUpload(true);
+      showToast(`Generazione Riepilogo AI in corso: ${targetDoc.name}...`, 'info');
+
+      try {
+        let fileToAnalyze: File | null = null;
+        const storedBlob = await loadDocumentBlob(docId);
+        if (storedBlob) {
+          fileToAnalyze = new File([storedBlob], targetDoc.name, {
+            type: storedBlob.type || targetDoc.mimeType || 'application/pdf',
+          });
+        } else if (targetDoc.extractedText || targetDoc.excerptBody) {
+          const textContent = targetDoc.extractedText || targetDoc.excerptBody || targetDoc.name;
+          fileToAnalyze = new File([textContent], targetDoc.name.replace(/\.[^.]+$/, '.txt'), {
+            type: 'text/plain',
+          });
+        }
+
+        if (!fileToAnalyze) {
+          showToast(
+            'File locale non disponibile nel browser per generare il Riepilogo AI.',
+            'warning'
+          );
+          return false;
+        }
+
+        const analyzed = await analyzeUploadedFile(fileToAnalyze);
+        const todayFormatted = new Intl.DateTimeFormat('it-IT', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        }).format(new Date());
+
+        let updatedDocResult: DocumentItem | null = null;
+
+        setDocuments((prev) => {
+          const next = prev.map((d) => {
+            if (d.id !== docId) return d;
+            const updated: DocumentItem = {
+              ...d,
+              property: analyzed.category || d.property,
+              category: analyzed.category || d.category,
+              updatedAt: todayFormatted,
+              expirationDate: analyzed.expiryDate,
+              expirationLabel: analyzed.expiryLabel,
+              expiryDate: analyzed.expiryDate,
+              ocrApplied: true,
+              aiOverviewSkipped: false,
+              excerptTitle: analyzed.cleanTitle || d.excerptTitle,
+              excerptBody: analyzed.extractedText || analyzed.summary || d.excerptBody,
+              highlightedClause:
+                analyzed.highlightedClause ||
+                (analyzed.expiryDate
+                  ? `${analyzed.expiryLabel || 'Scadenza'}: ${formatItalianLongDate(analyzed.expiryDate)}`
+                  : d.highlightedClause),
+              summary: analyzed.summary,
+              extractedText: analyzed.extractedText || d.extractedText,
+              pageCount: analyzed.pageCount || d.pageCount,
+              readStatus: analyzed.readStatus,
+              readErrorMessage: analyzed.readErrorMessage,
+              scanReport: analyzed.scanReport,
+              status:
+                analyzed.readStatus === 'unreadable'
+                  ? 'issue'
+                  : analyzed.readStatus === 'warning' || analyzed.readStatus === 'too_large'
+                    ? 'warning'
+                    : 'ok',
+            };
+            updatedDocResult = updated;
+            return updated;
+          });
+          stateRef.current = { ...stateRef.current, documents: next };
+          savePersistedSharedState({
+            documents: next,
+            folders: stateRef.current.folders,
+            events: stateRef.current.events,
+          });
+          return next;
+        });
+
+        if (updatedDocResult) {
+          createAutoDeadlineEventForDocument(updatedDocResult);
+        }
+
+        showToast(`Riepilogo AI generato per «${targetDoc.name}»`, 'success');
+        return true;
+      } catch {
+        showToast('Impossibile generare il Riepilogo AI in questo momento.', 'warning');
+        return false;
+      } finally {
+        setIsAnalyzingUpload(false);
+      }
+    },
+    [createAutoDeadlineEventForDocument, showToast]
+  );
+
   const reattachDocumentFile = useCallback(
     async (docId: string, file: File) => {
       if (!docId || !file) return;
@@ -5910,9 +6181,9 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         list.map((s) =>
           (s.id === docId || s.docId === docId) && s.transientDoc
             ? {
-                ...s,
-                transientDoc: { ...s.transientDoc, fileUrl: freshUrl, mimeType, rawFile: file },
-              }
+              ...s,
+              transientDoc: { ...s.transientDoc, fileUrl: freshUrl, mimeType, rawFile: file },
+            }
             : s
         );
 
@@ -6348,11 +6619,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         prev.map((t) =>
           t.id === currentActiveTabId
             ? {
-                ...t,
-                route: `${pathname}${location.search}`,
-                title: t.title && t.title !== 'Nuova scheda' ? t.title : 'Calendario',
-                icon: 'calendar',
-              }
+              ...t,
+              route: `${pathname}${location.search}`,
+              title: t.title && t.title !== 'Nuova scheda' ? t.title : 'Calendario',
+              icon: 'calendar',
+            }
             : t
         )
       );
@@ -6527,7 +6798,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setTabs((prev) =>
         prev.map((t) =>
           t.id === currentActiveTabId &&
-          (t.route !== '/chat/cronologia' || t.icon !== 'history')
+            (t.route !== '/chat/cronologia' || t.icon !== 'history')
             ? { ...t, route: '/chat/cronologia', title: 'Cronologia chat', icon: 'history' }
             : t
         )
@@ -6598,11 +6869,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const cleanState = createCleanTabViewState(
           hasValidDate && targetDt
             ? {
-                calendarCursorDate: targetDate!,
-                calendarYear: targetDt.getFullYear(),
-                calendarMonth: targetDt.getMonth(),
-                selectedCalendarDay: targetDate!,
-              }
+              calendarCursorDate: targetDate!,
+              calendarYear: targetDt.getFullYear(),
+              calendarMonth: targetDt.getMonth(),
+              selectedCalendarDay: targetDate!,
+            }
             : undefined
         );
         tabViewStateRef.current[newTab.id] = cleanState;
@@ -7046,13 +7317,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             changes: [
               ...prevChanges,
               {
-                label: `Eliminata cartella «${confirmation.folderName}»${
-                  confirmation.documentCount > 0
-                    ? ` (${confirmation.documentCount} ${
-                        confirmation.documentCount === 1 ? 'documento' : 'documenti'
-                      })`
+                label: `Eliminata cartella «${confirmation.folderName}»${confirmation.documentCount > 0
+                    ? ` (${confirmation.documentCount} ${confirmation.documentCount === 1 ? 'documento' : 'documenti'
+                    })`
                     : ''
-                }`,
+                  }`,
                 kind: 'deleted' as const,
               },
             ],
@@ -7077,9 +7346,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
         return {
           kind: 'executed',
-          summary: `${confirmation.eventIds.length} ${
-            confirmation.eventIds.length === 1 ? 'evento eliminato' : 'eventi eliminati'
-          } dal Calendario.`,
+          summary: `${confirmation.eventIds.length} ${confirmation.eventIds.length === 1 ? 'evento eliminato' : 'eventi eliminati'
+            } dal Calendario.`,
           changes: [
             ...prevChanges,
             ...confirmation.items.slice(0, 4).map((it) => ({
@@ -7270,6 +7538,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       closeFilePickerModal,
       selectFileForUpload,
       addUploadedDocument,
+      generateDocumentAiOverview,
       reattachDocumentFile,
       startUploadWithOcr,
       uploadWithoutOcr,
@@ -7428,6 +7697,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       closeFilePickerModal,
       selectFileForUpload,
       addUploadedDocument,
+      generateDocumentAiOverview,
       reattachDocumentFile,
       startUploadWithOcr,
       uploadWithoutOcr,

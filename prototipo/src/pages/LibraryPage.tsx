@@ -27,6 +27,7 @@ import { FolderModals, type FolderModalState } from '../components/FolderModals'
 import { DocumentTypeIcon } from '../components/DocumentTypeIcon';
 import { FloatingHousePrompt } from '../components/FloatingHousePrompt';
 import { HoldToDeleteButton } from '../components/HoldToDeleteButton';
+import { HomeUploadModal } from '../components/HomeUploadModal';
 import type { ArchiveSortBy, DocumentItem, FolderItem } from '../types/app';
 
 const ARCHIVE_DND_MIME = 'application/x-housedoc-item';
@@ -517,7 +518,6 @@ export const LibraryPage: React.FC = () => {
     goBack,
     triggerPrintDocument,
     getFolderBreadcrumb,
-    addUploadedDocument,
     showToast,
   } = useAppState();
 
@@ -525,6 +525,7 @@ export const LibraryPage: React.FC = () => {
   const [openMenuFolderId, setOpenMenuFolderId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | 'ROOT' | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [pendingUploadFiles, setPendingUploadFiles] = useState<File[]>([]);
   const [highlightedDocId, setHighlightedDocId] = useState<string | null>(null);
   const [draggingDocIds, setDraggingDocIds] = useState<string[]>([]);
   const activeDragPayloadRef = useRef<DragPayload | null>(null);
@@ -854,18 +855,11 @@ export const LibraryPage: React.FC = () => {
     }
   };
 
-  const handleUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
     if (files.length === 0) return;
-    setIsUploading(true);
-    try {
-      for (const file of files) {
-        await addUploadedDocument(file, { openPreview: false });
-      }
-    } finally {
-      setIsUploading(false);
-    }
+    setPendingUploadFiles(files);
   };
 
   const handlePrintSelected = () => {
@@ -1457,6 +1451,25 @@ export const LibraryPage: React.FC = () => {
 
       {/* Folder CRUD Modals */}
       <FolderModals modal={folderModal} onClose={() => setFolderModal(null)} />
+
+      {/* Archive Upload Modal with Folder Selection & AI Overview Opt-out Switch */}
+      {pendingUploadFiles.length > 0 && (
+        <HomeUploadModal
+          files={pendingUploadFiles}
+          initialFolderId={activeFolderId}
+          onRemoveFile={(idx) =>
+            setPendingUploadFiles((prev) => prev.filter((_, i) => i !== idx))
+          }
+          onCancel={() => {
+            setPendingUploadFiles([]);
+            setIsUploading(false);
+          }}
+          onCompleted={() => {
+            setPendingUploadFiles([]);
+            setIsUploading(false);
+          }}
+        />
+      )}
     </div>
   );
 };

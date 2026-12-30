@@ -20,6 +20,8 @@ import {
   FileWarning,
   Sparkles,
   Clock,
+  Loader2,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { useVoiceAgentContext } from '../context/VoiceAgentContext';
@@ -63,6 +65,7 @@ export const DocumentPreviewModal: React.FC = () => {
     toggleFavoriteDocument,
     deleteDocuments,
     updateDocumentContent,
+    generateDocumentAiOverview,
     openShareModal,
     openDocumentChat,
     openDocumentInNewTab,
@@ -84,6 +87,7 @@ export const DocumentPreviewModal: React.FC = () => {
 
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [draftName, setDraftName] = useState('');
   const [draftCategory, setDraftCategory] = useState('');
   const [draftExpirationLabel, setDraftExpirationLabel] = useState('');
@@ -618,6 +622,69 @@ export const DocumentPreviewModal: React.FC = () => {
                     </p>
                   </div>
                 </div>
+              ) : doc.aiOverviewSkipped ||
+                (!doc.ocrApplied &&
+                  typeof doc.summary === 'string' &&
+                  doc.summary.toLowerCase().includes('riepilogo ai disattivato')) ? (
+                <section
+                  aria-label="Riepilogo AI non generato"
+                  className="rounded-[20px] bg-gradient-to-b from-[#f4faf7] to-[#fafcfb] border border-[#dce8e2] p-5 sm:p-6 space-y-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-2">
+                      <span className="w-7 h-7 rounded-full bg-[#e5efea] text-[#0f6b52] flex items-center justify-center">
+                        <Sparkles className="w-4 h-4" />
+                      </span>
+                      <span className="text-[14.5px] font-semibold text-[#123d30]">
+                        Riepilogo AI non ancora generato
+                      </span>
+                    </div>
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#eef2f0] text-[#5e6663] text-[12px] font-medium">
+                      Solo locale
+                    </span>
+                  </div>
+
+                  <p className="text-[14px] leading-relaxed text-[#3a4440]">
+                    Questo documento è stato archiviato localmente senza analisi AI. Puoi generare ora il Riepilogo AI per estrarre punti chiave, categoria, scadenze ed eventuali anomalie.
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <button
+                      type="button"
+                      data-ripple="light"
+                      data-generate-ai-overview-btn="true"
+                      disabled={isGeneratingAi}
+                      onClick={async () => {
+                        setIsGeneratingAi(true);
+                        try {
+                          await generateDocumentAiOverview(doc.id);
+                        } finally {
+                          setIsGeneratingAi(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-2 h-10 px-5 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[13.5px] font-semibold shadow-xs cursor-pointer disabled:opacity-60"
+                    >
+                      {isGeneratingAi ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Generazione in corso...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-4 h-4" />
+                          <span>Genera Riepilogo AI</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <p className="flex items-start gap-1.5 pt-3 border-t border-[#e5eeea]/80 text-[11.5px] text-[#5e6663] leading-snug">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#0f6b52] shrink-0 mt-0.5" />
+                    <span>
+                      Premendo «Genera Riepilogo AI», il contenuto del documento viene inviato all’AI esterna (Gemini) per l’analisi. House è un’AI e può commettere errori: verifica sempre i dati sul documento originale.
+                    </span>
+                  </p>
+                </section>
               ) : (
                 <section
                   aria-label="Riepilogo AI"

@@ -15,6 +15,8 @@ import {
   FolderOpen,
   RotateCcw,
   Loader2,
+  Sparkles,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext';
 import { COLOR_PRESETS } from '../data/mockData';
@@ -57,8 +59,12 @@ function renderFormatIcon(format?: DocumentFormat, name?: string, mimeType?: str
 interface HomeUploadModalProps {
   files?: File[];
   onRemoveFile?: (index: number) => void;
+  initialFolderId?: string | null;
   sourceItem?: ChatSourceItem | null;
-  onConfirmSourceSave?: (folderId: string | null) => void;
+  onConfirmSourceSave?: (
+    folderId: string | null,
+    options?: { skipAiOverview?: boolean }
+  ) => void;
   onCancel: () => void;
   onCompleted: () => void;
 }
@@ -66,6 +72,7 @@ interface HomeUploadModalProps {
 export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
   files = [],
   onRemoveFile,
+  initialFolderId = null,
   sourceItem = null,
   onConfirmSourceSave,
   onCancel,
@@ -83,8 +90,9 @@ export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
   const isSourceSaveMode = Boolean(sourceItem);
   const hasItems = isSourceSaveMode || files.length > 0;
 
-  // Default destination is always Archivio root (null)
-  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  // Default destination is initialFolderId (Archivio root if omitted)
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(initialFolderId);
+  const [generateAiOverview, setGenerateAiOverview] = useState<boolean>(true);
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [newFolderColor, setNewFolderColor] = useState<string>(COLOR_PRESETS[0]);
@@ -128,7 +136,7 @@ export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
     if (isSaving) return;
 
     if (isSourceSaveMode) {
-      onConfirmSourceSave?.(selectedFolderId);
+      onConfirmSourceSave?.(selectedFolderId, { skipAiOverview: !generateAiOverview });
       onCompleted();
       return;
     }
@@ -145,6 +153,7 @@ export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
             openPreview: false,
             folderId: selectedFolderId,
             silentToast: true,
+            skipAiOverview: !generateAiOverview,
           });
           if (created) {
             uploadedDocs.push(created);
@@ -595,6 +604,62 @@ export const HomeUploadModal: React.FC<HomeUploadModalProps> = ({
               </button>
               {renderFolderTree(null, 1)}
             </div>
+          </section>
+
+          {/* AI Overview Opt-in / Opt-out Switch + Honest Privacy Notice */}
+          <section className="rounded-2xl border border-[#e3eae6] bg-[#f7faf8] px-4 py-3 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                    generateAiOverview
+                      ? 'bg-[#def0e5] text-[#0f6b52]'
+                      : 'bg-[#e7ecea] text-[#6b7270]'
+                  }`}
+                >
+                  <Sparkles className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[13.5px] font-semibold text-[#141414] leading-tight">
+                    {isSourceSaveMode ? 'Includi Riepilogo AI' : 'Genera Riepilogo AI'}
+                  </p>
+                  <p className="text-[11.5px] text-[#5e6663] leading-snug mt-0.5">
+                    {generateAiOverview
+                      ? 'Estrae riepilogo, categoria, scadenze e anomalie'
+                      : 'Disattivato: salva il documento senza riepilogo AI'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                data-upload-ai-overview-toggle="true"
+                aria-checked={generateAiOverview}
+                aria-label="Attiva o disattiva Riepilogo AI all’archiviazione"
+                disabled={isSaving}
+                onClick={() => setGenerateAiOverview((v) => !v)}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 ${
+                  generateAiOverview
+                    ? 'bg-[#0f6b52] border-[#0f6b52]'
+                    : 'bg-[#d5ddda] border-[#c4ceca]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                    generateAiOverview ? 'translate-x-[22px]' : 'translate-x-[3px]'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <p className="flex items-start gap-1.5 pt-2 border-t border-[#e5ede9] text-[11.5px] text-[#5e6663] leading-snug">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#0f6b52] shrink-0 mt-0.5" />
+              <span>
+                {generateAiOverview
+                  ? 'I file restano salvati localmente su questo dispositivo; il contenuto viene inviato all’AI esterna (Gemini) solo per generare il riepilogo.'
+                  : 'Modalità solo locale: il file viene archiviato sul dispositivo senza riepilogo AI.'}
+              </span>
+            </p>
           </section>
         </div>
 

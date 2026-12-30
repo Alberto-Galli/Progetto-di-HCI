@@ -5,6 +5,7 @@ import {
   Calendar,
   Check,
   FileText,
+  Loader2,
   PanelRightOpen,
   Pencil,
   RotateCcw,
@@ -211,8 +212,14 @@ export const ChatDocumentDiffPanel: React.FC<ChatDocumentDiffPanelProps> = ({
   onClose,
   embedded = false,
 }) => {
-  const { documents, chatSources, documentChatSources, updateDocumentContent } =
-    useAppState();
+  const {
+    documents,
+    chatSources,
+    documentChatSources,
+    updateDocumentContent,
+    generateDocumentAiOverview,
+  } = useAppState();
+  const [isGeneratingAi, setIsGeneratingAi] = useState(false);
 
   const doc = useMemo<DocumentItem | null>(() => {
     const archived = documents.find((d) => d.id === docId);
@@ -696,6 +703,37 @@ export const ChatDocumentDiffPanel: React.FC<ChatDocumentDiffPanelProps> = ({
               <p className="text-[13.5px] leading-relaxed text-[#222b28] whitespace-pre-wrap">
                 {summaryText || 'Nessun riepilogo disponibile.'}
               </p>
+              {(doc.aiOverviewSkipped ||
+                (!doc.ocrApplied &&
+                  typeof doc.summary === 'string' &&
+                  doc.summary.toLowerCase().includes('riepilogo ai disattivato'))) && (
+                <button
+                  type="button"
+                  data-ripple="light"
+                  disabled={isGeneratingAi}
+                  onClick={async () => {
+                    setIsGeneratingAi(true);
+                    try {
+                      await generateDocumentAiOverview(doc.id);
+                    } finally {
+                      setIsGeneratingAi(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full bg-[#0f6b52] hover:bg-[#0b5641] text-white text-[12.5px] font-semibold cursor-pointer disabled:opacity-60"
+                >
+                  {isGeneratingAi ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Generazione...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Genera Riepilogo AI</span>
+                    </>
+                  )}
+                </button>
+              )}
               <p className="pt-1.5 border-t border-[#e2ebe6] text-[11px] text-[#737c79]">
                 House è un’AI e può commettere errori: verifica sempre i dati sul documento originale.
               </p>

@@ -337,6 +337,9 @@ export const VoiceLivePage: React.FC = () => {
               Puoi dire «House» in qualsiasi momento per interrompere la risposta vocale.
             </p>
             <p className="text-[11.5px] text-[#7a8380] select-none">
+              Microfono attivo solo durante la sessione · nessuna registrazione audio viene salvata.
+            </p>
+            <p className="text-[11.5px] text-[#7a8380] select-none">
               House è un’AI e può commettere errori: verifica sempre i dati e le scadenze importanti.
             </p>
           </div>

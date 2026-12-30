@@ -26,6 +26,7 @@ import {
   PanelLeftClose,
   FolderOpen,
   FolderPlus,
+  ShieldCheck,
   LocateFixed,
   Upload,
   Search,
@@ -632,11 +633,15 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
     });
   }, [documents, sourceArchiveSearch]);
 
-  const handleConfirmSaveSourceToArchive = (targetFolderId: string | null) => {
+  const handleConfirmSaveSourceToArchive = (
+    targetFolderId: string | null,
+    options?: { skipAiOverview?: boolean }
+  ) => {
     if (!sourcePendingArchive) return;
     const saved = saveChatSourceToArchive(sourcePendingArchive, targetFolderId, {
       flowId: docId ? undefined : flowId,
       docId,
+      skipAiOverview: options?.skipAiOverview,
     });
     if (saved) {
       setRecentlyArchivedIds((prev) => [...prev, saved.id]);
@@ -1251,6 +1256,15 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                           </div>
 
                           {prop.status === 'pending' && !isSuperseded && (
+                            <p className="flex items-start gap-1.5 text-[11.5px] text-[#5e6663] leading-snug pt-0.5">
+                              <ShieldCheck className="w-3.5 h-3.5 text-[#0f6b52] shrink-0 mt-0.5" />
+                              <span>
+                                Solo le fonti confermate vengono condivise con l’AI esterna (Gemini) per rispondere in questa chat.
+                              </span>
+                            </p>
+                          )}
+
+                          {prop.status === 'pending' && !isSuperseded && (
                             <div className="flex flex-wrap items-center gap-2 pt-1">
                               <button
                                 type="button"
@@ -1451,6 +1465,15 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                                 </button>
                               )}
                             </div>
+                          )}
+
+                          {prop.status === 'pending' && !isSuperseded && (
+                            <p className="flex items-start gap-1.5 text-[11.5px] text-[#5e6663] leading-snug pt-0.5">
+                              <ShieldCheck className="w-3.5 h-3.5 text-[#0f6b52] shrink-0 mt-0.5" />
+                              <span>
+                                Solo le fonti confermate vengono condivise con l’AI esterna (Gemini) per rispondere in questa chat.
+                              </span>
+                            </p>
                           )}
 
                           {prop.status === 'pending' && !isSuperseded && (
@@ -2050,6 +2073,13 @@ export const ChatFlowPage: React.FC<{ flowId: ChatFlowId; demoMode?: boolean }> 
                 >
                   <X className="w-4 h-4" />
                 </button>
+              </div>
+
+              <div className="px-3.5 py-2 border-b border-[#edf1ef] bg-[#f7faf8] flex items-start gap-1.5 text-[11px] text-[#5e6663] leading-snug shrink-0">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#0f6b52] shrink-0 mt-0.5" />
+                <span>
+                  House consulta solo le fonti attive (elaborate tramite AI esterna); gli altri file restano privati nel tuo archivio locale.
+                </span>
               </div>
 
               <div className="px-3.5 py-2.5 border-b border-[#edf1ef] bg-white space-y-2 shrink-0">

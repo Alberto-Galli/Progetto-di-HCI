@@ -98,6 +98,8 @@ export interface DocumentItem {
   readErrorMessage?: string;
   scanReport?: DocumentScanReport;
   isUserUploaded?: boolean;
+  /** True when the user explicitly disabled AI Overview during upload/archiving */
+  aiOverviewSkipped?: boolean;
   /** True when attached directly from PC in chat and not yet saved into Archive */
   isTransient?: boolean;
   /** Optional browser File reference for transient PC attachments */
@@ -439,6 +441,12 @@ export type UndoActionPayload =
       flowId?: ChatFlowId;
       docId?: string;
       messages: ChatMessage[];
+    }
+  | {
+      kind: 'chat-sources';
+      flowId: ChatFlowId;
+      docId?: string;
+      previousSources: ChatSourceItem[];
     };
 
 export interface UndoToastState {
